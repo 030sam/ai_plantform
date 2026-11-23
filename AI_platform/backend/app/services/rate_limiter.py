@@ -36,7 +36,12 @@ class RateLimiterService:
         tomorrow_pt = (now_pt + datetime.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
         return tomorrow_pt.astimezone(datetime.timezone.utc)
 
-    async def calculate_limits(self, api_key_id: int, model: str) -> Dict[str, Any]:
+    async def calculate_limits(
+        self,
+        api_key_id: int,
+        model: str,
+        default_limits: Optional[Dict[str, Optional[int]]] = None
+    ) -> Dict[str, Any]:
         now_utc = datetime.datetime.now(datetime.timezone.utc)
         one_min_ago = now_utc - datetime.timedelta(seconds=60)
         pt_midnight_utc = self.get_pacific_midnight()
@@ -49,9 +54,11 @@ class RateLimiterService:
         prof_res = await self.db.execute(stmt_prof)
         profile = prof_res.scalars().first()
 
-        rpm_limit = profile.rpm if profile else None
-        tpm_limit = profile.tpm if profile else None
-        rpd_limit = profile.rpd if profile else None
+        defaults = default_limits or {}
+        rpm_limit = profile.rpm if (profile and profile.rpm is not None) else defaults.get("rpm")
+        tpm_limit = profile.tpm if (profile and profile.tpm is not None) else defaults.get("tpm")
+        rpd_limit = profile.rpd if (profile and profile.rpd is not None) else defaults.get("rpd")
+        is_default_baseline = (profile is None or (profile.rpm is None and profile.tpm is None and profile.rpd is None)) and bool(defaults)
 
         # 2. 統計最近 60 秒的 RPM 與 TPM (只計 input_tokens)
         stmt_60s = select(
@@ -121,5 +128,6 @@ class RateLimiterService:
                 "resets_at_utc": next_reset_utc.isoformat(),
                 "resets_at_local": next_reset_local.isoformat()
             },
-            "suspected_exhausted": suspected
+            "suspected_exhausted": suspected,
+            "is_default_baseline": is_default_baseline
         }

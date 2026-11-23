@@ -28,6 +28,12 @@ const selectedKeyId = ref<number | null>(null);
 const selectedModel = ref('gemini-2.5-flash');
 
 function onModelQuickSelect(newModelId: string) {
+  selectedModel.value = newModelId;
+  try {
+    localStorage.setItem('ai_platform_selected_model', newModelId);
+  } catch (e) {
+    // ignore
+  }
   // 自動適配相符供應商的金鑰
   const provider = newModelId.includes('gemini') ? 'gemini' : 'anthropic';
   const matchingKey = keys.value.find(k => k.provider.toLowerCase() === provider);
@@ -193,6 +199,14 @@ function stopGeneration() {
 }
 
 onMounted(() => {
+  try {
+    const saved = localStorage.getItem('ai_platform_selected_model');
+    if (saved) {
+      selectedModel.value = saved;
+    }
+  } catch (e) {
+    // ignore
+  }
   loadConversations();
   loadKeys();
 });
