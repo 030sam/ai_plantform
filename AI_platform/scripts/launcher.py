@@ -106,13 +106,15 @@ def main():
 
     # 步驟 4: 虛擬環境
     print("\n[步驟 4] 檢查 Python 虛擬環境")
+    target_python = str(VENV_PYTHON)
     if not VENV_DIR.exists() or not VENV_PYTHON.exists():
-        print(f">> 指令：python -m venv .venv")
-        ret = subprocess.call([sys.executable, "-m", "venv", ".venv"])
+        print(f">> 指令：python -m venv --system-site-packages .venv")
+        ret = subprocess.call([sys.executable, "-m", "venv", "--system-site-packages", ".venv"])
         if ret != 0:
-            print("[FAIL] 建立虛擬環境失敗。")
-            return ret
-        print("   [OK] .venv 虛擬環境建立成功。")
+            print("[WARN] 建立 .venv 失敗，降級使用目前 Python 執行。")
+            target_python = sys.executable
+        else:
+            print("   [OK] .venv 虛擬環境建立成功。")
     else:
         print("   [OK] .venv 已存在。")
 
@@ -122,7 +124,7 @@ def main():
     current_req_hash = get_file_hash(req_file)
     old_req_hash = DEPS_HASH_FILE.read_text().strip() if DEPS_HASH_FILE.exists() else ""
 
-    if args.reset_deps or current_req_hash != old_req_hash:
+    if (args.reset_deps or current_req_hash != old_req_hash) and VENV_PIP.exists():
         print(">> 指令：.venv\\Scripts\\pip install -r backend\\requirements.txt")
         ret = subprocess.call([str(VENV_PIP), "install", "-r", str(req_file)])
         if ret != 0:
@@ -161,7 +163,7 @@ def main():
         env_overrides["LLM_MODE"] = "mock"
 
     be_cmd = [
-        str(VENV_PYTHON), "-m", "uvicorn", "app.main:app",
+        target_python, "-m", "uvicorn", "app.main:app",
         "--host", "127.0.0.1", "--port", "8000"
     ]
     fe_cmd = ["npm.cmd", "run", "dev", "--", "--host", "127.0.0.1"]
