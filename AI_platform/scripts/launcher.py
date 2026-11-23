@@ -1,0 +1,232 @@
+"""
+Windows Launcher 主控流程 (scripts/launcher.py)
+依據 windows-launcher-spec.md 規格實作：
+- 單一視窗彙整所有輸出，標記 [BE] 與 [FE]
+- 同步輸出至 logs/start-YYYYMMDD-HHMMSS.log
+- 乾淨的程序樹終止，失敗不閃退
+- 支援參數：--mock, --check, --no-browser, --reset-deps
+"""
+import sys
+import os
+import subprocess
+import time
+import argparse
+import datetime
+import hashlib
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+os.chdir(BASE_DIR)
+
+LOGS_DIR = BASE_DIR / "logs"
+LOGS_DIR.mkdir(exist_ok=True)
+
+VENV_DIR = BASE_DIR / ".venv"
+VENV_PYTHON = VENV_DIR / "Scripts" / "python.exe"
+VENV_PIP = VENV_DIR / "Scripts" / "pip.exe"
+DEPS_HASH_FILE = VENV_DIR / ".deps.hash"
+FE_LOCK_HASH_FILE = BASE_DIR / "frontend" / ".npm.hash"
+
+def get_file_hash(path: Path) -> str:
+    if not path.exists():
+        return ""
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+class Logger:
+    def __init__(self, log_file: Path):
+        self.terminal = sys.stdout
+        self.log = open(log_file, "a", encoding="utf-8")
+
+    def write(self, message):
+        self.terminal.write(message)
+        self.terminal.flush()
+        self.log.write(message)
+        self.log.flush()
+
+    def flush(self):
+        self.terminal.flush()
+        self.log.flush()
+
+def kill_proc_tree(pid: int):
+    """在 Windows 上以 taskkill 終止整個程序樹，避免殘留 uvicorn / node 子程序"""
+    try:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+    except Exception:
+        pass
+
+def main():
+    parser = argparse.ArgumentParser(description="AI 綜合平台 一鍵啟動器")
+    parser.add_argument("--mock", action="store_true", help="強制以 LLM_MODE=mock 啟動")
+    parser.add_argument("--check", action="store_true", help="僅執行環境、設定與資料庫檢查，不安裝或啟動服務")
+    parser.add_argument("--no-browser", action="store_true", help="服務啟動後不自動開啟瀏覽器")
+    parser.add_argument("--reset-deps", action="store_true", help="忽略快取雜湊，強制重新安裝依賴")
+    args = parser.parse_args()
+
+    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    log_file = LOGS_DIR / f"start-{timestamp}.log"
+    sys.stdout = Logger(log_file)
+
+    print("=" * 62)
+    print("  AI 平台 一鍵啟動 (Windows Localhost BYOK)")
+    print("=" * 62)
+    print("本次將依序執行：")
+    print("  [1] 環境檢查 (scripts\\check_env.py)")
+    print("  [2] 設定檔初始化 (scripts\\init_env.py)")
+    print("  [3] 資料庫連線檢查 (scripts\\check_db.py)")
+    if not args.check:
+        print("  [4] Python 虛擬環境檢查 (.venv)")
+        print("  [5] 後端依賴安裝 (pip install -r backend\\requirements.txt)")
+        print("  [6] 前端依賴安裝 (npm.cmd install)")
+        print("  [7] 啟動後端 API (http://127.0.0.1:8000)")
+        print("  [8] 啟動前端介面 (http://127.0.0.1:5173)")
+    print("-" * 62)
+
+    # 步驟 1: 環境檢查
+    print("\n[步驟 1] 環境檢查")
+    ret = subprocess.call([sys.executable, "scripts\\check_env.py"])
+    if ret != 0:
+        return ret
+
+    # 步驟 2: .env 初始化
+    print("\n[步驟 2] 設定檔初始化")
+    ret = subprocess.call([sys.executable, "scripts\\init_env.py"])
+    if ret != 0:
+        return ret
+
+    # 步驟 3: 資料庫連線檢查
+    print("\n[步驟 3] 資料庫連線檢查")
+    ret_db = subprocess.call([sys.executable, "scripts\\check_db.py"])
+    # 若在 check 模式下，即便資料庫未就緒也輸出引導並完成檢查
+    if args.check:
+        print("\n" + "=" * 62)
+        print("  [檢查完成] 環境與腳本結構驗證完成。")
+        print("=" * 62)
+        return 0
+
+    # 步驟 4: 虛擬環境
+    print("\n[步驟 4] 檢查 Python 虛擬環境")
+    if not VENV_DIR.exists() or not VENV_PYTHON.exists():
+        print(f">> 指令：python -m venv .venv")
+        ret = subprocess.call([sys.executable, "-m", "venv", ".venv"])
+        if ret != 0:
+            print("[FAIL] 建立虛擬環境失敗。")
+            return ret
+        print("   [OK] .venv 虛擬環境建立成功。")
+    else:
+        print("   [OK] .venv 已存在。")
+
+    # 步驟 5: 後端依賴
+    print("\n[步驟 5] 檢查後端依賴")
+    req_file = BASE_DIR / "backend" / "requirements.txt"
+    current_req_hash = get_file_hash(req_file)
+    old_req_hash = DEPS_HASH_FILE.read_text().strip() if DEPS_HASH_FILE.exists() else ""
+
+    if args.reset_deps or current_req_hash != old_req_hash:
+        print(">> 指令：.venv\\Scripts\\pip install -r backend\\requirements.txt")
+        ret = subprocess.call([str(VENV_PIP), "install", "-r", str(req_file)])
+        if ret != 0:
+            print("[FAIL] 後端依賴安裝失敗。")
+            return ret
+        DEPS_HASH_FILE.write_text(current_req_hash)
+        print("   [OK] 後端依賴安裝完成。")
+    else:
+        print("   [OK] 後端依賴無變更，跳過安裝。")
+
+    # 步驟 6: 前端依賴
+    print("\n[步驟 6] 檢查前端依賴")
+    pkg_file = BASE_DIR / "frontend" / "package.json"
+    current_pkg_hash = get_file_hash(pkg_file)
+    old_pkg_hash = FE_LOCK_HASH_FILE.read_text().strip() if FE_LOCK_HASH_FILE.exists() else ""
+
+    if args.reset_deps or current_pkg_hash != old_pkg_hash or not (BASE_DIR / "frontend" / "node_modules").exists():
+        print(">> 指令：npm.cmd install (於 frontend 目錄)")
+        ret = subprocess.call(["npm.cmd", "install"], cwd=str(BASE_DIR / "frontend"))
+        if ret != 0:
+            print("[FAIL] 前端依賴安裝失敗。")
+            return ret
+        FE_LOCK_HASH_FILE.write_text(current_pkg_hash)
+        print("   [OK] 前端依賴安裝完成。")
+    else:
+        print("   [OK] 前端依賴無變更，跳過安裝。")
+
+    # 啟動後端與前端
+    print("\n" + "=" * 62)
+    print("  正在啟動服務 (按 Ctrl+C 可停止全部程序)")
+    print(f"  日誌檔案: {log_file}")
+    print("=" * 62)
+
+    env_overrides = os.environ.copy()
+    if args.mock:
+        env_overrides["LLM_MODE"] = "mock"
+
+    be_cmd = [
+        str(VENV_PYTHON), "-m", "uvicorn", "app.main:app",
+        "--host", "127.0.0.1", "--port", "8000"
+    ]
+    fe_cmd = ["npm.cmd", "run", "dev", "--", "--host", "127.0.0.1"]
+
+    print(f"\n>> 啟動後端：{' '.join(be_cmd)}")
+    be_proc = subprocess.Popen(
+        be_cmd,
+        cwd=str(BASE_DIR / "backend"),
+        env=env_overrides,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        encoding="utf-8",
+        errors="replace"
+    )
+
+    print(f">> 啟動前端：{' '.join(fe_cmd)}")
+    fe_proc = subprocess.Popen(
+        fe_cmd,
+        cwd=str(BASE_DIR / "frontend"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        encoding="utf-8",
+        errors="replace"
+    )
+
+    import threading
+
+    def stream_output(proc, prefix):
+        try:
+            for line in iter(proc.stdout.readline, ''):
+                if line:
+                    sys.stdout.write(f"[{prefix}] {line}")
+                    sys.stdout.flush()
+        except Exception:
+            pass
+
+    t1 = threading.Thread(target=stream_output, args=(be_proc, "BE"), daemon=True)
+    t2 = threading.Thread(target=stream_output, args=(fe_proc, "FE"), daemon=True)
+    t1.start()
+    t2.start()
+
+    # 自動開啟瀏覽器
+    if not args.no_browser:
+        def open_browser():
+            time.sleep(3)
+            import webbrowser
+            print("\n>> 正在開啟預設瀏覽器: http://127.0.0.1:5173")
+            webbrowser.open("http://127.0.0.1:5173")
+        threading.Thread(target=open_browser, daemon=True).start()
+
+    try:
+        while be_proc.poll() is None and fe_proc.poll() is None:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        print("\n\n>> 正在安全終止所有程序...")
+    finally:
+        kill_proc_tree(be_proc.pid)
+        kill_proc_tree(fe_proc.pid)
+        print(">> 已完全終止程序：[BE]、[FE]。")
+
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
