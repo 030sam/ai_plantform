@@ -18,6 +18,15 @@
 
 ## 紀錄
 
+### D-010　P1-00 初始化完成與 7 大角色 Subagent 體系建立
+- 日期：2026-11-23
+- 角色：【PM 小專】
+- 關聯：P1-00、01-team-roles.md
+- 決定：完成 Git 版控初始化、配置雙層嚴格 .gitignore；建立 pm_agent、designer_agent、be_core_agent、be_data_agent、fe_chat_agent、fe_admin_agent、qa_test_agent 共 7 個各司其職的 Subagent 體系；建立 AI_platform 目錄結構、FastAPI 最小骨架、Vue 3 前端配置與 Windows 一鍵啟動檢查腳本。
+- 理由：確保團隊各角色獨立自主並能相互溝通，同時嚴守專案規範邊界與敏感資料隔離。
+- 替代方案：單一對話內混雜所有角色實作（不利於專責審查與邊界維護）。
+- PO 狀態：已確認（PO 要求每個角色各自獨立 Subagent 並依規劃動工）
+
 ### D-009　不自動重試 429
 - 日期：2026-11-23
 - 角色：【BE 小核】

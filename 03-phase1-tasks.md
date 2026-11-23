@@ -21,7 +21,7 @@
 
 ## 任務清單
 
-### P1-00　專案初始化
+### [x] P1-00　專案初始化（2026-11-23 完成）
 - **負責**：PM 小專、BE 小核、FE 小管
 - **相依**：Q3（可預設）、Q10 ✅、Q11 ✅、Q23（版本，待回覆）
 - **內容**：建立目錄結構（見 `CLAUDE.md` §6）、`.gitignore`（含 `.env`、`storage/`、`logs/`、備份檔）、`.env.example`（含 `DATABASE_URL`、`TEST_DATABASE_URL`、`FERNET_MASTER_KEY`、`LLM_MODE`）、後端與前端各自可啟動的最小骨架、Lint/Format 設定。
