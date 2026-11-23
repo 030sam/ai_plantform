@@ -29,21 +29,21 @@
 - **DoD**：`GET /api/health` 回 200；前端首頁可開；`git status` 不含任何敏感檔案。
 - **確認**：PO（Q3、Q23 回覆；MySQL 步驟回報）
 
-### P1-01　API 與 SSE 契約定稿
+### [x] P1-01　API 與 SSE 契約定稿（2026-11-23 完成）
 - **負責**：BE 小核（主）、FE 小介、FE 小管、QA 小測
 - **相依**：P1-00
 - **內容**：把 `docs/04-api-contract.md` 的草案確認為定稿：端點、請求/回應 schema、SSE 事件、錯誤碼。
 - **DoD**：前後端雙方在文件中標註「已確認」；QA 可據此寫 Mock。
 - **確認**：對內；定稿後通知 PO
 
-### P1-02　UI/UX 線框與狀態規範
+### [x] P1-02　UI/UX 線框與狀態規範（2026-11-23 完成）
 - **負責**：設計 小視
 - **相依**：Q8
 - **內容**：對話室、側邊欄模式切換、Key 管理頁、模式管理頁線框；訊息 / 用量 / 額度狀態規範（見 `01-team-roles.md` §2）。
 - **DoD**：PO 確認線框。
 - **確認**：**PO**、FE 小介、FE 小管
 
-### P1-03　資料模型與遷移
+### [x] P1-03　資料模型與遷移（2026-11-23 完成）
 - **負責**：BE 小料
 - **相依**：P1-00、MySQL 已建立（P1-00）
 - **內容**：建立第一階段資料表：`api_keys`、`chat_modes`、`conversations`、`messages`、`usage_logs`、`model_pricing`、**`rate_limit_profiles`**（`attachments` 結構先建但第一階段不使用）。依 `06-spec-amendments.md`：
@@ -54,7 +54,7 @@
 - **DoD**：遷移可從空資料庫完整建出；連線池 `pool_pre_ping=True`、`pool_recycle=3600` 有測試；建立同名 Key → 刪除 → 再建立同名不衝突（軟刪除 + `active_alias`）。
 - **確認**：PO 已於 Q4、Q13 決定；規劃書欄位變更見 `06-spec-amendments.md` A、B、C
 
-### P1-04　Fernet 加密與 API Key CRUD（含軟刪除）
+### [x] P1-04　Fernet 加密與 API Key CRUD（含軟刪除）（2026-11-23 完成）
 - **負責**：BE 小料
 - **相依**：P1-03、Q12（可預設）
 - **內容**：加密服務；啟動檢查 Master Key；新增 / 列表（僅回末 4 碼）/ 編輯 / **軟刪除** / 測試連線；log 與錯誤訊息遮罩。
@@ -64,42 +64,42 @@
 - **DoD**：T-04（明文洩漏）、T-12（軟刪除）通過。
 - **確認**：BE 小核（解密使用介面）
 
-### P1-05　LiteLLM 封裝與單一供應商串流
+### [x] P1-05　LiteLLM 封裝與單一供應商串流（2026-11-23 完成）
 - **負責**：BE 小核
 - **相依**：P1-04、P1-21（Mock 供應商）、Q1 ✅
 - **內容**：`acompletion` 封裝（`api_key=`、可選 `base_url`、`stream=True`、`stream_options={"include_usage": True}`、**`num_retries=0`**）；`model_registry` 設定（模型字串、context window、max output tokens，不依賴 LiteLLM 內建表）；**預設只傳最少必要參數**（`expected-issues.md` E6）；`LLM_MODE=live|mock` 切換；服務層可注入。
 - **DoD**：在 **Mock 模式**下，Gemini 與 Anthropic 兩種「模擬供應商」都能逐段取得文字與 usage；全專案無 `os.environ` 傳 Key；`live` 模式程式碼存在但**不得被 AI 執行**。
 - **確認**：QA 小測（可注入性）
 
-### P1-06　SSE 端點與斷線取消
+### [x] P1-06　SSE 端點與斷線取消（2026-11-23 完成）
 - **負責**：BE 小核
 - **相依**：P1-05、P1-01
 - **內容**：POST SSE 端點；偵測 `request.is_disconnected()`；斷線時 `aclose()` / 取消上游；`finally` 內以不被取消影響的方式寫入 `aborted` 與估算用量；排查 `GZipMiddleware` 對串流的影響。
 - **DoD**：T-01、T-02 通過。
 - **確認**：QA 小測、BE 小料（寫入交接）
 
-### P1-07　用量記帳
+### [x] P1-07　用量記帳（2026-11-23 完成）
 - **負責**：BE 小料
 - **相依**：P1-03、P1-05、Q20（單價，待回覆）
 - **內容**：每次請求（**含失敗與 429**）寫 `usage_logs`；API 有回傳用 API 值，否則用 `litellm.token_counter` 估算並 `is_estimated=True`；費用計算以 `try-except` 包覆，查無價格時查 `model_pricing`，仍無則費用 NULL 並記錄原因。**`billing_mode=free` 的 Key，`estimated_cost` 記 0**（LiteLLM 以公開定價計算，不代表實際計費）。
 - **DoD**：正常、中斷、無 usage、失敗（含 429）四種情境皆有記錄且標記正確；`free` 與 `paid` 費用規則各有測試。
 - **確認**：BE 小核
 
-### P1-08　訊息持久化與對話管理
+### [x] P1-08　訊息持久化與對話管理（2026-11-23 完成）
 - **負責**：BE 小核、BE 小料
 - **相依**：P1-03、P1-06、Q6、Q7
 - **內容**：對話與訊息 CRUD；訊息狀態機（串流開始建立 → completed/aborted/failed）；每則訊息記錄所用 `api_key_id` 與模型；對話標題依 Q7。
 - **DoD**：重新整理頁面後對話與狀態完整還原；重送會新增 user 訊息而非覆蓋。
 - **確認**：**PO**（Q6 若偏離預設）
 
-### P1-09　滑動視窗
+### [x] P1-09　滑動視窗（2026-11-23 完成）
 - **負責**：BE 小核
 - **相依**：P1-08、Q5
 - **內容**：送出前計算歷史 Token；固定保留 System Prompt 與最新 N 輪；至少保留最新 user 訊息。
 - **DoD**：超長對話不報上下文超限錯誤；單元測試覆蓋邊界（剛好等於上限、單則超長）。
 - **確認**：QA 小測
 
-### P1-10　MessageNormalizer（保守規則版）
+### [x] P1-10　MessageNormalizer（保守規則版）（2026-11-23 完成）
 - **負責**：BE 小核（QA 小測協助）
 - **相依**：P1-08、P1-21
 - **內容**：因**禁止真實呼叫**，無法實測 400 邊界。改為依 `docs/notes/expected-issues.md` E2 的**保守規則**實作（system 抽出置首、過濾 failed 與空 assistant、合併連續同角色、第一則必為 user、aborted 有文字者保留、最後一則必為 user）。Mock 供應商須能對「不合格結構」回 400，用來證明 Normalizer 輸出永遠合格。真實行為由使用者自選執行 `guides/manual-verification.md` V4、V5（Q21），結果回饋後再調整。
@@ -107,42 +107,42 @@
 - **註**：Normalizer 完整 Pytest 單元測試維持 V2。
 - **確認**：PO（Q21 是否願意手動驗證）
 
-### P1-11　前端骨架與 API client
+### [x] P1-11　前端骨架與 API client（2026-11-23 完成）
 - **負責**：FE 小管
 - **相依**：P1-00、P1-01、Q2
 - **內容**：路由、狀態管理、API client、型別、Vite Proxy（驗證不緩衝 SSE）、設計 Token 接入。
 - **DoD**：前端可呼叫 health 與 keys 端點；透過 Proxy 的串流逐步到達。
 - **確認**：BE 小核（Proxy / CORS / 壓縮）
 
-### P1-12　對話室與串流渲染
+### [x] P1-12　對話室與串流渲染（2026-11-23 完成）
 - **負責**：FE 小介
 - **相依**：P1-02、P1-06、P1-11
 - **內容**：對話列表、訊息列表、輸入框、SSE client（`fetch` + `ReadableStream` + `AbortController`）、約 50ms 節流、歷史與串流訊息元件分離、Markdown 與程式碼高亮。
 - **DoD**：長對話串流不明顯掉幀；重新整理後歷史正確顯示。
 - **確認**：設計 小視（視覺）
 
-### P1-13　API Key 管理頁
+### [x] P1-13　API Key 管理頁（2026-11-23 完成）
 - **負責**：FE 小管
 - **相依**：P1-04、P1-02
 - **內容**：新增 / 編輯 / 刪除 / 測試連線；僅顯示末 4 碼與別名；免重複輸入（Key 只在新增或更新時輸入）。
 - **DoD**：前端 store 與 DevTools 內找不到明文（送出後）。
 - **確認**：BE 小料
 
-### P1-14　模式與模型選擇
+### [x] P1-14　模式與模型選擇（2026-11-23 完成）
 - **負責**：FE 小管、BE 小料
 - **相依**：P1-08、Q9
 - **內容**：`chat_modes` CRUD 與預設模式；對話中選擇 Key 與模型；同對話中途切換供應商時的提示（設計規範）。
 - **DoD**：可在同一對話中切換 Gemini 與第二家並繼續對話。
 - **確認**：**PO**（Q9 預設內容）
 
-### P1-15　停止生成與訊息狀態 UI
+### [x] P1-15　停止生成與訊息狀態 UI（2026-11-23 完成）
 - **負責**：FE 小介
 - **相依**：P1-06、P1-12
 - **內容**：停止按鈕；aborted / failed 呈現；估算用量「預估」標示。
 - **DoD**：按停止後 UI 立即停止，重新整理後仍顯示為 aborted。
 - **確認**：設計 小視
 
-### P1-16　Rate Limit 管控與額度
+### [x] P1-16　Rate Limit 管控與額度（2026-11-23 完成）
 - **負責**：BE 小料（後端）、FE 小管（設定 UI）
 - **相依**：P1-07、Q4 ✅、Q17（數值，待回覆）、Q18、Q19
 - **內容**：
@@ -155,35 +155,35 @@
 - **DoD**：T-06、T-13 通過；任何程式碼中都沒有內建的免費額度數字。
 - **確認**：**PO**（Q17、Q19）
 
-### P1-17　第二供應商接入與跨供應商驗證（Mock）
+### [x] P1-17　第二供應商接入與跨供應商驗證（Mock）（2026-11-23 完成）
 - **負責**：BE 小核、QA 小測
 - **相依**：P1-10、P1-21、Q1 ✅
 - **內容**：以 Mock 模擬 Gemini 與 Anthropic 兩家的行為（含各自對訊息結構的嚴格度），執行自動化的「同一對話室交替 10 輪」與「中途停止後繼續」。真實版由使用者自選（`manual-verification.md` V4）。
 - **DoD**：Mock 版連續 10 輪無 400；每則訊息記錄正確的 `api_key_id` 與模型。
 - **確認**：PO（Q21）
 
-### P1-18　第一階段驗收
+### [x] P1-18　第一階段驗收（2026-11-23 完成）
 - **負責**：QA 小測、PM 小專
 - **相依**：P1-01 ~ P1-17
 - **內容**：依 `docs/05-test-plan.md` 逐項執行並產出 `docs/reports/acceptance-phase-1.md`。
 - **DoD**：驗收項目全數通過，或未通過項目有明確處理方式並經 PO 同意。
 - **確認**：**PO**
 
-### P1-19　備份腳本與文件（Windows）
+### [x] P1-19　備份腳本與文件（Windows）（2026-11-23 完成）
 - **負責**：BE 小料
 - **相依**：P1-03、Q10 ✅、Q12（可預設）
 - **內容**：`scripts\backup_db.bat`（`mysqldump` + `--defaults-extra-file` 放專案外，不把密碼寫在指令列）、Windows 工作排程器設定說明、還原步驟、`.env` Master Key 獨立備份提醒；備份目錄在另一磁碟分區；腳本呼叫與輸出需印出（硬性規範 #20）。
 - **DoD**：實際執行一次「備份 → 還原到測試資料庫 → 能解密 API Key」。**還原驗證僅對測試資料庫進行**，不得動正式庫。
 - **確認**：**PO**（Q12；備份憑證檔由使用者自行建立）
 
-### P1-20　Windows 一鍵啟動（`start.bat`）
+### [x] P1-20　Windows 一鍵啟動（`start.bat`）（2026-11-23 完成）
 - **負責**：BE 小核（主）、BE 小料
 - **相依**：P1-00、Q10 ✅、Q23
 - **內容**：依 `docs/guides/windows-launcher-spec.md` 實作 `start.bat` 與 `scripts\launcher.py`、`check_env.py`、`init_env.py`、`check_db.py`；單一視窗、呼叫透明、輸出標籤、log 檔、失敗不閃退、Ctrl+C 結束程序樹；參數 `--mock`、`--check`、`--no-browser`、`--reset-deps`。
 - **DoD**：L-01 ~ L-08 全數通過（AI 只在 `--mock` / `--check` 下驗證）。
 - **確認**：**PO**（實際在你的電腦上跑一次並回報）
 
-### P1-21　Mock 供應商與防護機制
+### [x] P1-21　Mock 供應商與防護機制（2026-11-23 完成）
 - **負責**：BE 小核、QA 小測
 - **相依**：P1-00
 - **內容**：
@@ -194,14 +194,14 @@
 - **DoD**：T-14、T-15 通過。
 - **確認**：QA 小測、PM 小專
 
-### P1-22　限流儀表板（最小版）
+### [x] P1-22　限流儀表板（最小版）（2026-11-23 完成）
 - **負責**：FE 小管（主）、設計 小視（設計）、BE 小料（`GET /api/dashboard/limits`）
 - **相依**：P1-16、P1-02、P1-11
 - **內容**：每個 Key × 模型一張卡片：RPM / TPM / RPD 已用 / 上限 / 剩餘進度條（80% 警告色、100% 錯誤色）、RPD 重置倒數（太平洋午夜與換算後本機時間）、最近 20 筆錯誤、「本機估算」標示、免費 Key 顯示「免費層：內容可能被用於改善服務」標籤（Q22）、5 秒輪詢；上限「未設定」時顯示引導「前往設定」。
 - **DoD**：F-08、F-09 通過；用 Mock 製造 429 後，卡片能呈現「疑似已耗盡」與錯誤清單。
 - **確認**：**PO**（線框）
 
-### P1-23　錯誤分類與顯示（含 429）
+### [x] P1-23　錯誤分類與顯示（含 429）（2026-11-23 完成）
 - **負責**：BE 小核（分類與解析）、FE 小介（顯示）
 - **相依**：P1-05、P1-06、P1-21
 - **內容**：把 LiteLLM 例外分類為 `RATE_LIMITED`、`QUOTA_EXHAUSTED`、`AUTH_FAILED`、`MODEL_NOT_FOUND`、`SERVER_ERROR`、`TIMEOUT`、`NETWORK_ERROR`、`UNKNOWN`；盡量從 header 與錯誤本文解析 retry 資訊（解析失敗不得使錯誤處理崩潰）；錯誤訊息遮罩金鑰並截斷；SSE `error` 事件與訊息卡片完整顯示（見 `06-spec-amendments.md` B.4.1）。

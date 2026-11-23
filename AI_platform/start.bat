@@ -30,4 +30,3 @@ if %LAUNCHER_EXIT% neq 0 (
     pause
 )
 
-exit /b %LAUNCHER_EXIT%

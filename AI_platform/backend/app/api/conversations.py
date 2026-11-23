@@ -1,0 +1,129 @@
+import datetime
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select, delete
+from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import BaseModel
+from app.core.database import get_db
+from app.models.conversations import Conversation
+from app.models.messages import Message
+
+router = APIRouter(prefix="/api/conversations", tags=["Conversations"])
+
+
+class ConversationCreate(BaseModel):
+    title: Optional[str] = "新對話"
+    mode_id: Optional[int] = None
+
+
+class ConversationUpdate(BaseModel):
+    title: Optional[str] = None
+    mode_id: Optional[int] = None
+
+
+class ConversationResponse(BaseModel):
+    id: int
+    title: str
+    mode_id: Optional[int]
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+
+
+class MessageResponse(BaseModel):
+    id: int
+    conversation_id: int
+    role: str
+    status: str
+    content_blocks: list
+    api_key_id: Optional[int]
+    model: Optional[str]
+    usage: Optional[dict]
+    created_at: datetime.datetime
+
+
+@router.get("", response_model=List[ConversationResponse])
+async def list_conversations(db: AsyncSession = Depends(get_db)):
+    stmt = select(Conversation).order_by(Conversation.updated_at.desc())
+    result = await db.execute(stmt)
+    convs = result.scalars().all()
+    return [
+        ConversationResponse(
+            id=c.id,
+            title=c.title,
+            mode_id=c.mode_id,
+            created_at=c.created_at,
+            updated_at=c.updated_at
+        ) for c in convs
+    ]
+
+
+@router.post("", response_model=ConversationResponse, status_code=status.HTTP_201_CREATED)
+async def create_conversation(req: ConversationCreate, db: AsyncSession = Depends(get_db)):
+    conv = Conversation(
+        title=req.title or "新對話",
+        mode_id=req.mode_id
+    )
+    db.add(conv)
+    await db.commit()
+    await db.refresh(conv)
+    return ConversationResponse(
+        id=conv.id,
+        title=conv.title,
+        mode_id=conv.mode_id,
+        created_at=conv.created_at,
+        updated_at=conv.updated_at
+    )
+
+
+@router.patch("/{conv_id}", response_model=ConversationResponse)
+async def update_conversation(conv_id: int, req: ConversationUpdate, db: AsyncSession = Depends(get_db)):
+    conv = await db.get(Conversation, conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="找不到該對話室")
+    if req.title is not None:
+        conv.title = req.title
+    if req.mode_id is not None:
+        conv.mode_id = req.mode_id
+    conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
+    await db.commit()
+    await db.refresh(conv)
+    return ConversationResponse(
+        id=conv.id,
+        title=conv.title,
+        mode_id=conv.mode_id,
+        created_at=conv.created_at,
+        updated_at=conv.updated_at
+    )
+
+
+@router.delete("/{conv_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_conversation(conv_id: int, db: AsyncSession = Depends(get_db)):
+    conv = await db.get(Conversation, conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="找不到該對話室")
+    await db.delete(conv)
+    await db.commit()
+    return None
+
+
+@router.get("/{conv_id}/messages", response_model=List[MessageResponse])
+async def get_conversation_messages(conv_id: int, db: AsyncSession = Depends(get_db)):
+    conv = await db.get(Conversation, conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="找不到該對話室")
+    stmt = select(Message).where(Message.conversation_id == conv_id).order_by(Message.id.asc())
+    result = await db.execute(stmt)
+    msgs = result.scalars().all()
+    return [
+        MessageResponse(
+            id=m.id,
+            conversation_id=m.conversation_id,
+            role=m.role,
+            status=m.status,
+            content_blocks=m.content_blocks,
+            api_key_id=m.api_key_id,
+            model=m.model,
+            usage=m.usage,
+            created_at=m.created_at
+        ) for m in msgs
+    ]

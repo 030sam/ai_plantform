@@ -1,6 +1,11 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
+from app.api.keys import router as keys_router
+from app.api.conversations import router as convs_router
+from app.api.chat import router as chat_router
+from app.api.dashboard import router as dashboard_router
+from app.api.modes import router as modes_router
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -11,11 +16,18 @@ app = FastAPI(
 # 依硬性規範設定 CORS（僅允許本機前端來源）
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
+    allow_origins=settings.cors_origins_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# 註冊路由
+app.include_router(keys_router)
+app.include_router(convs_router)
+app.include_router(chat_router)
+app.include_router(dashboard_router)
+app.include_router(modes_router)
 
 
 @app.get("/api/health", tags=["Health"])
