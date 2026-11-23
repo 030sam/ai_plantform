@@ -4,6 +4,7 @@ import ChatView from './views/ChatView.vue';
 import DashboardView from './views/DashboardView.vue';
 import KeysView from './views/KeysView.vue';
 import ModesView from './views/ModesView.vue';
+import OnboardingModal from './components/OnboardingModal.vue';
 
 interface HealthData {
   status: string;
@@ -14,8 +15,23 @@ interface HealthData {
 
 const currentTab = ref<'chat' | 'dashboard' | 'keys' | 'modes'>('chat');
 const health = ref<HealthData | null>(null);
+const showOnboarding = ref(false);
+
+function handleNavigateTab(tab: 'chat' | 'dashboard' | 'keys' | 'modes') {
+  currentTab.value = tab;
+}
 
 onMounted(async () => {
+  // 檢查是否初次進入 (若尚未完成則自動展開新手指引)
+  try {
+    const completed = localStorage.getItem('ai_platform_onboarding_completed');
+    if (!completed) {
+      showOnboarding.value = true;
+    }
+  } catch (err) {
+    console.error('檢查新手指引紀錄失敗:', err);
+  }
+
   try {
     const res = await fetch('/api/health');
     if (res.ok) {
@@ -45,32 +61,42 @@ onMounted(async () => {
         </div>
       </div>
 
-      <nav class="nav-tabs">
+      <div class="header-right">
+        <nav class="nav-tabs">
+          <button
+            :class="['nav-btn', { active: currentTab === 'chat' }]"
+            @click="currentTab = 'chat'"
+          >
+            <span class="btn-icon">💬</span> 對話室
+          </button>
+          <button
+            :class="['nav-btn', { active: currentTab === 'dashboard' }]"
+            @click="currentTab = 'dashboard'"
+          >
+            <span class="btn-icon">📊</span> 限流儀表板
+          </button>
+          <button
+            :class="['nav-btn', { active: currentTab === 'keys' }]"
+            @click="currentTab = 'keys'"
+          >
+            <span class="btn-icon">🔑</span> 金鑰管理
+          </button>
+          <button
+            :class="['nav-btn', { active: currentTab === 'modes' }]"
+            @click="currentTab = 'modes'"
+          >
+            <span class="btn-icon">⚙️</span> 模式設定
+          </button>
+        </nav>
+
         <button
-          :class="['nav-btn', { active: currentTab === 'chat' }]"
-          @click="currentTab = 'chat'"
+          class="guide-btn"
+          @click="showOnboarding = true"
+          title="開啟新手指引教學"
         >
-          <span class="btn-icon">💬</span> 對話室
+          <span class="guide-icon">💡</span> 新手指引
         </button>
-        <button
-          :class="['nav-btn', { active: currentTab === 'dashboard' }]"
-          @click="currentTab = 'dashboard'"
-        >
-          <span class="btn-icon">📊</span> 限流儀表板
-        </button>
-        <button
-          :class="['nav-btn', { active: currentTab === 'keys' }]"
-          @click="currentTab = 'keys'"
-        >
-          <span class="btn-icon">🔑</span> 金鑰管理
-        </button>
-        <button
-          :class="['nav-btn', { active: currentTab === 'modes' }]"
-          @click="currentTab = 'modes'"
-        >
-          <span class="btn-icon">⚙️</span> 模式設定
-        </button>
-      </nav>
+      </div>
     </header>
 
     <!-- 主頁面視圖 -->
@@ -80,6 +106,13 @@ onMounted(async () => {
       <KeysView v-else-if="currentTab === 'keys'" />
       <ModesView v-else-if="currentTab === 'modes'" />
     </main>
+
+    <!-- 新手引導互動視窗 (初次開啟或點擊指引觸發，可隨時跳過) -->
+    <OnboardingModal
+      :is-open="showOnboarding"
+      @close="showOnboarding = false"
+      @navigate-tab="handleNavigateTab"
+    />
   </div>
 </template>
 
@@ -198,6 +231,39 @@ onMounted(async () => {
 .mode-indicator.live .status-dot {
   background: #10b981;
   box-shadow: 0 0 8px #10b981;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.guide-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  border-radius: 8px;
+  color: #60a5fa;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.guide-btn:hover {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.5);
+  box-shadow: 0 0 14px rgba(59, 130, 246, 0.25);
+  transform: translateY(-1px);
+}
+
+.guide-icon {
+  font-size: 0.92rem;
 }
 
 .nav-tabs {
