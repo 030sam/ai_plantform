@@ -16,7 +16,9 @@ defineProps<{
     <div class="message-bubble">
       <div class="message-header">
         <span class="role-name">{{ modelName }}</span>
-        <span class="status-tag streaming">串流生成中...</span>
+        <span class="status-tag streaming">
+          <span class="pulse-dot"></span> 串流生成中
+        </span>
       </div>
 
       <div class="message-body">
@@ -30,55 +32,84 @@ defineProps<{
 <style scoped>
 .message-row {
   display: flex;
-  gap: 12px;
-  max-width: 85%;
+  gap: 14px;
+  max-width: 82%;
   align-self: flex-start;
   margin-top: 8px;
+  animation: fadeIn 0.25s ease-out;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .message-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background-color: var(--color-bg-sidebar);
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.1rem;
+  font-size: 1.15rem;
   flex-shrink: 0;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.25);
 }
 
 .message-bubble {
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-left: 4px solid var(--color-primary);
-  border-radius: var(--radius-lg);
-  padding: 12px 16px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 4px solid #3b82f6;
+  border-radius: 18px 18px 18px 4px;
+  padding: 14px 18px;
+  box-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.3);
+  color: #f1f5f9;
 }
 
 .message-header {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.8rem;
-  color: var(--color-text-muted);
-  margin-bottom: 4px;
+  font-size: 0.76rem;
+  color: #94a3b8;
+  margin-bottom: 6px;
 }
 
 .role-name {
   font-weight: 600;
+  color: #38bdf8;
 }
 
 .status-tag.streaming {
-  color: var(--color-primary);
-  animation: pulse 1.5s infinite;
+  color: #38bdf8;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.7rem;
+}
+
+.pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8;
+  animation: pulse 1.2s infinite;
 }
 
 .cursor {
-  color: var(--color-primary);
-  animation: blink 1s infinite;
+  color: #38bdf8;
+  animation: blink 0.9s infinite;
   margin-left: 2px;
+  font-size: 1.1em;
+}
+
+.message-body {
+  font-size: 0.95rem;
+  line-height: 1.65;
+  word-break: break-word;
 }
 
 @keyframes blink {
@@ -87,7 +118,7 @@ defineProps<{
 }
 
 @keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.85); }
 }
 </style>

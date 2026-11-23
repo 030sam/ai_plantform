@@ -30,6 +30,7 @@ frontend/dist/
 AI_platform/frontend/dist/
 AI_platform/frontend/node_modules/
 AI_platform/.venv/
+*.hash
 
 # Storage & User Data (Strictly non-versioned)
 storage/

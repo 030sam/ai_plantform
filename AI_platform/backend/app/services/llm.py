@@ -5,11 +5,83 @@ from app.services.fake_provider import FakeProvider
 
 # 模型註冊表 (依 D-002 與 expected-issues.md E1：不依賴 LiteLLM 內建表)
 MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
+    # Google Gemini 核心系列 (官方主力支援最多 6 款)
+    "gemini-2.5-pro": {
+        "litellm_model": "gemini/gemini-2.5-pro",
+        "provider": "gemini",
+        "context_window": 2097152,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "gemini-2.5-flash": {
+        "litellm_model": "gemini/gemini-2.5-flash",
+        "provider": "gemini",
+        "context_window": 1048576,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "gemini-2.0-flash": {
+        "litellm_model": "gemini/gemini-2.0-flash",
+        "provider": "gemini",
+        "context_window": 1048576,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "gemini-2.0-flash-lite": {
+        "litellm_model": "gemini/gemini-2.0-flash-lite",
+        "provider": "gemini",
+        "context_window": 1048576,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "gemini-1.5-pro": {
+        "litellm_model": "gemini/gemini-1.5-pro",
+        "provider": "gemini",
+        "context_window": 2097152,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "gemini-1.5-flash": {
+        "litellm_model": "gemini/gemini-1.5-flash",
+        "provider": "gemini",
+        "context_window": 1048576,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
     "gemini-3.5-flash-lite": {
         "litellm_model": "gemini/gemini-3.5-flash-lite",
         "provider": "gemini",
         "context_window": 1048576,
         "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    # Anthropic Claude 系列
+    "claude-3-7-sonnet": {
+        "litellm_model": "anthropic/claude-3-7-sonnet-20250219",
+        "provider": "anthropic",
+        "context_window": 200000,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "claude-3-5-sonnet": {
+        "litellm_model": "anthropic/claude-3-5-sonnet-20241022",
+        "provider": "anthropic",
+        "context_window": 200000,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "claude-3-5-haiku": {
+        "litellm_model": "anthropic/claude-3-5-haiku-20241022",
+        "provider": "anthropic",
+        "context_window": 200000,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "claude-3-opus": {
+        "litellm_model": "anthropic/claude-3-opus-20240229",
+        "provider": "anthropic",
+        "context_window": 200000,
+        "max_output_tokens": 4096,
         "default_thinking": None,
     },
     "claude-sonnet-5-5": {

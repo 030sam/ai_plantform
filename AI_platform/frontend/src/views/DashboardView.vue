@@ -180,7 +180,7 @@ function getProgressPercent(used: number, limit: number | null): number {
 <style scoped>
 .dashboard-page {
   padding: 32px 40px;
-  max-width: 1200px;
+  max-width: 1240px;
   margin: 0 auto;
 }
 
@@ -188,47 +188,57 @@ function getProgressPercent(used: number, limit: number | null): number {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  margin-bottom: 24px;
+  margin-bottom: 28px;
 }
 
 .dash-header h2 {
   font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   margin-bottom: 4px;
+  color: var(--color-text-main);
 }
 
 .subtitle {
   color: var(--color-text-muted);
-  font-size: 0.9rem;
+  font-size: 0.88rem;
 }
 
 .estimate-pill {
-  background-color: var(--color-primary-subtle);
-  color: var(--color-primary);
-  font-size: 0.85rem;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  font-weight: 500;
+  background: rgba(59, 130, 246, 0.15);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  font-size: 0.82rem;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  font-weight: 600;
 }
 
 .cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(480px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(500px, 1fr));
   gap: 20px;
 }
 
 .limit-card {
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: 20px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 18px;
+  padding: 22px;
+  box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.3);
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.limit-card:hover {
+  border-color: rgba(59, 130, 246, 0.4);
+  transform: translateY(-2px);
 }
 
 .card-top {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
 
 .key-info {
@@ -238,121 +248,163 @@ function getProgressPercent(used: number, limit: number | null): number {
 }
 
 .key-alias {
-  font-weight: 600;
+  font-weight: 700;
   font-size: 1.05rem;
+  color: #f8fafc;
 }
 
 .provider-tag {
-  background-color: var(--color-bg-base);
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  font-size: 0.75rem;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.72rem;
   text-transform: uppercase;
+  color: #94a3b8;
+  font-weight: 600;
 }
 
 .tier-tag.free {
-  background-color: #fef3c7;
-  color: #b45309;
-  font-size: 0.75rem;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-weight: 600;
 }
 
 .tier-tag.paid {
-  background-color: #dbeafe;
-  color: #1e40af;
-  font-size: 0.75rem;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
+  background: rgba(59, 130, 246, 0.15);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-weight: 600;
 }
 
 .model-badge {
   font-family: var(--font-mono);
   font-size: 0.8rem;
-  color: var(--color-text-muted);
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.1);
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.2);
 }
 
 .alert-box.exhausted {
-  background-color: #fef2f2;
-  color: var(--color-error);
-  border: 1px solid #fecaca;
-  padding: 8px 12px;
-  border-radius: var(--radius-md);
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  padding: 10px 14px;
+  border-radius: 10px;
   font-size: 0.85rem;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
 
 .window-metric {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .metric-label {
   display: flex;
   justify-content: space-between;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
+  color: #94a3b8;
   margin-bottom: 6px;
 }
 
 .metric-val {
   font-family: var(--font-mono);
-  font-size: 0.85rem;
+  font-size: 0.84rem;
+  color: #f1f5f9;
+  font-weight: 500;
 }
 
 .progress-bar {
   height: 8px;
-  background-color: var(--color-bg-base);
-  border-radius: var(--radius-sm);
+  background: #0f172a;
+  border-radius: 9999px;
   overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.05);
 }
 
 .bar-fill {
   height: 100%;
-  transition: width 0.3s ease;
+  border-radius: 9999px;
+  transition: width 0.35s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.bar-fill.ok { background-color: var(--color-success); }
-.bar-fill.warning { background-color: var(--color-warning); }
-.bar-fill.exhausted { background-color: var(--color-error); }
-.bar-fill.unconfigured { background-color: var(--color-border); }
+.bar-fill.ok {
+  background: linear-gradient(90deg, #10b981, #059669);
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.4);
+}
+
+.bar-fill.warning {
+  background: linear-gradient(90deg, #f59e0b, #d97706);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.4);
+}
+
+.bar-fill.exhausted {
+  background: linear-gradient(90deg, #ef4444, #dc2626);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.4);
+}
+
+.bar-fill.unconfigured {
+  background: #334155;
+}
 
 .reset-time {
-  font-size: 0.75rem;
-  color: var(--color-text-subtle);
-  margin-top: 4px;
+  font-size: 0.72rem;
+  color: #64748b;
+  margin-top: 5px;
 }
 
 .recent-errors-section {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--color-border);
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .recent-errors-section h4 {
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   margin-bottom: 8px;
-  color: var(--color-text-muted);
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
 }
 
 .error-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.8rem;
-  margin-bottom: 4px;
+  font-size: 0.78rem;
+  margin-bottom: 6px;
 }
 
 .error-badge {
-  background-color: #fee2e2;
-  color: var(--color-error);
-  padding: 1px 4px;
-  border-radius: 2px;
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+  padding: 2px 6px;
+  border-radius: 4px;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.72rem;
+  font-weight: 600;
 }
 
 .error-msg {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: #cbd5e1;
+}
+
+.loading-state, .empty-state {
+  text-align: center;
+  padding: 60px 20px;
+  color: #64748b;
+  font-size: 0.95rem;
 }
 </style>

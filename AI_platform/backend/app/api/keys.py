@@ -16,7 +16,8 @@ def to_key_response(key_obj) -> KeyResponse:
         "soft_usd": float(key_obj.soft_limit_usd) if key_obj.soft_limit_usd is not None else None,
         "hard_usd": float(key_obj.hard_limit_usd) if key_obj.hard_limit_usd is not None else None,
     }
-    notice = "free_tier_may_be_used_for_improvement" if key_obj.billing_mode == "free" else None
+    # 依 Q22：僅 Google Gemini 的免費額度適用「內容依 Google 條款可能被用於改進服務」提示
+    notice = "google_free_tier_notice" if (key_obj.provider and key_obj.provider.lower() == "gemini" and key_obj.billing_mode == "free") else None
     return KeyResponse(
         id=key_obj.id,
         alias=key_obj.alias,

@@ -99,8 +99,20 @@ onMounted(loadModes);
         <div class="form-group">
           <label>預設模型：</label>
           <select v-model="editingMode.default_model">
-            <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option>
-            <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
+            <optgroup label="Google Gemini">
+              <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
+              <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
+              <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
+              <option value="gemini-2.0-flash-lite">Gemini 2.0 Flash-Lite</option>
+              <option value="gemini-1.5-pro">Gemini 1.5 Pro</option>
+              <option value="gemini-1.5-flash">Gemini 1.5 Flash</option>
+            </optgroup>
+            <optgroup label="Anthropic Claude">
+              <option value="claude-3-7-sonnet">Claude 3.7 Sonnet</option>
+              <option value="claude-3-5-sonnet">Claude 3.5 Sonnet</option>
+              <option value="claude-3-5-haiku">Claude 3.5 Haiku</option>
+              <option value="claude-3-opus">Claude 3 Opus</option>
+            </optgroup>
           </select>
         </div>
 
@@ -121,78 +133,97 @@ onMounted(loadModes);
 <style scoped>
 .modes-page {
   padding: 32px 40px;
-  max-width: 900px;
+  max-width: 960px;
   margin: 0 auto;
 }
 
 .page-header {
-  margin-bottom: 24px;
+  margin-bottom: 28px;
 }
 
 .page-header h2 {
   font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #f8fafc;
 }
 
 .subtitle {
   color: var(--color-text-muted);
-  font-size: 0.9rem;
+  font-size: 0.88rem;
+  margin-top: 4px;
 }
 
 .modes-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
   gap: 20px;
 }
 
 .mode-card {
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: 20px;
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 18px;
+  padding: 22px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mode-card:hover {
+  border-color: rgba(59, 130, 246, 0.4);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 30px -5px rgba(0, 0, 0, 0.4);
 }
 
 .card-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .mode-title {
-  font-weight: 600;
+  font-weight: 700;
   font-size: 1.1rem;
+  color: #f8fafc;
 }
 
 .type-pill {
-  background-color: var(--color-bg-base);
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  font-size: 0.75rem;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.72rem;
   text-transform: uppercase;
+  color: #94a3b8;
+  font-weight: 600;
 }
 
 .prompt-box {
-  background-color: var(--color-bg-base);
-  border-radius: var(--radius-md);
-  padding: 12px;
-  margin-bottom: 16px;
+  background: #111a2e;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 18px;
   flex: 1;
 }
 
 .box-label {
-  font-size: 0.75rem;
-  color: var(--color-text-subtle);
-  margin-bottom: 4px;
-  font-weight: 500;
+  font-size: 0.72rem;
+  color: #64748b;
+  margin-bottom: 6px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 .prompt-content {
   font-size: 0.85rem;
-  color: var(--color-text-main);
-  line-height: 1.5;
+  color: #cbd5e1;
+  line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -203,20 +234,38 @@ onMounted(loadModes);
   align-items: center;
   font-size: 0.8rem;
   color: var(--color-text-muted);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding-top: 12px;
+}
+
+.model-hint {
+  color: #38bdf8;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
 }
 
 .edit-btn {
-  padding: 4px 12px;
+  padding: 5px 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-bg-surface);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f1f5f9;
   cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 500;
+  transition: all 0.2s;
+}
+
+.edit-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.25);
 }
 
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background-color: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -224,11 +273,20 @@ onMounted(loadModes);
 }
 
 .modal {
-  background-color: var(--color-bg-surface);
-  border-radius: var(--radius-lg);
+  background: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 20px;
   padding: 28px;
-  max-width: 520px;
+  max-width: 540px;
   width: 90%;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
+  color: #f8fafc;
+}
+
+.modal h3 {
+  font-size: 1.2rem;
+  font-weight: 700;
+  margin-bottom: 20px;
 }
 
 .form-group {
@@ -237,44 +295,75 @@ onMounted(loadModes);
 
 .form-group label {
   display: block;
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   margin-bottom: 6px;
-  font-weight: 500;
+  font-weight: 600;
+  color: #cbd5e1;
 }
 
 .form-group input, .form-group select, .form-group textarea {
   width: 100%;
-  padding: 8px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background-color: var(--color-bg-base);
-  color: var(--color-text-main);
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-sm);
+  background: #131c2e;
+  color: #f8fafc;
   font-family: inherit;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.form-group input:focus, .form-group select:focus, .form-group textarea:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+}
+
+.form-group textarea {
+  resize: vertical;
+  line-height: 1.5;
 }
 
 .modal-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
   margin-top: 24px;
 }
 
 .cancel-btn, .confirm-btn {
-  padding: 8px 16px;
-  border-radius: var(--radius-md);
+  padding: 9px 18px;
+  border-radius: var(--radius-sm);
   border: none;
   cursor: pointer;
-  font-weight: 500;
+  font-weight: 600;
+  font-size: 0.88rem;
+  transition: all 0.2s;
 }
 
 .cancel-btn {
-  background-color: var(--color-bg-base);
-  color: var(--color-text-main);
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+
+.cancel-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .confirm-btn {
-  background-color: var(--color-primary);
+  background: var(--color-primary-gradient);
   color: white;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+}
+
+.confirm-btn:hover {
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.45);
+}
+
+.state-msg {
+  text-align: center;
+  padding: 60px 20px;
+  color: #64748b;
+  font-size: 0.95rem;
 }
 </style>

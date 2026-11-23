@@ -55,6 +55,27 @@ def kill_proc_tree(pid: int):
     except Exception:
         pass
 
+def release_port(port: int):
+    """檢查指定連接埠是否被佔用，若是則自動終止該殘留程序以釋放通訊埠"""
+    try:
+        res = subprocess.run(
+            f'netstat -ano | findstr ":{port} "',
+            shell=True,
+            capture_output=True,
+            text=True
+        )
+        if res.stdout:
+            for line in res.stdout.strip().splitlines():
+                if "LISTENING" in line:
+                    parts = line.split()
+                    pid = parts[-1]
+                    if pid.isdigit() and int(pid) > 0 and int(pid) != os.getpid():
+                        print(f">> 偵測到連接埠 {port} 被殘留背景程序 (PID: {pid}) 佔用，正在自動釋放...")
+                        subprocess.run(f"taskkill /F /PID {pid}", shell=True, capture_output=True)
+                        time.sleep(0.5)
+    except Exception:
+        pass
+
 def main():
     parser = argparse.ArgumentParser(description="AI 綜合平台 一鍵啟動器")
     parser.add_argument("--mock", action="store_true", help="強制以 LLM_MODE=mock 啟動")
@@ -157,6 +178,10 @@ def main():
     print("  正在啟動服務 (按 Ctrl+C 可停止全部程序)")
     print(f"  日誌檔案: {log_file}")
     print("=" * 62)
+
+    # 檢查並自動釋放可能被殘留佔用的通訊埠
+    release_port(8000)
+    release_port(5173)
 
     env_overrides = os.environ.copy()
     if args.mock:

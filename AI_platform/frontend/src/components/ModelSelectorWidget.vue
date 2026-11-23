@@ -1,0 +1,652 @@
+<script setup lang="ts">
+import { ref, computed } from 'vue';
+
+interface ModelInfo {
+  id: string;
+  name: string;
+  tagline: string;
+  context: string;
+  badge: string;
+  badgeType: 'flagship' | 'recommended' | 'fast' | 'light' | 'stable';
+  speed: string;
+  isFreeEligible: boolean;
+  provider: 'gemini' | 'anthropic';
+}
+
+const props = defineProps<{
+  modelValue: string;
+}>();
+
+const emit = defineEmits<{
+  (e: 'update:modelValue', value: string): void;
+  (e: 'change', value: string): void;
+}>();
+
+const isOpen = ref(false);
+const activeProviderTab = ref<'gemini' | 'anthropic'>('gemini');
+
+// 供應商核心模型定義 (依規範：每個供應商上限最多 6 個，每 ROW 2 個)
+const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
+  gemini: [
+    {
+      id: 'gemini-2.5-pro',
+      name: 'Gemini 2.5 Pro',
+      tagline: '最強深度推理 · 頂級邏輯與思維',
+      context: '2,000,000 Tokens (2M)',
+      badge: '旗艦推理',
+      badgeType: 'flagship',
+      speed: '均衡',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemini-2.5-flash',
+      name: 'Gemini 2.5 Flash',
+      tagline: '綜合旗艦 · 速度質量最佳平衡點',
+      context: '1,000,000 Tokens (1M)',
+      badge: '最推薦',
+      badgeType: 'recommended',
+      speed: '極快',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemini-2.0-flash',
+      name: 'Gemini 2.0 Flash',
+      tagline: '新世代多模態 · 毫秒級極速響應',
+      context: '1,000,000 Tokens (1M)',
+      badge: '極速',
+      badgeType: 'fast',
+      speed: '超快',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemini-2.0-flash-lite',
+      name: 'Gemini 2.0 Flash-Lite',
+      tagline: '極致低延遲 · 超省用量配額',
+      context: '1,000,000 Tokens (1M)',
+      badge: '超輕量',
+      badgeType: 'light',
+      speed: '光速',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemini-1.5-pro',
+      name: 'Gemini 1.5 Pro',
+      tagline: '百萬長上下文 · 穩定長文專案分析',
+      context: '2,000,000 Tokens (2M)',
+      badge: '穩定長文',
+      badgeType: 'stable',
+      speed: '一般',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemini-1.5-flash',
+      name: 'Gemini 1.5 Flash',
+      tagline: '經典高性價比 · 高頻日常調用首選',
+      context: '1,000,000 Tokens (1M)',
+      badge: '高頻經濟',
+      badgeType: 'recommended',
+      speed: '極快',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+  ],
+  anthropic: [
+    {
+      id: 'claude-3-7-sonnet',
+      name: 'Claude 3.7 Sonnet',
+      tagline: '最新混合思考 · 尖端編程與架構',
+      context: '200,000 Tokens',
+      badge: '旗艦推理',
+      badgeType: 'flagship',
+      speed: '中等',
+      isFreeEligible: false,
+      provider: 'anthropic',
+    },
+    {
+      id: 'claude-3-5-sonnet',
+      name: 'Claude 3.5 Sonnet',
+      tagline: '行業程式碼黃金標準 · 嚴謹結構',
+      context: '200,000 Tokens',
+      badge: '編程推薦',
+      badgeType: 'recommended',
+      speed: '快',
+      isFreeEligible: false,
+      provider: 'anthropic',
+    },
+    {
+      id: 'claude-3-5-haiku',
+      name: 'Claude 3.5 Haiku',
+      tagline: '高性價比輕量模型 · 極速響應',
+      context: '200,000 Tokens',
+      badge: '輕快',
+      badgeType: 'fast',
+      speed: '極快',
+      isFreeEligible: false,
+      provider: 'anthropic',
+    },
+    {
+      id: 'claude-3-opus',
+      name: 'Claude 3 Opus',
+      tagline: '複雜哲理推演 · 深邃長篇創作',
+      context: '200,000 Tokens',
+      badge: '深度思考',
+      badgeType: 'stable',
+      speed: '普通',
+      isFreeEligible: false,
+      provider: 'anthropic',
+    },
+  ],
+};
+
+const currentModelList = computed(() => ALL_MODELS[activeProviderTab.value].slice(0, 6));
+
+const currentModelObj = computed(() => {
+  for (const prov of ['gemini', 'anthropic'] as const) {
+    const found = ALL_MODELS[prov].find(m => m.id === props.modelValue);
+    if (found) return found;
+  }
+  // 歷史相容退回
+  return {
+    id: props.modelValue,
+    name: props.modelValue,
+    tagline: '自訂配置模型',
+    context: '自訂',
+    badge: '使用中',
+    badgeType: 'recommended' as const,
+    speed: '未知',
+    isFreeEligible: false,
+    provider: 'gemini' as const,
+  };
+});
+
+function selectModel(model: ModelInfo) {
+  emit('update:modelValue', model.id);
+  emit('change', model.id);
+  // 短暫延遲後關閉或保留由使用者決定
+  setTimeout(() => {
+    isOpen.value = false;
+  }, 220);
+}
+
+function toggleWidget() {
+  isOpen.value = !isOpen.value;
+}
+</script>
+
+<template>
+  <!-- 右下角現代化浮動切換器 -->
+  <div class="model-widget-container">
+    <!-- 展開時之面板 (右下角懸浮卡片) -->
+    <transition name="widget-pop">
+      <div v-if="isOpen" class="model-picker-panel">
+        <!-- 頂部 Header 與 供應商分頁 -->
+        <div class="panel-header">
+          <div class="header-left">
+            <span class="icon-sparkles">✨</span>
+            <div class="header-titles">
+              <span class="panel-title">快速選擇 AI 模型</span>
+              <span class="panel-sub">支援即時熱切換 · 點選立即生效</span>
+            </div>
+          </div>
+          <button class="close-btn" title="關閉" @click="isOpen = false">✕</button>
+        </div>
+
+        <!-- 供應商切換 Tab -->
+        <div class="provider-tabs">
+          <button
+            :class="['tab-btn', { active: activeProviderTab === 'gemini' }]"
+            @click="activeProviderTab = 'gemini'"
+          >
+            <span class="tab-icon">🌐</span>
+            Google Gemini
+            <span class="count-pill">6</span>
+          </button>
+          <button
+            :class="['tab-btn', { active: activeProviderTab === 'anthropic' }]"
+            @click="activeProviderTab = 'anthropic'"
+          >
+            <span class="tab-icon">🧠</span>
+            Anthropic Claude
+            <span class="count-pill">4</span>
+          </button>
+        </div>
+
+        <!-- 每 ROW 最多 2 個，上限 6 個的現代化卡片網格 -->
+        <div class="models-grid">
+          <div
+            v-for="model in currentModelList"
+            :key="model.id"
+            :class="['model-card', { selected: model.id === modelValue }]"
+            @click="selectModel(model)"
+          >
+            <div class="card-top">
+              <div class="model-name-box">
+                <span class="name">{{ model.name }}</span>
+                <span :class="['badge', model.badgeType]">{{ model.badge }}</span>
+              </div>
+              <div v-if="model.id === modelValue" class="active-check">✓</div>
+            </div>
+
+            <p class="tagline">{{ model.tagline }}</p>
+
+            <div class="card-footer">
+              <span class="chip context-chip" title="上下文視窗大小">
+                📏 {{ model.context }}
+              </span>
+              <span class="chip speed-chip">
+                ⚡ {{ model.speed }}
+              </span>
+              <span v-if="model.isFreeEligible" class="chip free-chip" title="Google AI Studio 支援免費額度">
+                🎁 Free
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 底部狀態列 -->
+        <div class="panel-footer">
+          <span class="current-label">目前使用：</span>
+          <span class="current-model-tag">{{ currentModelObj.name }}</span>
+          <span class="hint-text">每 row 2 卡片 · 上限 6 款精選主力</span>
+        </div>
+      </div>
+    </transition>
+
+    <!-- 右下角觸發按鈕 (Floating Pill Button) -->
+    <button
+      :class="['floating-trigger-btn', { active: isOpen }]"
+      @click="toggleWidget"
+    >
+      <span class="trigger-icon">⚡</span>
+      <div class="trigger-text">
+        <span class="trigger-sub">目前模型</span>
+        <span class="trigger-main">{{ currentModelObj.name }}</span>
+      </div>
+      <span class="chevron">{{ isOpen ? '▼' : '▲' }}</span>
+    </button>
+  </div>
+</template>
+
+<style scoped>
+.model-widget-container {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 1000;
+  font-family: inherit;
+}
+
+/* 浮動主按鈕 (右下角常駐) */
+.floating-trigger-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(30, 41, 59, 0.95);
+  backdrop-filter: blur(12px);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 9999px;
+  padding: 8px 18px 8px 14px;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.floating-trigger-btn:hover {
+  background: rgba(15, 23, 42, 0.98);
+  border-color: #3b82f6;
+  transform: translateY(-2px);
+  box-shadow: 0 14px 28px -5px rgba(59, 130, 246, 0.3);
+}
+
+.floating-trigger-btn.active {
+  border-color: #3b82f6;
+  background: #1e293b;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3);
+}
+
+.trigger-icon {
+  font-size: 1.25rem;
+  background: linear-gradient(135deg, #fbbf24, #f59e0b);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.trigger-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.trigger-sub {
+  font-size: 0.65rem;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  line-height: 1;
+}
+
+.trigger-main {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #ffffff;
+  line-height: 1.2;
+}
+
+.chevron {
+  font-size: 0.75rem;
+  color: #94a3b8;
+  margin-left: 4px;
+}
+
+/* 展開懸浮面板 (放置於右下角按鈕正上方) */
+.model-picker-panel {
+  position: absolute;
+  bottom: 60px;
+  right: 0;
+  width: 540px;
+  background: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 20px;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  padding: 20px;
+  backdrop-filter: blur(16px);
+  overflow: hidden;
+}
+
+/* 頂部標題 */
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.icon-sparkles {
+  font-size: 1.3rem;
+}
+
+.header-titles {
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-title {
+  font-size: 1rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.panel-sub {
+  font-size: 0.75rem;
+  color: #94a3b8;
+}
+
+.close-btn {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 1rem;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  transition: all 0.15s;
+}
+
+.close-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+/* 供應商切換 Tab */
+.provider-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+  background: rgba(30, 41, 59, 0.6);
+  padding: 4px;
+  border-radius: 12px;
+}
+
+.tab-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 0.82rem;
+  font-weight: 500;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.tab-btn:hover {
+  color: #f1f5f9;
+}
+
+.tab-btn.active {
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+}
+
+.count-pill {
+  background: rgba(255, 255, 255, 0.2);
+  padding: 1px 6px;
+  border-radius: 9999px;
+  font-size: 0.7rem;
+}
+
+/* 核心卡片網格：每 ROW 最多 2 個，最多 6 個 */
+.models-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.models-grid::-webkit-scrollbar {
+  width: 5px;
+}
+.models-grid::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 4px;
+}
+
+/* 個別模型卡片 */
+.model-card {
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 12px 14px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  position: relative;
+}
+
+.model-card:hover {
+  background: #243247;
+  border-color: rgba(59, 130, 246, 0.5);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px -4px rgba(0, 0, 0, 0.3);
+}
+
+.model-card.selected {
+  background: linear-gradient(145deg, #1e3a5f, #1e293b);
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.4), 0 8px 20px -4px rgba(37, 99, 235, 0.3);
+}
+
+.card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 6px;
+}
+
+.model-name-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.name {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.badge {
+  font-size: 0.65rem;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.badge.flagship {
+  background: linear-gradient(135deg, #8b5cf6, #6366f1);
+  color: #ffffff;
+}
+
+.badge.recommended {
+  background: linear-gradient(135deg, #3b82f6, #06b6d4);
+  color: #ffffff;
+}
+
+.badge.fast {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+}
+
+.badge.light {
+  background: #475569;
+  color: #e2e8f0;
+}
+
+.badge.stable {
+  background: #334155;
+  color: #93c5fd;
+}
+
+.active-check {
+  background: #3b82f6;
+  color: #ffffff;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  font-weight: bold;
+}
+
+.tagline {
+  font-size: 0.74rem;
+  color: #94a3b8;
+  margin: 0 0 10px 0;
+  line-height: 1.35;
+}
+
+.card-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chip {
+  font-size: 0.65rem;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.6);
+  color: #cbd5e1;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.context-chip {
+  color: #93c5fd;
+}
+
+.speed-chip {
+  color: #fde047;
+}
+
+.free-chip {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.3);
+  font-weight: 600;
+}
+
+/* 底部狀態列 */
+.panel-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.75rem;
+}
+
+.current-label {
+  color: #94a3b8;
+}
+
+.current-model-tag {
+  color: #38bdf8;
+  font-weight: 600;
+}
+
+.hint-text {
+  color: #64748b;
+  font-size: 0.7rem;
+}
+
+/* 動畫效果 */
+.widget-pop-enter-active,
+.widget-pop-leave-active {
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.widget-pop-enter-from,
+.widget-pop-leave-to {
+  opacity: 0;
+  transform: translateY(16px) scale(0.96);
+}
+
+@media (max-width: 640px) {
+  .model-picker-panel {
+    width: calc(100vw - 32px);
+    right: -8px;
+  }
+  .models-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

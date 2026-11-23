@@ -29,14 +29,20 @@ onMounted(async () => {
 
 <template>
   <div class="layout">
-    <!-- 頂部全域導航列 -->
+    <!-- 頂部全域現代化導航列 -->
     <header class="header">
       <div class="header-left">
-        <span class="app-icon">✨</span>
-        <h1 class="app-title">AI 綜合平台 (BYOK)</h1>
-        <span v-if="health" class="mode-badge" :class="health.llm_mode">
-          {{ health.llm_mode.toUpperCase() }}
-        </span>
+        <div class="brand-logo">
+          <span class="logo-icon">🪐</span>
+        </div>
+        <div class="brand-info">
+          <h1 class="app-title">AI Platform <span class="byok-tag">BYOK</span></h1>
+          <span class="app-sub">Multi-Model Local Console</span>
+        </div>
+        <div v-if="health" :class="['mode-indicator', health.llm_mode]">
+          <span class="status-dot"></span>
+          <span class="mode-text">{{ health.llm_mode === 'mock' ? 'MOCK 本機模擬' : 'LIVE 正式模式' }}</span>
+        </div>
       </div>
 
       <nav class="nav-tabs">
@@ -44,25 +50,25 @@ onMounted(async () => {
           :class="['nav-btn', { active: currentTab === 'chat' }]"
           @click="currentTab = 'chat'"
         >
-          💬 對話室
+          <span class="btn-icon">💬</span> 對話室
         </button>
         <button
           :class="['nav-btn', { active: currentTab === 'dashboard' }]"
           @click="currentTab = 'dashboard'"
         >
-          📊 限流儀表板
+          <span class="btn-icon">📊</span> 限流儀表板
         </button>
         <button
           :class="['nav-btn', { active: currentTab === 'keys' }]"
           @click="currentTab = 'keys'"
         >
-          🔑 金鑰管理
+          <span class="btn-icon">🔑</span> 金鑰管理
         </button>
         <button
           :class="['nav-btn', { active: currentTab === 'modes' }]"
           @click="currentTab = 'modes'"
         >
-          ⚙️ 模式管理
+          <span class="btn-icon">⚙️</span> 模式設定
         </button>
       </nav>
     </header>
@@ -82,106 +88,156 @@ onMounted(async () => {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  background-color: var(--color-bg-base);
 }
 
 .header {
-  height: 60px;
-  background-color: var(--color-bg-surface);
+  height: 64px;
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--color-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 24px;
+  padding: 0 28px;
+  position: sticky;
+  top: 0;
+  z-index: 50;
 }
 
 .header-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 }
 
-.app-icon {
-  font-size: 1.3rem;
+.brand-logo {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.2), rgba(139, 92, 246, 0.2));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.15);
+}
+
+.logo-icon {
+  font-size: 1.25rem;
+}
+
+.brand-info {
+  display: flex;
+  flex-direction: column;
 }
 
 .app-title {
-  font-size: 1.1rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.2;
+}
+
+.byok-tag {
+  font-size: 0.65rem;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.2);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  font-weight: 700;
+}
+
+.app-sub {
+  font-size: 0.7rem;
+  color: #64748b;
+  line-height: 1.2;
+}
+
+.mode-indicator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 0.72rem;
   font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+  margin-left: 8px;
 }
 
-.mode-badge {
-  font-size: 0.75rem;
-  font-family: var(--font-mono);
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  font-weight: 600;
+.mode-indicator.mock {
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.25);
 }
 
-.mode-badge.mock {
-  background-color: #fef3c7;
-  color: #b45309;
+.mode-indicator.live {
+  background: rgba(16, 185, 129, 0.12);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.25);
 }
 
-.mode-badge.live {
-  background-color: #dcfce7;
-  color: #15803d;
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.mode-indicator.mock .status-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+}
+
+.mode-indicator.live .status-dot {
+  background: #10b981;
+  box-shadow: 0 0 8px #10b981;
 }
 
 .nav-tabs {
   display: flex;
-  gap: 8px;
+  gap: 6px;
+  background: rgba(15, 23, 42, 0.6);
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
 }
 
 .nav-btn {
-  padding: 6px 14px;
-  border-radius: var(--radius-md);
+  padding: 7px 16px;
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--color-text-muted);
+  color: #94a3b8;
   cursor: pointer;
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .nav-btn:hover {
-  background-color: var(--color-bg-base);
-  color: var(--color-text-main);
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .nav-btn.active {
-  background-color: var(--color-primary-subtle);
-  color: var(--color-primary);
-  border-color: var(--color-primary);
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
 }
 
 .main-body {
   flex: 1;
   position: relative;
-}
-
-.tab-placeholder {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 60px 24px;
-}
-
-.placeholder-card {
-  max-width: 600px;
-  width: 100%;
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: 32px;
-  text-align: center;
-}
-
-.placeholder-card h2 {
-  font-size: 1.3rem;
-  margin-bottom: 12px;
-}
-
-.placeholder-card p {
-  color: var(--color-text-muted);
 }
 </style>

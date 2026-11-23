@@ -2,19 +2,20 @@
 import { ref, onMounted, nextTick } from 'vue';
 import MessageHistory, { ChatMessage } from '../components/MessageHistory.vue';
 import StreamingMessage from '../components/StreamingMessage.vue';
+import ModelSelectorWidget from '../components/ModelSelectorWidget.vue';
 import { useThrottledStream } from '../composables/useThrottledStream';
 import { fetchSSE } from '../api/sse';
 
 interface ConversationItem {
   id: number;
-  title: str;
+  title: string;
 }
 
 interface APIKeyItem {
   id: number;
-  alias: str;
-  provider: str;
-  billing_mode: str;
+  alias: string;
+  provider: string;
+  billing_mode: string;
 }
 
 const conversations = ref<ConversationItem[]>([]);
@@ -24,7 +25,16 @@ const messages = ref<ChatMessage[]>([]);
 
 const keys = ref<APIKeyItem[]>([]);
 const selectedKeyId = ref<number | null>(null);
-const selectedModel = ref('gemini-3.5-flash-lite');
+const selectedModel = ref('gemini-2.5-flash');
+
+function onModelQuickSelect(newModelId: string) {
+  // 自動適配相符供應商的金鑰
+  const provider = newModelId.includes('gemini') ? 'gemini' : 'anthropic';
+  const matchingKey = keys.value.find(k => k.provider.toLowerCase() === provider);
+  if (matchingKey) {
+    selectedKeyId.value = matchingKey.id;
+  }
+}
 
 const inputText = ref('');
 const isStreaming = ref(false);
@@ -221,14 +231,6 @@ onMounted(() => {
 
         <div class="controls">
           <div class="control-group">
-            <label>模型：</label>
-            <select v-model="selectedModel" :disabled="isStreaming">
-              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (免費額度)</option>
-              <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (付費/Mock)</option>
-            </select>
-          </div>
-
-          <div class="control-group">
             <label>金鑰：</label>
             <select v-model="selectedKeyId" :disabled="isStreaming">
               <option v-for="k in keys" :key="k.id" :value="k.id">
@@ -284,17 +286,25 @@ onMounted(() => {
         </div>
       </footer>
     </section>
+
+    <!-- 右下角現代化 AI 模型快速選擇器 (每 ROW 2 個，上限 6 個) -->
+    <ModelSelectorWidget
+      v-model="selectedModel"
+      @change="onModelQuickSelect"
+    />
   </div>
 </template>
 
 <style scoped>
 .chat-container {
   display: flex;
-  height: calc(100vh - 60px);
+  height: calc(100vh - 64px);
+  background-color: var(--color-bg-base);
+  position: relative;
 }
 
 .sidebar {
-  width: 260px;
+  width: 270px;
   background-color: var(--color-bg-sidebar);
   border-right: 1px solid var(--color-border);
   display: flex;
@@ -302,54 +312,66 @@ onMounted(() => {
 }
 
 .sidebar-header {
-  padding: 16px;
+  padding: 18px 16px;
 }
 
 .new-chat-btn {
   width: 100%;
-  padding: 10px 14px;
-  background-color: var(--color-primary);
-  color: white;
-  border: none;
+  padding: 11px 16px;
+  background: var(--color-primary-gradient);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: var(--radius-md);
   cursor: pointer;
-  font-weight: 500;
+  font-weight: 600;
+  font-size: 0.9rem;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .new-chat-btn:hover {
-  background-color: var(--color-primary-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.45);
 }
 
 .conv-list {
   flex: 1;
   overflow-y: auto;
-  padding: 8px;
+  padding: 8px 12px;
 }
 
 .conv-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 11px 14px;
   border-radius: var(--radius-md);
+  border: 1px solid transparent;
   cursor: pointer;
-  margin-bottom: 4px;
-  font-size: 0.9rem;
-  color: var(--color-text-main);
+  margin-bottom: 6px;
+  font-size: 0.88rem;
+  color: var(--color-text-muted);
+  transition: all 0.18s ease;
 }
 
 .conv-item:hover {
-  background-color: var(--color-bg-surface);
+  background-color: rgba(255, 255, 255, 0.04);
+  color: var(--color-text-main);
 }
 
 .conv-item.active {
-  background-color: var(--color-primary-subtle);
-  color: var(--color-primary);
-  font-weight: 500;
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(59, 130, 246, 0.35);
+  color: #60a5fa;
+  font-weight: 600;
+}
+
+.chat-icon {
+  font-size: 1rem;
 }
 
 .conv-title {
@@ -363,12 +385,14 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   background-color: var(--color-bg-base);
+  position: relative;
 }
 
 .chat-header {
-  height: 60px;
-  padding: 0 24px;
-  background-color: var(--color-bg-surface);
+  height: 64px;
+  padding: 0 28px;
+  background: rgba(15, 23, 42, 0.75);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--color-border);
   display: flex;
   align-items: center;
@@ -376,100 +400,137 @@ onMounted(() => {
 }
 
 .conv-heading h2 {
-  font-size: 1.1rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--color-text-main);
+  letter-spacing: -0.01em;
 }
 
 .controls {
   display: flex;
-  gap: 16px;
+  gap: 14px;
 }
 
 .control-group {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 0.85rem;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--color-text-muted);
 }
 
 .control-group select {
-  padding: 4px 8px;
+  padding: 6px 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-bg-surface);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background-color: var(--color-bg-card);
   color: var(--color-text-main);
+  font-family: inherit;
+  font-size: 0.84rem;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.control-group select:focus {
+  border-color: var(--color-primary);
 }
 
 .error-banner {
-  background-color: #fef2f2;
-  color: var(--color-error);
-  padding: 10px 24px;
-  border-bottom: 1px solid #fecaca;
-  font-size: 0.9rem;
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  padding: 10px 28px;
+  border-bottom: 1px solid rgba(239, 68, 68, 0.3);
+  font-size: 0.88rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .messages-container {
   flex: 1;
   overflow-y: auto;
-  padding: 24px;
+  padding: 24px 28px;
 }
 
 .chat-input-area {
-  padding: 16px 24px;
-  background-color: var(--color-bg-surface);
+  padding: 16px 28px;
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(16px);
   border-top: 1px solid var(--color-border);
 }
 
 .input-wrapper {
-  max-width: 900px;
+  max-width: 960px;
   margin: 0 auto;
   position: relative;
 }
 
 .input-wrapper textarea {
   width: 100%;
-  padding: 12px 14px;
-  padding-bottom: 40px;
-  border: 1px solid var(--color-border);
+  padding: 14px 16px 44px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: var(--radius-lg);
-  background-color: var(--color-bg-base);
+  background-color: var(--color-bg-input);
   color: var(--color-text-main);
   font-family: inherit;
   font-size: 0.95rem;
+  line-height: 1.5;
   resize: none;
   outline: none;
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.4);
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
 
 .input-wrapper textarea:focus {
   border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25), 0 10px 30px -10px rgba(0, 0, 0, 0.4);
 }
 
 .input-actions {
   position: absolute;
-  right: 12px;
-  bottom: 12px;
+  right: 14px;
+  bottom: 14px;
 }
 
 .send-btn, .stop-btn {
-  padding: 6px 14px;
-  border-radius: var(--radius-md);
+  padding: 7px 16px;
+  border-radius: var(--radius-sm);
   border: none;
-  font-size: 0.85rem;
+  font-size: 0.86rem;
   cursor: pointer;
-  font-weight: 500;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.2s ease;
 }
 
 .send-btn {
-  background-color: var(--color-primary);
-  color: white;
+  background: var(--color-primary-gradient);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+}
+
+.send-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.45);
 }
 
 .send-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.4;
   cursor: not-allowed;
+  box-shadow: none;
 }
 
 .stop-btn {
-  background-color: var(--color-warning);
-  color: white;
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.35);
+}
+
+.stop-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(245, 158, 11, 0.45);
 }
 </style>

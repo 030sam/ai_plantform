@@ -37,9 +37,9 @@ function getMessageText(msg: ChatMessage): string {
 
       <div class="message-bubble">
         <div class="message-header">
-          <span class="role-name">{{ msg.role === 'user' ? '你' : (msg.model || 'AI 助手') }}</span>
-          <span v-if="msg.status === 'aborted'" class="status-tag aborted">[已中止]</span>
-          <span v-if="msg.status === 'failed'" class="status-tag failed">[生成失敗]</span>
+          <span class="role-name">{{ msg.role === 'user' ? '您' : (msg.model || 'AI 助手') }}</span>
+          <span v-if="msg.status === 'aborted'" class="status-tag aborted">⏹ 已中止</span>
+          <span v-if="msg.status === 'failed'" class="status-tag failed">⚠️ 生成失敗</span>
         </div>
 
         <div class="message-body" v-html="renderMarkdown(getMessageText(msg))"></div>
@@ -59,14 +59,20 @@ function getMessageText(msg: ChatMessage): string {
 .message-history {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   padding: 16px 0;
 }
 
 .message-row {
   display: flex;
-  gap: 12px;
-  max-width: 85%;
+  gap: 14px;
+  max-width: 82%;
+  animation: fadeIn 0.25s ease-out;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .message-row.user {
@@ -79,77 +85,133 @@ function getMessageText(msg: ChatMessage): string {
 }
 
 .message-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background-color: var(--color-bg-sidebar);
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.1rem;
+  font-size: 1.15rem;
   flex-shrink: 0;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.25);
+}
+
+.message-row.user .message-avatar {
+  background: linear-gradient(135deg, #1e3a8a, #2563eb);
 }
 
 .message-bubble {
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: 12px 16px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 18px 18px 18px 4px;
+  padding: 14px 18px;
+  box-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.3);
+  color: #f1f5f9;
 }
 
 .message-row.user .message-bubble {
-  background-color: var(--color-primary-subtle);
-  border-color: var(--color-primary);
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 18px 18px 4px 18px;
+  color: #ffffff;
+  box-shadow: 0 8px 20px -4px rgba(37, 99, 235, 0.4);
 }
 
 .message-row.aborted .message-bubble {
-  border-left: 4px solid var(--color-warning);
+  border-left: 4px solid #f59e0b;
 }
 
 .message-row.failed .message-bubble {
-  border-left: 4px solid var(--color-error);
+  border-left: 4px solid #ef4444;
 }
 
 .message-header {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.8rem;
-  color: var(--color-text-muted);
-  margin-bottom: 4px;
+  font-size: 0.76rem;
+  color: #94a3b8;
+  margin-bottom: 6px;
+}
+
+.message-row.user .message-header {
+  color: rgba(255, 255, 255, 0.75);
+  justify-content: flex-end;
 }
 
 .role-name {
   font-weight: 600;
 }
 
+.status-tag {
+  font-size: 0.7rem;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
 .status-tag.aborted {
-  color: var(--color-warning);
-  font-weight: 500;
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
 }
 
 .status-tag.failed {
-  color: var(--color-error);
-  font-weight: 500;
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
 }
 
 .message-body {
   font-size: 0.95rem;
-  line-height: 1.6;
+  line-height: 1.65;
   word-break: break-word;
 }
 
+.message-body :deep(p) {
+  margin-bottom: 8px;
+}
+
+.message-body :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.message-body :deep(pre) {
+  background: #0b0f19;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  margin: 10px 0;
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+}
+
+.message-body :deep(code) {
+  font-family: var(--font-mono);
+  background: rgba(0, 0, 0, 0.3);
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 0.88em;
+}
+
 .message-footer {
-  margin-top: 8px;
-  font-size: 0.75rem;
-  color: var(--color-text-subtle);
+  margin-top: 10px;
+  font-size: 0.72rem;
+  color: #64748b;
   display: flex;
   justify-content: flex-end;
 }
 
+.token-usage {
+  background: rgba(15, 23, 42, 0.6);
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  color: #93c5fd;
+}
+
 .estimate-badge {
-  color: var(--color-warning);
+  color: #f59e0b;
   margin-left: 4px;
 }
 </style>
