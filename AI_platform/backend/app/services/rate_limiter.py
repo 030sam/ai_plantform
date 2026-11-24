@@ -1,6 +1,6 @@
 import datetime
 from zoneinfo import ZoneInfo
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.usage_logs import UsageLog
@@ -10,12 +10,17 @@ from app.models.api_keys import APIKey
 
 class RateLimiterService:
     """
-    Rate Limit 本機估算與監控服務 (P1-16, 依 06-spec-amendments.md §B)
+    Rate Limit 本機估算與監控服務 (P1-16, P1-24, 依 06-spec-amendments.md §B.2.1)
+    - 支援 4 級額度來源優先序 (D-013):
+      1. 使用者設定 (rate_limit_profiles) -> source: "user"
+      2. 參考檔 verified -> source: "reference_verified" (參與狀態計算)
+      3. 參考檔 unverified -> source: "reference_unverified", status: "reference_only" (T-21 只顯示不阻擋)
+      4. 未設定 -> source: "none", status: "unconfigured"
     - RPM: 最近 60 秒內請求數
     - TPM: 最近 60 秒內輸入 (input) Token 總和
     - RPD: 自最近一次太平洋時間午夜 (America/Los_Angeles) 起請求數
-    - 狀態判定：ok (<80%), warning (>=80%), exhausted (>=100% 或有 429), unconfigured (上限為 NULL)
     """
+
     def __init__(self, db: AsyncSession):
         self.db = db
 
@@ -25,7 +30,6 @@ class RateLimiterService:
         tz = ZoneInfo("America/Los_Angeles")
         now_pt = datetime.datetime.now(tz)
         midnight_pt = now_pt.replace(hour=0, minute=0, second=0, microsecond=0)
-        # 轉換為 UTC
         return midnight_pt.astimezone(datetime.timezone.utc)
 
     @staticmethod
@@ -40,25 +44,20 @@ class RateLimiterService:
         self,
         api_key_id: int,
         model: str,
+        ref_model_info: Optional[Dict[str, Any]] = None,
         default_limits: Optional[Dict[str, Optional[int]]] = None
     ) -> Dict[str, Any]:
         now_utc = datetime.datetime.now(datetime.timezone.utc)
         one_min_ago = now_utc - datetime.timedelta(seconds=60)
         pt_midnight_utc = self.get_pacific_midnight()
 
-        # 1. 取得設定檔 (RateLimitProfile)
+        # 1. 取得使用者設定檔 (RateLimitProfile)
         stmt_prof = select(RateLimitProfile).where(
             RateLimitProfile.api_key_id == api_key_id,
             RateLimitProfile.model == model
         )
         prof_res = await self.db.execute(stmt_prof)
         profile = prof_res.scalars().first()
-
-        defaults = default_limits or {}
-        rpm_limit = profile.rpm if (profile and profile.rpm is not None) else defaults.get("rpm")
-        tpm_limit = profile.tpm if (profile and profile.tpm is not None) else defaults.get("tpm")
-        rpd_limit = profile.rpd if (profile and profile.rpd is not None) else defaults.get("rpd")
-        is_default_baseline = (profile is None or (profile.rpm is None and profile.tpm is None and profile.rpd is None)) and bool(defaults)
 
         # 2. 統計最近 60 秒的 RPM 與 TPM (只計 input_tokens)
         stmt_60s = select(
@@ -93,7 +92,45 @@ class RateLimiterService:
         res_429 = await self.db.execute(stmt_429)
         last_429 = res_429.scalars().first()
 
-        def compute_status(used: int, limit: Optional[int]) -> tuple[str, Optional[int]]:
+        # 5. 解析四級優先序 (D-013, T-17, T-21)
+        def resolve_limit(
+            user_val: Optional[int],
+            dimension: str
+        ) -> Tuple[Optional[int], str, Optional[str], Optional[str]]:
+            # (1) 使用者設定優先
+            if user_val is not None:
+                return user_val, "user", None, None
+
+            # (2) 參考檔提供
+            if ref_model_info and ref_model_info.get(dimension) is not None:
+                conf = ref_model_info.get("confidence", "unknown")
+                verified_at = ref_model_info.get("verified_at")
+                val = ref_model_info.get(dimension)
+                if conf == "verified":
+                    return val, "reference_verified", None, verified_at
+                elif conf == "unverified":
+                    # unverified: 只顯示，不參與 warning / exhausted 狀態判定 (T-21)
+                    return val, "reference_unverified", "reference_only", verified_at
+
+            # (3) 兼顧向後相容的 default_limits 傳入
+            if default_limits and default_limits.get(dimension) is not None:
+                return default_limits.get(dimension), "reference_verified", None, None
+
+            # (4) 未設定
+            return None, "none", "unconfigured", None
+
+        user_rpm = profile.rpm if profile else None
+        user_tpm = profile.tpm if profile else None
+        user_rpd = profile.rpd if profile else None
+
+        rpm_limit, rpm_source, rpm_override, rpm_verified_at = resolve_limit(user_rpm, "rpm")
+        tpm_limit, tpm_source, tpm_override, tpm_verified_at = resolve_limit(user_tpm, "tpm")
+        rpd_limit, rpd_source, rpd_override, rpd_verified_at = resolve_limit(user_rpd, "rpd")
+
+        def compute_status(used: int, limit: Optional[int], override_status: Optional[str]) -> Tuple[str, Optional[int]]:
+            if override_status:
+                rem = max(limit - used, 0) if limit is not None else None
+                return override_status, rem
             if limit is None:
                 return "unconfigured", None
             remaining = max(limit - used, 0)
@@ -103,31 +140,69 @@ class RateLimiterService:
                 return "warning", remaining
             return "ok", remaining
 
-        rpm_status, rpm_rem = compute_status(rpm_used, rpm_limit)
-        tpm_status, tpm_rem = compute_status(tpm_used, tpm_limit)
-        rpd_status, rpd_rem = compute_status(rpd_used, rpd_limit)
+        rpm_status, rpm_rem = compute_status(rpm_used, rpm_limit, rpm_override)
+        tpm_status, tpm_rem = compute_status(tpm_used, tpm_limit, tpm_override)
+        rpd_status, rpd_rem = compute_status(rpd_used, rpd_limit, rpd_override)
 
         suspected = []
         if last_429:
             suspected.append("rpd")
-            rpd_status = "exhausted"
+            if rpd_status != "reference_only":
+                rpd_status = "exhausted"
 
         next_reset_utc = self.get_next_pacific_midnight()
-        # 換算為台北時間 (UTC+8) 本機顯示
         tz_local = ZoneInfo("Asia/Taipei")
         next_reset_local = next_reset_utc.astimezone(tz_local)
 
         return {
-            "rpm": {"used": rpm_used, "limit": rpm_limit, "remaining": rpm_rem, "status": rpm_status},
-            "tpm": {"used": tpm_used, "limit": tpm_limit, "remaining": tpm_rem, "status": tpm_status},
+            "rpm": {
+                "used": rpm_used,
+                "limit": rpm_limit,
+                "remaining": rpm_rem,
+                "status": rpm_status,
+                "source": rpm_source,
+                "source_verified_at": rpm_verified_at,
+            },
+            "tpm": {
+                "used": tpm_used,
+                "limit": tpm_limit,
+                "remaining": tpm_rem,
+                "status": tpm_status,
+                "source": tpm_source,
+                "source_verified_at": tpm_verified_at,
+            },
             "rpd": {
                 "used": rpd_used,
                 "limit": rpd_limit,
                 "remaining": rpd_rem,
                 "status": rpd_status,
+                "source": rpd_source,
+                "source_verified_at": rpd_verified_at,
                 "resets_at_utc": next_reset_utc.isoformat(),
                 "resets_at_local": next_reset_local.isoformat()
             },
             "suspected_exhausted": suspected,
-            "is_default_baseline": is_default_baseline
+            "profile_tier": profile.tier if profile else None
         }
+
+    @staticmethod
+    def should_block(limits_result: Dict[str, Any], preblock_enabled: bool = False) -> bool:
+        """
+        檢查是否應在本機預先阻擋請求 (依 06-spec-amendments.md §B.2.1, T-21):
+        - 預設 preblock_enabled 為 False (不阻擋)
+        - 若開啟 preblock_enabled:
+          - 僅當 source 為 "user" 或 "reference_verified" 且 status 為 "exhausted" 時才阻擋
+          - "reference_unverified" 狀態為 "reference_only"，絕不阻擋 (即使使用量超過參考值)
+        """
+        if not preblock_enabled:
+            return False
+        for dim in ["rpm", "tpm", "rpd"]:
+            info = limits_result.get(dim)
+            if not info or not isinstance(info, dict):
+                continue
+            # 若為未驗證參考值，一律不阻擋 (T-21)
+            if info.get("source") == "reference_unverified" or info.get("status") == "reference_only":
+                continue
+            if info.get("status") == "exhausted":
+                return True
+        return False

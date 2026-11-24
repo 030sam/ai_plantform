@@ -6,15 +6,15 @@
 
 ## 我們要建立什麼
 
-| 項目 | 名稱 | 用途 |
-|---|---|---|
-| 正式資料庫 | `ai_platform` | 你實際使用的對話、金鑰、用量 |
-| 測試資料庫 | `ai_platform_test` | 自動化測試專用，**可被清空重建** |
-| 專用帳號 | `ai_platform`（僅限 localhost） | 本專案唯一使用的帳號，不使用 root |
+|項目|名稱|用途|
+|-|-|-|
+|正式資料庫|`ai_platform`|你實際使用的對話、金鑰、用量|
+|測試資料庫|`ai_platform_test`|自動化測試專用，**可被清空重建**|
+|專用帳號|`ai_platform`（僅限 localhost）|本專案唯一使用的帳號，不使用 root|
 
 > 為什麼要兩個資料庫：自動化測試會大量建立與刪除資料。分開後，AI 開發與測試時**碰不到你的真實 Key 與對話**。程式會在啟動測試時檢查資料庫名稱必須以 `_test` 結尾，否則直接拒絕執行。
 
----
+\---
 
 ## 步驟 1：確認 MySQL 服務有在跑
 
@@ -36,8 +36,8 @@ sc query MySQL80
 
 任選其一：
 
-- **方式 A（最簡單）**：開始功能表搜尋「MySQL 8.0 Command Line Client」，開啟後輸入 root 密碼。
-- **方式 B**：命令提示字元執行下面指令（路徑依你的安裝位置調整，版本資料夾名稱可能不同）：
+* **方式 A（最簡單）**：開始功能表搜尋「MySQL 8.0 Command Line Client」，開啟後輸入 root 密碼。
+* **方式 B**：命令提示字元執行下面指令（路徑依你的安裝位置調整，版本資料夾名稱可能不同）：
 
 ```
 "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe" -u root -p
@@ -99,6 +99,8 @@ SELECT VERSION();
 
 **請回報**：`SELECT VERSION();` 的結果（用來填 Q23）。
 
+> 你已回報版本為 **26.10**：這是 Oracle 新的「年.月」版本格式的 Innovation 版，`VERSION()` 仍會顯示三段式（如 `26.10.0`），本文件的語法皆適用。
+
 ## 步驟 5：把連線資訊放進 `.env`
 
 專案根目錄的 `.env`（**不會進版控**）加入：
@@ -113,21 +115,21 @@ TEST_DATABASE_URL=mysql+aiomysql://ai_platform:你的密碼@127.0.0.1:3306/ai_pl
 
 ## 步驟 6：之後 `start.bat` 會替你檢查什麼
 
-- MySQL 連得上、帳號與資料庫存在。
-- 字元集為 `utf8mb4`。
-- 若連不上，會用白話告訴你卡在哪一步，並指回本文件對應步驟。
+* MySQL 連得上、帳號與資料庫存在。
+* 字元集為 `utf8mb4`。
+* 若連不上，會用白話告訴你卡在哪一步，並指回本文件對應步驟。
 
----
+\---
 
 ## 常見問題
 
-| 症狀 | 可能原因與處理 |
-|---|---|
-| `Access denied for user` | 密碼打錯，或帳號是 `'ai_platform'@'localhost'` 但你用不同主機連線；重做步驟 3 的 `CREATE USER`／改用 `ALTER USER 'ai_platform'@'localhost' IDENTIFIED BY '新密碼';` |
-| `Can't connect to MySQL server` | 服務沒啟動（步驟 1），或埠號不是 3306（在 `my.ini` 或安裝時可能改過，請回報） |
-| `'mysql' 不是內部或外部命令` | `mysql.exe` 不在 PATH，使用完整路徑（如上）即可；不需要改 PATH |
-| 程式連線時出現與 `caching_sha2_password` 相關的錯誤 | MySQL 8 預設驗證方式需要 `cryptography` 套件；本專案本來就會安裝，若遇到請回報完整訊息 |
-| 密碼含特殊字元導致連線字串錯誤 | 改用只含英數的密碼，或由後端用 `URL.create()` 組連線（BE 小料處理） |
+|症狀|可能原因與處理|
+|-|-|
+|`Access denied for user`|密碼打錯，或帳號是 `'ai_platform'@'localhost'` 但你用不同主機連線；重做步驟 3 的 `CREATE USER`／改用 `ALTER USER 'ai_platform'@'localhost' IDENTIFIED BY '新密碼';`|
+|`Can't connect to MySQL server`|服務沒啟動（步驟 1），或埠號不是 3306（在 `my.ini` 或安裝時可能改過，請回報）|
+|`'mysql' 不是內部或外部命令`|`mysql.exe` 不在 PATH，使用完整路徑（如上）即可；不需要改 PATH|
+|程式連線時出現與 `caching_sha2_password` 相關的錯誤|MySQL 8 預設驗證方式需要 `cryptography` 套件；本專案本來就會安裝，若遇到請回報完整訊息|
+|密碼含特殊字元導致連線字串錯誤|改用只含英數的密碼，或由後端用 `URL.create()` 組連線（BE 小料處理）|
 
 ## 備份用帳號憑證檔（P1-19 時再做）
 
@@ -138,3 +140,4 @@ TEST_DATABASE_URL=mysql+aiomysql://ai_platform:你的密碼@127.0.0.1:3306/ai_pl
 user=ai_platform
 password=你的密碼
 ```
+

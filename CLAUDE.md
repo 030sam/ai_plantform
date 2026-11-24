@@ -14,13 +14,15 @@
 | `docs/01-team-roles.md` | 7 個角色各自的職責、交付物、需向誰確認 | 工作分配 |
 | `docs/02-open-questions.md` | 規劃書未定案、需 PO（使用者）拍板的問題與建議預設值 | 待確認清單 |
 | `docs/03-phase1-tasks.md` | 第一階段任務分解、相依關係、完成定義 | 執行計畫 |
-| `docs/04-api-contract.md` | REST / SSE 契約草案 | 草案，待定稿 |
+| `docs/04-api-contract.md` | REST / SSE 契約（已定稿；§6 的 PO 變更優先於前文衝突處） | 實作依據 |
 | `docs/05-test-plan.md` | 測試與驗收計畫 | QA 依據 |
 | `docs/06-spec-amendments.md` | 依 PO 回覆整理的**規劃書修訂建議**（軟刪除、Rate Limit、儀表板、Windows、Mock） | **優先於規劃書原文中與之衝突處** |
 | `docs/notes/expected-issues.md` | 在不能真實呼叫前提下，預先想到的問題與對策 | 設計依據 |
 | `docs/guides/mysql-setup-windows.md` | MySQL 專用資料庫與帳號的引導設定 | 給使用者照著做 |
 | `docs/guides/windows-launcher-spec.md` | `start.bat` 一鍵啟動規格 | 實作規格 |
 | `docs/guides/manual-verification.md` | 使用者選做的手動驗證清單 | 選做 |
+| `docs/guides/limits-reference-update.md` | 額度參考檔的結構、顯示規則與更新流程 | 實作規格 |
+| `config/provider_limits.reference.json` | 額度參考資料檔（RPM/TPM/RPD 與層級資訊） | 資料檔，定期更新 |
 | `docs/DECISIONS.md` | 決策紀錄（由你在開發中持續追加） | 活文件 |
 
 > ⚠️ 使用者需先把原始規劃書放到 `docs/00-system-plan.md`。若檔案不存在，請先向使用者索取，**不要憑印象重建**。
@@ -52,7 +54,7 @@
 14. **禁止任何真實 API 呼叫（PO 決定 Q16）。** 不得索取、使用、記錄真實 API Key；自動化測試一律使用 Mock（`LLM_MODE=mock`），測試環境必須**封鎖對外網路**（只允許 localhost），意外連外就讓測試失敗。你只能執行 `start.bat --mock` 或 `--check`，**不得**以正式模式啟動。需要真實環境才能確認的事，用**提問**請使用者回覆，或引用 `docs/guides/manual-verification.md` 讓使用者自行決定是否執行。
 15. **測試資料庫隔離。** 測試只能使用 `TEST_DATABASE_URL`，且資料庫名稱必須以 `_test` 結尾，否則測試啟動即拒絕執行。不得讀取、修改或匯出正式資料庫 `api_keys` 的內容。
 16. **錯誤透明。** LiteLLM `num_retries=0`（不自動重試）；429 及所有上游錯誤都要完整分類並顯示（狀態碼、供應商、模型、分類、已遮罩的原始訊息、建議等待時間、可能耗盡的視窗），欄位缺少時顯示「未提供」，不得整塊省略。錯誤訊息與 log 一律遮罩疑似金鑰字串。
-17. **Rate Limit 數值不得內建或猜測。** 一律來自 `rate_limit_profiles`（使用者於 Q17 提供，可在介面編輯）；未設定顯示「未設定」。本機計算一律標示「本機估算」，並以上游 429 校正。RPD 以 `America/Los_Angeles`（`zoneinfo`）午夜重置，Windows 需安裝 `tzdata`。
+17. **Rate Limit 數字只能來自「使用者設定」或 `config/provider_limits.reference.json`，不得寫在 `.py` / `.vue` / `.ts` 原始碼，也不得憑記憶或第三方文章填入。** 每筆參考值必須有 `confidence`（`verified` / `unverified` / `unknown`）與來源；`unverified` 只顯示，不得用於狀態判斷或預先阻擋。顯示優先序：使用者設定 > 參考值（已查證）> 參考值（未驗證）> 未設定，介面必須標示來源。免費 Key 顯示 RPM/TPM/RPD，付費 Key 顯示使用量。本機計算一律標示「本機估算」，並以上游 429 校正。RPD 以 `America/Los_Angeles`（`zoneinfo`）午夜重置，Windows 需安裝 `tzdata`。細節見 `docs/06-spec-amendments.md` B.2.1 與 `docs/guides/limits-reference-update.md`。
 18. **`api_keys` 軟刪除。** 刪除 = 設 `deleted_at` 並在同一交易內把 `encrypted_key` 設為 NULL；不得硬刪除；所有查詢統一走 repository 層預設過濾 `deleted_at IS NULL`（細節見 `docs/06-spec-amendments.md` §A）。
 19. **Windows 規範。** 路徑用 `pathlib`、檔案一律 UTF-8、以 `npm.cmd` 啟動前端、結束時終止整個程序樹、刪檔遇 `PermissionError` 不得讓整體失敗。
 20. **單一視窗啟動。** 所有新增的啟動、檢查、遷移、備份腳本，都必須由 `start.bat`（經 `scripts\launcher.py`）呼叫且在畫面印出呼叫的檔案與指令；不得另外彈出視窗。
@@ -67,7 +69,7 @@
 | 費用模式 | Gemini 使用**免費額度**（`billing_mode=free`，以 Rate Limit 管控）；Anthropic 為付費（暫設月軟 USD 3／硬 USD 5，待 Q19 確認） |
 | 額度與錯誤 | 讀取並實作 Rate Limit（RPM/TPM/RPD）；**儀表板**快速瀏覽；**429 等錯誤要顯示** |
 | 作業系統與啟動 | Windows；單一 `start.bat`，所有被呼叫檔案顯示在同一視窗 |
-| 資料庫 | 本機已安裝 MySQL；專用資料庫與帳號由使用者依引導建立；正式庫 `ai_platform`、測試庫 `ai_platform_test` |
+| 資料庫 | 本機已安裝 MySQL 26.10（Innovation 版，版本號為 YY.M 格式，版本檢查不得假設主版本為 8 或 9）；專用資料庫與帳號由使用者依引導建立；正式庫 `ai_platform`、測試庫 `ai_platform_test` |
 | Key 刪除 | 軟刪除 |
 | 真實呼叫 | **不允許 AI 真實呼叫**；以 Mock 測試；需要時以提問方式請使用者回覆 |
 | 其餘 | 依 `02-open-questions.md` 的建議預設 |

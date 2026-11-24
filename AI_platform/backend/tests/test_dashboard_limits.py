@@ -1,38 +1,28 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 from app.models.api_keys import APIKey
-from app.api.dashboard import get_dashboard_limits, GEMINI_TIER_SPECS
+from app.api.dashboard import get_dashboard_limits
 from app.services.rate_limiter import RateLimiterService
+from app.services.limit_reference import LimitReferenceService
 
 
-def test_gemini_tier_specs_integrity():
-    """驗證 Gemini 各核心模型的免費與付費基準規格對照表結構完整性"""
-    required_models = [
-        "gemini-2.5-flash",
-        "gemini-2.5-pro",
-        "gemini-2.0-flash",
-        "gemini-2.0-flash-lite",
-        "gemini-1.5-pro",
-        "gemini-1.5-flash",
-    ]
-    for model in required_models:
-        assert model in GEMINI_TIER_SPECS
-        spec = GEMINI_TIER_SPECS[model]
-        # 驗證免費配額
-        assert "free" in spec
-        assert spec["free"]["rpm"] > 0
-        assert spec["free"]["tpm"] > 0
-        assert spec["free"]["rpd"] > 0
-        # 驗證付費配額與隱私
-        assert "paid" in spec
-        assert spec["paid"]["rpm"] >= spec["free"]["rpm"]
-        assert spec["paid"]["tpm"] >= spec["free"]["tpm"]
-        assert "零數據訓練" in spec["paid"]["privacy"]
+def test_gemini_reference_specs_integrity():
+    """驗證 Gemini 規格在 provider_limits.reference.json 之完整性 (D-013)"""
+    service = LimitReferenceService()
+    p_info = service.get_provider_facts("gemini")
+    assert p_info is not None
+    assert "facts" in p_info
+    assert p_info["facts"]["limits_scope"] == "project"
+    assert "rpd_reset_timezone" in p_info["facts"]
+
+    t1 = service.get_tier_spec("gemini", "tier1")
+    assert t1 is not None
+    assert t1["spend_limit_per_10min_usd"] == 10
 
 
 @pytest.mark.asyncio
 async def test_rate_limiter_service_with_default_baseline():
-    """驗證 RateLimiterService 在未設定 Profile 時能正確回退至官方基準配額"""
+    """驗證 RateLimiterService 在相容 default_limits 傳入時的運作"""
     mock_db = AsyncMock()
 
     # 1. Profile 查無設定
@@ -62,7 +52,6 @@ async def test_rate_limiter_service_with_default_baseline():
     ]
 
     service = RateLimiterService(mock_db)
-    # 傳入 Gemini 2.5 Flash 的官方免費基準：15 RPM, 1,000,000 TPM, 1,500 RPD
     default_baseline = {"rpm": 15, "tpm": 1000000, "rpd": 1500}
     limits = await service.calculate_limits(
         api_key_id=1,
@@ -70,7 +59,6 @@ async def test_rate_limiter_service_with_default_baseline():
         default_limits=default_baseline
     )
 
-    assert limits["is_default_baseline"] is True
     # RPM 驗證
     assert limits["rpm"]["limit"] == 15
     assert limits["rpm"]["used"] == 3
@@ -85,8 +73,8 @@ async def test_rate_limiter_service_with_default_baseline():
 
 
 @pytest.mark.asyncio
-async def test_get_dashboard_limits_active_model_and_paid_tier():
-    """驗證 get_dashboard_limits 在傳入 active_model 時之標記與付費欄位"""
+async def test_get_dashboard_limits_active_model_and_card_structure():
+    """驗證 get_dashboard_limits 在傳入 active_model 時之標記與卡片結構 (D-013)"""
     mock_db = AsyncMock()
 
     # 模擬 API Key 清單
@@ -99,52 +87,44 @@ async def test_get_dashboard_limits_active_model_and_paid_tier():
     mock_key.id = 1
     mock_key.deleted_at = None
 
-    mock_keys_res = MagicMock()
-    mock_keys_res.scalars().all.return_value = [mock_key]
+    async def mock_execute(stmt):
+        stmt_str = str(stmt).lower()
+        mock_res = MagicMock()
 
-    # 模擬最近使用模型為 gemini-2.5-flash
-    mock_recent_res = MagicMock()
-    mock_recent_res.scalar_one_or_none.return_value = "gemini-2.5-flash"
+        if "from api_keys" in stmt_str:
+            mock_res.scalars.return_value.all.return_value = [mock_key]
+            return mock_res
 
-    # 模擬無額外 Profile
-    mock_prof_res = MagicMock()
-    mock_prof_res.scalars().all.return_value = []
+        if "from rate_limit_profiles" in stmt_str:
+            mock_res.scalars.return_value.all.return_value = []
+            mock_res.scalars.return_value.first.return_value = None
+            return mock_res
 
-    # 模擬各模型 calculate_limits 內部查詢
-    mock_empty_profile = MagicMock()
-    mock_empty_profile.scalars().first.return_value = None
+        if "from usage_logs" in stmt_str:
+            if "order by usage_logs.created_at desc" in stmt_str and "limit" in stmt_str and "status" not in stmt_str:
+                mock_res.scalar_one_or_none.return_value = "gemini-2.5-flash"
+                return mock_res
+            if "status = 'failed'" in stmt_str or "status" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = []
+                return mock_res
+            if "429" in stmt_str:
+                mock_res.scalars.return_value.first.return_value = None
+                return mock_res
+            if "rpm_used" in stmt_str:
+                mock_res.first.return_value = MagicMock(rpm_used=0, tpm_used=0)
+                return mock_res
+            if "count(usage_logs.id)" in stmt_str:
+                mock_res.scalar_one.return_value = 0
+                return mock_res
 
-    mock_empty_60s = MagicMock()
-    mock_row = MagicMock()
-    mock_row.rpm_used = 0
-    mock_row.tpm_used = 0
-    mock_empty_60s.first.return_value = mock_row
+        mock_res.scalar_one_or_none.return_value = None
+        mock_res.scalars.return_value.all.return_value = []
+        mock_res.scalars.return_value.first.return_value = None
+        mock_res.scalar_one.return_value = 0
+        mock_res.first.return_value = MagicMock(rpm_used=0, tpm_used=0)
+        return mock_res
 
-    mock_empty_rpd = MagicMock()
-    mock_empty_rpd.scalar_one.return_value = 0
-
-    mock_empty_429 = MagicMock()
-    mock_empty_429.scalars().first.return_value = None
-
-    mock_empty_errors = MagicMock()
-    mock_empty_errors.scalars().all.return_value = []
-
-    # 設定 execute 的傳回隊列
-    execute_side_effects = [
-        mock_keys_res,
-        mock_recent_res,
-        mock_prof_res,
-    ]
-    # 為每個模型注入 5 個查詢 (profile, 60s, rpd, 429, errors)
-    for _ in range(10):
-        execute_side_effects.extend([
-            mock_empty_profile,
-            mock_empty_60s,
-            mock_empty_rpd,
-            mock_empty_429,
-            mock_empty_errors,
-        ])
-    mock_db.execute.side_effect = execute_side_effects
+    mock_db.execute.side_effect = mock_execute
 
     result = await get_dashboard_limits(
         active_model="gemini-2.5-flash",
@@ -160,9 +140,6 @@ async def test_get_dashboard_limits_active_model_and_paid_tier():
     flash_card = next(c for c in cards if c["model"] == "gemini-2.5-flash")
     assert flash_card["is_current_active"] is True
     assert flash_card["is_recent_used"] is True
-
-    # 檢視付費欄位 (paid_tier_specs)
-    assert flash_card["paid_tier_specs"] is not None
-    assert flash_card["paid_tier_specs"]["rpm"] == 1000
-    assert flash_card["paid_tier_specs"]["tpm"] == 4000000
-    assert "零數據訓練" in flash_card["paid_tier_specs"]["privacy"]
+    assert flash_card["mode"] == "free"
+    assert "windows" in flash_card
+    assert flash_card["windows"]["rpm"]["source"] == "none"

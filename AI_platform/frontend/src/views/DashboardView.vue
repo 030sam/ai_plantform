@@ -1,20 +1,33 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 
-interface PaidTierSpecs {
-  rpm: number;
-  tpm: number;
-  rpd: string;
-  privacy: string;
-  pricing?: string;
+interface ReferenceMeta {
+  last_reviewed: string | null;
+  stale: boolean;
+  stale_days: number | null;
+  is_loaded: boolean;
 }
 
 interface LimitWindow {
   used: number;
   limit: number | null;
   remaining: number | null;
-  status: 'ok' | 'warning' | 'exhausted' | 'unconfigured';
+  status: 'ok' | 'warning' | 'exhausted' | 'unconfigured' | 'reference_only';
+  source: 'user' | 'reference_verified' | 'reference_unverified' | 'none';
+  source_verified_at?: string | null;
   resets_at_local?: string;
+}
+
+interface PaidUsage {
+  tokens: number;
+  usd: number;
+  is_estimated: boolean;
+  spend_10min_usd: number;
+  spend_limit_10min_usd: number | null;
+  soft_limit_usd: number | null;
+  hard_limit_usd: number | null;
+  soft_limit_progress: number | null;
+  hard_limit_progress: number | null;
 }
 
 interface DashboardCard {
@@ -22,18 +35,21 @@ interface DashboardCard {
   alias: string;
   provider: string;
   model: string;
-  model_display_name?: string;
+  mode: 'free' | 'paid';
   billing_mode: string;
+  tier: string;
+  tier_mismatch_warning?: string | null;
   is_deleted: boolean;
   is_current_active?: boolean;
   is_recent_used?: boolean;
-  paid_tier_specs?: PaidTierSpecs;
+  doc_url?: string | null;
+  view_limits_url?: string | null;
   windows: {
     rpm: LimitWindow;
     tpm: LimitWindow;
     rpd: LimitWindow;
-    is_default_baseline?: boolean;
   };
+  usage?: PaidUsage | null;
   suspected_exhausted: string[];
   recent_errors: Array<{
     at: string;
@@ -56,6 +72,7 @@ function getInitialActiveModel(): string {
 }
 
 const cards = ref<DashboardCard[]>([]);
+const referenceMeta = ref<ReferenceMeta | null>(null);
 const loading = ref(true);
 const activeModel = ref(getInitialActiveModel());
 const selectedFilterModel = ref<string>('all');
@@ -70,6 +87,7 @@ async function fetchDashboard() {
     if (res.ok) {
       const data = await res.json();
       cards.value = data.cards || [];
+      referenceMeta.value = data.reference_meta || null;
     }
   } catch (err) {
     console.error('更新儀表板失敗:', err);
@@ -106,18 +124,43 @@ function getProgressPercent(used: number, limit: number | null): number {
   if (!limit) return 0;
   return Math.min(Math.round((used / limit) * 100), 100);
 }
+
+function getSourceLabel(w: LimitWindow): string {
+  if (w.source === 'user') return '使用者設定';
+  if (w.source === 'reference_verified') {
+    return w.source_verified_at ? `參考值 (已查證 ${w.source_verified_at})` : '參考值 (已查證)';
+  }
+  if (w.source === 'reference_unverified') return '參考值 (未驗證)';
+  return '未設定';
+}
 </script>
 
 <template>
   <div class="dashboard-page">
+    <!-- 過期偵測提示橫幅 (D-013, T-19, F-12) -->
+    <div v-if="referenceMeta?.stale" class="stale-banner" role="alert">
+      <span class="stale-icon">⚠️</span>
+      <span class="stale-text">
+        額度參考資料已逾 {{ referenceMeta.stale_days ?? 30 }} 天未核對，可能與官方現況不符。建議前往 AI Studio 查證並更新。
+      </span>
+      <a
+        href="https://aistudio.google.com/rate-limit"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="stale-link"
+      >
+        前往 AI Studio 查看 Rate Limits ↗
+      </a>
+    </div>
+
     <header class="dash-header">
       <div>
         <div class="title-row">
-          <h2>限流監控儀表板</h2>
+          <h2>限流與用量監控儀表板</h2>
           <span class="estimate-pill">📌 本機估算 · 5秒輪詢</span>
         </div>
         <p class="subtitle">
-          根據即時用量日誌追蹤 RPM、TPM、RPD 額度狀態，自動標記目前選擇與最近使用的模型。
+          追蹤 RPM、TPM、RPD 額度狀態與付費使用量。數字優先依序取自使用者設定與官方已查證參考檔。
         </p>
       </div>
 
@@ -160,8 +203,8 @@ function getProgressPercent(used: number, limit: number | null): number {
           <div class="key-info">
             <span class="key-alias">{{ card.alias }}</span>
             <span class="provider-tag">{{ card.provider }}</span>
-            <span v-if="card.billing_mode === 'free'" class="tier-tag free">免費額度 (Free Tier)</span>
-            <span v-else class="tier-tag paid">付費模式 (Paid)</span>
+            <span v-if="card.mode === 'free'" class="tier-tag free">免費模式 (Free Tier)</span>
+            <span v-else class="tier-tag paid">付費模式 ({{ card.tier.toUpperCase() }})</span>
 
             <!-- 當前選擇 / 最近使用模型標記 -->
             <span v-if="card.is_current_active" class="active-badge" title="此為您目前在對話室選擇的模型">
@@ -173,8 +216,13 @@ function getProgressPercent(used: number, limit: number | null): number {
           </div>
 
           <div class="model-badge">
-            {{ card.model_display_name || card.model }}
+            {{ card.model }}
           </div>
+        </div>
+
+        <!-- 模式不一致警告 (D-013, T-20) -->
+        <div v-if="card.tier_mismatch_warning" class="alert-box mismatch">
+          ⚠️ {{ card.tier_mismatch_warning }}
         </div>
 
         <!-- 警報提示 (若觸發 429) -->
@@ -182,135 +230,20 @@ function getProgressPercent(used: number, limit: number | null): number {
           ⚠️ 疑似已觸發 429 額度耗盡：{{ card.suspected_exhausted.join(', ') }} 視窗受限中
         </div>
 
-        <!-- 雙欄配置：若具備免費層，新增「付費方案欄位」對照 -->
-        <div v-if="card.paid_tier_specs && card.billing_mode === 'free'" class="tier-comparison-layout">
-          <!-- 左側欄位：當前免費層配額 (Free Tier) -->
-          <div class="tier-column free-column">
-            <div class="col-header">
-              <span class="col-title">當前免費層配額 (Free Tier)</span>
-              <span class="status-indicator live-free">使用中</span>
-            </div>
-
-            <!-- RPM 進度條 -->
-            <div class="window-metric">
-              <div class="metric-label">
-                <span>每分鐘請求數 (RPM)</span>
-                <span class="metric-val">
-                  {{ card.windows.rpm.used }} / {{ card.windows.rpm.limit || '未設定' }}
-                  <span v-if="card.windows.rpm.limit">({{ getProgressPercent(card.windows.rpm.used, card.windows.rpm.limit) }}%)</span>
-                </span>
-              </div>
-              <div class="progress-bar">
-                <div
-                  class="bar-fill"
-                  :class="card.windows.rpm.status"
-                  :style="{ width: `${getProgressPercent(card.windows.rpm.used, card.windows.rpm.limit)}%` }"
-                ></div>
-              </div>
-            </div>
-
-            <!-- TPM 進度條 -->
-            <div class="window-metric">
-              <div class="metric-label">
-                <span>每分鐘輸入 Token (TPM)</span>
-                <span class="metric-val">
-                  {{ card.windows.tpm.used.toLocaleString() }} / {{ card.windows.tpm.limit ? card.windows.tpm.limit.toLocaleString() : '未設定' }}
-                </span>
-              </div>
-              <div class="progress-bar">
-                <div
-                  class="bar-fill"
-                  :class="card.windows.tpm.status"
-                  :style="{ width: `${getProgressPercent(card.windows.tpm.used, card.windows.tpm.limit)}%` }"
-                ></div>
-              </div>
-            </div>
-
-            <!-- RPD 進度條 -->
-            <div class="window-metric">
-              <div class="metric-label">
-                <span>每日請求次數 (RPD)</span>
-                <span class="metric-val">
-                  {{ card.windows.rpd.used }} / {{ card.windows.rpd.limit || '未設定' }}
-                </span>
-              </div>
-              <div class="progress-bar">
-                <div
-                  class="bar-fill"
-                  :class="card.windows.rpd.status"
-                  :style="{ width: `${getProgressPercent(card.windows.rpd.used, card.windows.rpd.limit)}%` }"
-                ></div>
-              </div>
-              <div class="reset-time" v-if="card.windows.rpd.resets_at_local">
-                重置時間：台北 {{ new Date(card.windows.rpd.resets_at_local).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }) }} (太平洋午夜)
-              </div>
-            </div>
-
-            <!-- Google 免費層資料條款提示 -->
-            <div class="google-free-disclaimer">
-              💡 免費層提示：內容依 Google 條款可能被用於改進服務。
-            </div>
-          </div>
-
-          <!-- 右側欄位：付費方案規格 (Paid Tier Specs) -->
-          <div class="tier-column paid-column">
-            <div class="col-header">
-              <span class="col-title paid-title">💎 付費方案欄位 (Pay-as-you-go)</span>
-              <span class="status-indicator paid-tag">升級規格</span>
-            </div>
-
-            <div class="paid-specs-content">
-              <div class="paid-spec-item">
-                <span class="spec-label">付費 RPM 上限：</span>
-                <span class="spec-value highlight">
-                  {{ card.paid_tier_specs.rpm.toLocaleString() }} RPM
-                  <span class="boost-tag">約 {{ Math.round(card.paid_tier_specs.rpm / (card.windows.rpm.limit || 15)) }}x 提升</span>
-                </span>
-              </div>
-
-              <div class="paid-spec-item">
-                <span class="spec-label">付費 TPM 上限：</span>
-                <span class="spec-value highlight">
-                  {{ card.paid_tier_specs.tpm.toLocaleString() }} TPM
-                </span>
-              </div>
-
-              <div class="paid-spec-item">
-                <span class="spec-label">付費 RPD 上限：</span>
-                <span class="spec-value unlimited">
-                  {{ card.paid_tier_specs.rpd }}
-                </span>
-              </div>
-
-              <div class="paid-spec-item">
-                <span class="spec-label">數據隱私條款：</span>
-                <span class="spec-value privacy">
-                  🛡️ {{ card.paid_tier_specs.privacy }}
-                </span>
-              </div>
-
-              <div v-if="card.paid_tier_specs.pricing" class="paid-spec-item">
-                <span class="spec-label">參考費率：</span>
-                <span class="spec-value pricing-note">
-                  {{ card.paid_tier_specs.pricing }}
-                </span>
-              </div>
-            </div>
-
-            <div class="paid-action-hint">
-              <span>若需提高並發或保密商業資料，可至金鑰管理切換為付費模式。</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 一般單欄配置 (非免費 Gemini 或已是付費模式) -->
-        <div v-else class="single-tier-layout">
+        <!-- ==================== A. 免費模式視圖 (RPM / TPM / RPD 三視窗) ==================== -->
+        <div v-if="card.mode === 'free'" class="free-mode-layout">
+          <!-- RPM 進度條 -->
           <div class="window-metric">
             <div class="metric-label">
-              <span>每分鐘請求數 (RPM)</span>
+              <span class="metric-name">
+                每分鐘請求數 (RPM)
+                <span :class="['source-tag', card.windows.rpm.source]">
+                  {{ getSourceLabel(card.windows.rpm) }}
+                </span>
+              </span>
               <span class="metric-val">
-                {{ card.windows.rpm.used }} / {{ card.windows.rpm.limit || '未設定' }}
-                <span v-if="card.windows.rpm.limit">({{ getProgressPercent(card.windows.rpm.used, card.windows.rpm.limit) }}%)</span>
+                {{ card.windows.rpm.used }} / {{ card.windows.rpm.limit !== null ? card.windows.rpm.limit : '未設定' }}
+                <span v-if="card.windows.rpm.limit !== null">({{ getProgressPercent(card.windows.rpm.used, card.windows.rpm.limit) }}%)</span>
               </span>
             </div>
             <div class="progress-bar">
@@ -322,11 +255,17 @@ function getProgressPercent(used: number, limit: number | null): number {
             </div>
           </div>
 
+          <!-- TPM 進度條 -->
           <div class="window-metric">
             <div class="metric-label">
-              <span>每分鐘輸入 Token (TPM)</span>
+              <span class="metric-name">
+                每分鐘輸入 Token (TPM)
+                <span :class="['source-tag', card.windows.tpm.source]">
+                  {{ getSourceLabel(card.windows.tpm) }}
+                </span>
+              </span>
               <span class="metric-val">
-                {{ card.windows.tpm.used.toLocaleString() }} / {{ card.windows.tpm.limit ? card.windows.tpm.limit.toLocaleString() : '未設定' }}
+                {{ card.windows.tpm.used.toLocaleString() }} / {{ card.windows.tpm.limit !== null ? card.windows.tpm.limit.toLocaleString() : '未設定' }}
               </span>
             </div>
             <div class="progress-bar">
@@ -338,11 +277,17 @@ function getProgressPercent(used: number, limit: number | null): number {
             </div>
           </div>
 
+          <!-- RPD 進度條 -->
           <div class="window-metric">
             <div class="metric-label">
-              <span>每日請求次數 (RPD)</span>
+              <span class="metric-name">
+                每日請求次數 (RPD)
+                <span :class="['source-tag', card.windows.rpd.source]">
+                  {{ getSourceLabel(card.windows.rpd) }}
+                </span>
+              </span>
               <span class="metric-val">
-                {{ card.windows.rpd.used }} / {{ card.windows.rpd.limit || '無上限 (付費)' }}
+                {{ card.windows.rpd.used }} / {{ card.windows.rpd.limit !== null ? card.windows.rpd.limit : '未設定' }}
               </span>
             </div>
             <div class="progress-bar">
@@ -357,8 +302,99 @@ function getProgressPercent(used: number, limit: number | null): number {
             </div>
           </div>
 
-          <div v-if="card.billing_mode === 'paid'" class="paid-active-badge">
-            🛡️ 付費模式：享高額度並發與零數據訓練保護
+          <!-- 底部資訊與官方查證連結 -->
+          <div class="card-footer-info">
+            <div class="google-free-disclaimer">
+              💡 免費層提示：內容依 Google 條款可能被用於改進服務。
+            </div>
+            <div class="official-links">
+              <a
+                v-if="card.view_limits_url"
+                :href="card.view_limits_url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="official-btn"
+              >
+                AI Studio 額度後台 ↗
+              </a>
+              <a
+                v-if="card.doc_url"
+                :href="card.doc_url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="official-btn"
+              >
+                官方限流文件 ↗
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== B. 付費模式視圖 (Token、費用、10分鐘支出、軟硬上限進度) ==================== -->
+        <div v-else-if="card.mode === 'paid'" class="paid-mode-layout">
+          <div class="paid-metrics-grid">
+            <!-- 累積 Token 消耗 -->
+            <div class="usage-metric-card">
+              <span class="um-label">累計使用 Token</span>
+              <span class="um-value">{{ card.usage?.tokens.toLocaleString() ?? 0 }}</span>
+              <span class="um-sub">本機用量記錄</span>
+            </div>
+
+            <!-- 累積估算費用 -->
+            <div class="usage-metric-card">
+              <span class="um-label">累計估算費用</span>
+              <span class="um-value cost">${{ card.usage?.usd ?? '0.00' }}</span>
+              <span class="um-sub">依公開定價估算</span>
+            </div>
+
+            <!-- 10 分鐘支出 (Gemini Tier 限額) -->
+            <div class="usage-metric-card" v-if="card.usage?.spend_limit_10min_usd">
+              <span class="um-label">最近 10 分鐘支出</span>
+              <span class="um-value">
+                ${{ card.usage.spend_10min_usd }} / ${{ card.usage.spend_limit_10min_usd }}
+              </span>
+              <span class="um-sub">{{ card.tier.toUpperCase() }} 支出上限 (超過回 429)</span>
+            </div>
+          </div>
+
+          <!-- 軟/硬上限進度條 (若有設定) -->
+          <div v-if="card.usage?.soft_limit_usd || card.usage?.hard_limit_usd" class="limits-progress-box">
+            <div v-if="card.usage.soft_limit_usd" class="window-metric">
+              <div class="metric-label">
+                <span>每月軟上限 (Soft Limit)</span>
+                <span class="metric-val">
+                  ${{ card.usage.usd }} / ${{ card.usage.soft_limit_usd }} ({{ Math.round((card.usage.soft_limit_progress || 0) * 100) }}%)
+                </span>
+              </div>
+              <div class="progress-bar">
+                <div
+                  class="bar-fill"
+                  :class="(card.usage.soft_limit_progress || 0) >= 0.8 ? 'warning' : 'ok'"
+                  :style="{ width: `${Math.min(Math.round((card.usage.soft_limit_progress || 0) * 100), 100)}%` }"
+                ></div>
+              </div>
+            </div>
+
+            <div v-if="card.usage.hard_limit_usd" class="window-metric">
+              <div class="metric-label">
+                <span>每月硬上限 (Hard Limit - 達標即阻擋)</span>
+                <span class="metric-val">
+                  ${{ card.usage.usd }} / ${{ card.usage.hard_limit_usd }} ({{ Math.round((card.usage.hard_limit_progress || 0) * 100) }}%)
+                </span>
+              </div>
+              <div class="progress-bar">
+                <div
+                  class="bar-fill"
+                  :class="(card.usage.hard_limit_progress || 0) >= 1.0 ? 'exhausted' : 'ok'"
+                  :style="{ width: `${Math.min(Math.round((card.usage.hard_limit_progress || 0) * 100), 100)}%` }"
+                ></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 付費隱私與官方條款 -->
+          <div class="paid-privacy-banner">
+            🛡️ 付費模式：依供應商付費服務條款，您的提示詞與對話資料不會被用於訓練或改進模型。
           </div>
         </div>
 
@@ -380,6 +416,35 @@ function getProgressPercent(used: number, limit: number | null): number {
   padding: 32px 40px;
   max-width: 1320px;
   margin: 0 auto;
+}
+
+.stale-banner {
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
+  padding: 12px 20px;
+  border-radius: 12px;
+  margin-bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.88rem;
+  flex-wrap: wrap;
+}
+
+.stale-icon {
+  font-size: 1.1rem;
+}
+
+.stale-text {
+  flex: 1;
+}
+
+.stale-link {
+  color: #f59e0b;
+  text-decoration: underline;
+  font-weight: 600;
+  font-size: 0.82rem;
 }
 
 .dash-header {
@@ -571,160 +636,86 @@ function getProgressPercent(used: number, limit: number | null): number {
   border: 1px solid rgba(56, 189, 248, 0.25);
 }
 
-/* 雙欄對照佈局 */
-.tier-comparison-layout {
-  display: grid;
-  grid-template-columns: 1.15fr 0.95fr;
-  gap: 20px;
-  margin-bottom: 12px;
-}
-
-@media (max-width: 900px) {
-  .tier-comparison-layout {
-    grid-template-columns: 1fr;
-  }
-}
-
-.tier-column {
-  background: rgba(15, 23, 42, 0.65);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
-  padding: 18px 20px;
-  display: flex;
-  flex-direction: column;
-}
-
-.paid-column {
-  background: linear-gradient(160deg, rgba(15, 23, 42, 0.75), rgba(30, 27, 75, 0.25));
-  border: 1px solid rgba(139, 92, 246, 0.3);
-}
-
-.col-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.alert-box {
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.85rem;
   margin-bottom: 16px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.col-title {
-  font-size: 0.88rem;
-  font-weight: 700;
-  color: #f1f5f9;
+.alert-box.exhausted {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.3);
 }
 
-.paid-title {
-  color: #c084fc;
+.alert-box.mismatch {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
 }
 
-.status-indicator {
-  font-size: 0.72rem;
-  padding: 2px 8px;
-  border-radius: 6px;
+/* 來源標籤樣式 (D-013, F-12) */
+.source-tag {
+  font-size: 0.7rem;
+  padding: 1px 6px;
+  border-radius: 4px;
   font-weight: 600;
+  margin-left: 8px;
 }
 
-.live-free {
+.source-tag.user {
+  background: rgba(59, 130, 246, 0.18);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+
+.source-tag.reference_verified {
   background: rgba(16, 185, 129, 0.15);
   color: #34d399;
   border: 1px solid rgba(16, 185, 129, 0.3);
 }
 
-.paid-tag {
-  background: rgba(139, 92, 246, 0.2);
-  color: #c084fc;
-  border: 1px solid rgba(139, 92, 246, 0.4);
+.source-tag.reference_unverified {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.3);
 }
 
-/* 付費規格清單 */
-.paid-specs-content {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.paid-spec-item {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.spec-label {
-  font-size: 0.78rem;
+.source-tag.none {
+  background: rgba(100, 116, 139, 0.15);
   color: #94a3b8;
+  border: 1px solid rgba(100, 116, 139, 0.25);
 }
 
-.spec-value {
-  font-size: 0.88rem;
-  color: #e2e8f0;
-  font-weight: 600;
-}
-
-.spec-value.highlight {
-  color: #38bdf8;
-  font-family: var(--font-mono);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.boost-tag {
-  font-size: 0.72rem;
-  background: rgba(16, 185, 129, 0.18);
-  color: #34d399;
-  border: 1px solid rgba(16, 185, 129, 0.35);
-  padding: 1px 6px;
-  border-radius: 4px;
-}
-
-.spec-value.unlimited {
-  color: #a78bfa;
-}
-
-.spec-value.privacy {
-  color: #34d399;
-  font-size: 0.82rem;
-  line-height: 1.35;
-}
-
-.pricing-note {
-  font-size: 0.8rem;
-  color: #cbd5e1;
-}
-
-.paid-action-hint {
-  margin-top: auto;
-  font-size: 0.74rem;
-  color: #64748b;
-  line-height: 1.4;
-  padding-top: 10px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.08);
-}
-
-/* 指標進度條樣式 */
+/* 指標與進度條 */
 .window-metric {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .metric-label {
   display: flex;
   justify-content: space-between;
-  font-size: 0.82rem;
+  align-items: center;
+  font-size: 0.84rem;
   color: #94a3b8;
-  margin-bottom: 5px;
+  margin-bottom: 6px;
+}
+
+.metric-name {
+  display: flex;
+  align-items: center;
 }
 
 .metric-val {
   font-family: var(--font-mono);
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   color: #f1f5f9;
   font-weight: 500;
 }
 
 .progress-bar {
-  height: 7px;
+  height: 8px;
   background: #0f172a;
   border-radius: 9999px;
   overflow: hidden;
@@ -752,6 +743,11 @@ function getProgressPercent(used: number, limit: number | null): number {
   box-shadow: 0 0 10px rgba(239, 68, 68, 0.4);
 }
 
+.bar-fill.reference_only {
+  background: linear-gradient(90deg, #38bdf8, #0284c7);
+  opacity: 0.75;
+}
+
 .bar-fill.unconfigured {
   background: #334155;
 }
@@ -762,25 +758,103 @@ function getProgressPercent(used: number, limit: number | null): number {
   margin-top: 5px;
 }
 
+.card-footer-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 .google-free-disclaimer {
-  margin-top: auto;
   font-size: 0.75rem;
   color: #fbbf24;
   background: rgba(245, 158, 11, 0.08);
   border: 1px solid rgba(245, 158, 11, 0.2);
-  padding: 6px 10px;
+  padding: 5px 10px;
   border-radius: 6px;
-  line-height: 1.4;
 }
 
-.paid-active-badge {
-  font-size: 0.82rem;
-  color: #60a5fa;
+.official-links {
+  display: flex;
+  gap: 8px;
+}
+
+.official-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #94a3b8;
+  font-size: 0.74rem;
+  padding: 4px 10px;
+  border-radius: 6px;
+  text-decoration: none;
+  transition: all 0.2s;
+}
+
+.official-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+}
+
+/* 付費模式網格視圖 */
+.paid-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.usage-metric-card {
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.um-label {
+  font-size: 0.78rem;
+  color: #94a3b8;
+  margin-bottom: 4px;
+}
+
+.um-value {
+  font-size: 1.3rem;
+  font-weight: 700;
+  color: #f8fafc;
+  font-family: var(--font-mono);
+}
+
+.um-value.cost {
+  color: #34d399;
+}
+
+.um-sub {
+  font-size: 0.7rem;
+  color: #64748b;
+  margin-top: 4px;
+}
+
+.limits-progress-box {
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+
+.paid-privacy-banner {
   background: rgba(59, 130, 246, 0.1);
   border: 1px solid rgba(59, 130, 246, 0.25);
-  padding: 8px 12px;
+  color: #93c5fd;
+  padding: 10px 14px;
   border-radius: 8px;
-  margin-top: 14px;
+  font-size: 0.8rem;
+  line-height: 1.45;
 }
 
 .recent-errors-section {

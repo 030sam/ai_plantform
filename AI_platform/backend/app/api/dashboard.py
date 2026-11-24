@@ -1,97 +1,16 @@
 import datetime
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.models.api_keys import APIKey
 from app.models.usage_logs import UsageLog
 from app.models.rate_limit_profiles import RateLimitProfile
 from app.services.rate_limiter import RateLimiterService
-from app.services.llm import MODEL_REGISTRY
+from app.services.limit_reference import LimitReferenceService
 
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
-
-# 官方 Gemini 免費與付費標準規格對照表
-GEMINI_TIER_SPECS: Dict[str, Dict[str, Any]] = {
-    "gemini-2.5-flash": {
-        "name": "Gemini 2.5 Flash",
-        "free": {"rpm": 15, "tpm": 1_000_000, "rpd": 1_500},
-        "paid": {
-            "rpm": 1_000,
-            "tpm": 4_000_000,
-            "rpd": "無每日上限 (Pay-as-you-go)",
-            "privacy": "零數據訓練保證 (資料絕不用於模型訓練)",
-            "pricing": "輸入 $0.075 / 1M，輸出 $0.30 / 1M"
-        }
-    },
-    "gemini-2.5-pro": {
-        "name": "Gemini 2.5 Pro",
-        "free": {"rpm": 2, "tpm": 32_000, "rpd": 50},
-        "paid": {
-            "rpm": 360,
-            "tpm": 2_000_000,
-            "rpd": "無每日上限 (Pay-as-you-go)",
-            "privacy": "零數據訓練保證 (資料絕不用於模型訓練)",
-            "pricing": "輸入 $1.25 / 1M，輸出 $5.00 / 1M"
-        }
-    },
-    "gemini-2.0-flash": {
-        "name": "Gemini 2.0 Flash",
-        "free": {"rpm": 15, "tpm": 1_000_000, "rpd": 1_500},
-        "paid": {
-            "rpm": 2_000,
-            "tpm": 4_000_000,
-            "rpd": "無每日上限 (Pay-as-you-go)",
-            "privacy": "零數據訓練保證 (資料絕不用於模型訓練)",
-            "pricing": "輸入 $0.10 / 1M，輸出 $0.40 / 1M"
-        }
-    },
-    "gemini-2.0-flash-lite": {
-        "name": "Gemini 2.0 Flash-Lite",
-        "free": {"rpm": 30, "tpm": 1_000_000, "rpd": 1_500},
-        "paid": {
-            "rpm": 4_000,
-            "tpm": 4_000_000,
-            "rpd": "無每日上限 (Pay-as-you-go)",
-            "privacy": "零數據訓練保證 (資料絕不用於模型訓練)",
-            "pricing": "輸入 $0.075 / 1M，輸出 $0.30 / 1M"
-        }
-    },
-    "gemini-1.5-pro": {
-        "name": "Gemini 1.5 Pro",
-        "free": {"rpm": 2, "tpm": 32_000, "rpd": 50},
-        "paid": {
-            "rpm": 360,
-            "tpm": 2_000_000,
-            "rpd": "無每日上限 (Pay-as-you-go)",
-            "privacy": "零數據訓練保證 (資料絕不用於模型訓練)",
-            "pricing": "輸入 $1.25 / 1M，輸出 $5.00 / 1M"
-        }
-    },
-    "gemini-1.5-flash": {
-        "name": "Gemini 1.5 Flash",
-        "free": {"rpm": 15, "tpm": 1_000_000, "rpd": 1_500},
-        "paid": {
-            "rpm": 1_000,
-            "tpm": 4_000_000,
-            "rpd": "無每日上限 (Pay-as-you-go)",
-            "privacy": "零數據訓練保證 (資料絕不用於模型訓練)",
-            "pricing": "輸入 $0.075 / 1M，輸出 $0.30 / 1M"
-        }
-    },
-    "gemini-3.5-flash-lite": {
-        "name": "Gemini 3.5 Flash-Lite",
-        "free": {"rpm": 15, "tpm": 1_000_000, "rpd": 1_500},
-        "paid": {
-            "rpm": 1_000,
-            "tpm": 4_000_000,
-            "rpd": "無每日上限 (Pay-as-you-go)",
-            "privacy": "零數據訓練保證 (資料絕不用於模型訓練)",
-            "pricing": "Pay-as-you-go"
-        }
-    }
-}
 
 
 @router.get("/limits")
@@ -107,10 +26,17 @@ async def get_dashboard_limits(
     keys = res.scalars().all()
 
     rate_service = RateLimiterService(db)
+    ref_service = LimitReferenceService()
+    ref_meta = ref_service.get_meta()
+
     cards = []
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    ten_min_ago = now_utc - datetime.timedelta(minutes=10)
 
     for key_obj in keys:
         provider = (key_obj.provider or "").lower()
+        billing_mode = (key_obj.billing_mode or "free").lower()
+        p_facts = ref_service.get_provider_facts(provider)
 
         # 1. 查詢該 Key 最近一次使用的模型
         stmt_recent = select(UsageLog.model).where(
@@ -119,35 +45,29 @@ async def get_dashboard_limits(
         recent_res = await db.execute(stmt_recent)
         last_used_model = recent_res.scalar_one_or_none()
 
-        # 2. 決定當前優先顯示的模型清單
+        # 2. 決定展示的模型清單
         if provider == "gemini":
-            # 優先採用：前端傳入的 active_model (若為 gemini) > 最近使用之模型 > 預設 gemini-2.5-flash
             chosen_active = (
                 active_model
                 if (active_model and "gemini" in active_model.lower())
                 else (last_used_model or "gemini-2.5-flash")
             )
-
-            # 查詢使用者在資料庫中已自訂 RateLimitProfile 的模型
+            # 查詢自訂 profiles
             stmt_profs = select(RateLimitProfile.model).where(
                 RateLimitProfile.api_key_id == key_obj.id
             )
             prof_res = await db.execute(stmt_profs)
             prof_models = list(prof_res.scalars().all())
 
-            # 組合展示模型清單：當前選擇模型置頂，其次為最近使用模型與自訂模型
             model_candidates = [chosen_active]
             if last_used_model and last_used_model not in model_candidates:
                 model_candidates.append(last_used_model)
             for pm in prof_models:
                 if pm not in model_candidates:
                     model_candidates.append(pm)
-
-            # 若清單較少，加入常用的 Flash 與 Pro 供切換參考
             for default_m in ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]:
                 if default_m not in model_candidates:
                     model_candidates.append(default_m)
-
             supported_models = model_candidates
         else:
             chosen_active = (
@@ -160,18 +80,33 @@ async def get_dashboard_limits(
                 supported_models.append(last_used_model)
 
         for model in supported_models:
-            specs = GEMINI_TIER_SPECS.get(model)
-            # 若為 Gemini 且未個別自訂上限，依 billing_mode 注入官方標準配額作為基準
-            default_limits = None
-            paid_tier_specs = None
-            if specs and provider == "gemini":
-                if key_obj.billing_mode == "free":
-                    default_limits = specs["free"]
-                    paid_tier_specs = specs["paid"]
-                elif key_obj.billing_mode == "paid":
-                    default_limits = {"rpm": specs["paid"]["rpm"], "tpm": specs["paid"]["tpm"], "rpd": None}
+            # 取得 RateLimitProfile (若有) 以確認 tier
+            stmt_p = select(RateLimitProfile).where(
+                RateLimitProfile.api_key_id == key_obj.id,
+                RateLimitProfile.model == model
+            )
+            p_res = await db.execute(stmt_p)
+            profile_obj = p_res.scalars().first()
 
-            windows = await rate_service.calculate_limits(key_obj.id, model, default_limits=default_limits)
+            # tier 判定：若未自訂，免費預設 free，付費預設 tier1
+            default_tier = "free" if billing_mode == "free" else "tier1"
+            current_tier = getattr(profile_obj, "tier", None) or default_tier
+
+            # 檢測 billing_mode 與 tier 不一致警告 (D-013, T-20)
+            tier_mismatch_warning = None
+            if billing_mode == "free" and current_tier in ["tier1", "tier2", "tier3"]:
+                tier_mismatch_warning = f"配置衝突：金鑰模式為免費 (free)，但層級設定為 {current_tier}。超額可能產生費用或拒絕。"
+            elif billing_mode == "paid" and current_tier == "free":
+                tier_mismatch_warning = "配置衝突：金鑰模式為付費 (paid)，但層級仍為 free。"
+
+            # 自參考檔查詢額度 (無寫死數字)
+            ref_model_info = ref_service.get_model_limit(provider, model, tier=current_tier)
+
+            windows = await rate_service.calculate_limits(
+                api_key_id=key_obj.id,
+                model=model,
+                ref_model_info=ref_model_info
+            )
 
             # 抓取最近 20 筆錯誤
             stmt_err = select(UsageLog).where(
@@ -181,7 +116,6 @@ async def get_dashboard_limits(
             ).order_by(UsageLog.created_at.desc()).limit(20)
             err_res = await db.execute(stmt_err)
             errors = err_res.scalars().all()
-
             err_list = [
                 {
                     "at": e.created_at.isoformat(),
@@ -192,18 +126,71 @@ async def get_dashboard_limits(
                 } for e in errors
             ]
 
+            # 針對付費 Key，計算使用量視圖 (T-20, §6.7)
+            usage_data = None
+            if billing_mode == "paid":
+                # 累計 Token 與 USD
+                stmt_usage_sum = select(
+                    func.coalesce(func.sum(UsageLog.total_tokens), 0),
+                    func.coalesce(func.sum(UsageLog.estimated_cost), 0.0)
+                ).where(
+                    UsageLog.api_key_id == key_obj.id,
+                    UsageLog.model == model
+                )
+                res_usage = await db.execute(stmt_usage_sum)
+                sum_row = res_usage.first()
+                tot_tokens = int(sum_row[0]) if sum_row else 0
+                tot_usd = float(sum_row[1]) if sum_row else 0.0
+
+                # 最近 10 分鐘支出 (Gemini Tier 限額對照)
+                stmt_10m = select(
+                    func.coalesce(func.sum(UsageLog.estimated_cost), 0.0)
+                ).where(
+                    UsageLog.api_key_id == key_obj.id,
+                    UsageLog.model == model,
+                    UsageLog.created_at >= ten_min_ago
+                )
+                res_10m = await db.execute(stmt_10m)
+                spend_10min = float(res_10m.scalar_one() or 0.0)
+
+                # 查詢該 tier 的 10 分鐘限制 (例如 Tier 1 為 $10)
+                tier_info = p_facts.get("tiers", {}).get(current_tier, {})
+                spend_limit_10min = tier_info.get("spend_limit_per_10min_usd")
+
+                # 計算軟/硬上限進度
+                soft_usd = float(key_obj.soft_limit_usd) if key_obj.soft_limit_usd is not None else None
+                hard_usd = float(key_obj.hard_limit_usd) if key_obj.hard_limit_usd is not None else None
+                soft_progress = round(tot_usd / soft_usd, 4) if (soft_usd and soft_usd > 0) else None
+                hard_progress = round(tot_usd / hard_usd, 4) if (hard_usd and hard_usd > 0) else None
+
+                usage_data = {
+                    "tokens": tot_tokens,
+                    "usd": round(tot_usd, 4),
+                    "is_estimated": True,
+                    "spend_10min_usd": round(spend_10min, 4),
+                    "spend_limit_10min_usd": spend_limit_10min,
+                    "soft_limit_usd": soft_usd,
+                    "hard_limit_usd": hard_usd,
+                    "soft_limit_progress": soft_progress,
+                    "hard_limit_progress": hard_progress
+                }
+
             cards.append({
                 "api_key_id": key_obj.id,
                 "alias": key_obj.alias,
                 "provider": key_obj.provider,
                 "model": model,
-                "model_display_name": specs["name"] if specs else model,
-                "billing_mode": key_obj.billing_mode,
+                "mode": billing_mode,
+                "billing_mode": billing_mode,
+                "tier": current_tier,
+                "tier_mismatch_warning": tier_mismatch_warning,
                 "is_deleted": key_obj.deleted_at is not None,
                 "is_current_active": (model == chosen_active),
                 "is_recent_used": (model == last_used_model),
-                "paid_tier_specs": paid_tier_specs,
+                "doc_url": p_facts.get("doc_url"),
+                "view_limits_url": p_facts.get("view_limits_url"),
                 "windows": windows,
+                "usage": usage_data,
                 "suspected_exhausted": windows.get("suspected_exhausted", []),
                 "recent_errors": err_list
             })
@@ -211,5 +198,6 @@ async def get_dashboard_limits(
     return {
         "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "is_local_estimate": True,
+        "reference_meta": ref_meta,
         "cards": cards
     }

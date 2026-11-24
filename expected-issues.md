@@ -51,7 +51,7 @@
 ## E5　Thinking Token 與用量統計 〔合理推測〕
 
 - Gemini 3.5 Flash-Lite 支援不同的 thinking 等級（已查證模型說明提及 thinking level）。思考過程可能產生**額外的輸出 Token**，不一定出現在可見文字中。
-- **對策**：用量一律以 API 回傳的 `usage` 為準，不自行用可見文字長度推算；若回傳含細項（如 reasoning tokens）則一併保存於 `usage_logs` 的備註欄（JSON）。**預設不主動開啟高 thinking 等級**，並避免傳入不確定的 thinking 參數（Q 以後再議）。
+- **對策**：用量一律以 API 回傳的 `usage` 為準，不自行用可見文字長度推算；若回傳含細項（如 reasoning tokens）則一併保存於 `usage_logs` 的備註欄（JSON）。**預設不主動開啟高 thinking 等級**，並避免傳入不確定的 thinking 參數（如需開啟，另案經 PO 決定）。
 - 本機 TPM 估算只計**輸入** Token（官方 TPM 定義）。
 
 ## E6　Anthropic 參數限制 〔合理推測，部分必須實測〕
@@ -113,6 +113,19 @@ Mock 通過 ≠ 真實通過。Mock 要盡量逼真，至少能模擬：
 ## E14　依賴體積與啟動時間 〔合理推測〕
 
 LiteLLM 依賴多、匯入較慢。→ 後端啟動時顯示「載入 LiteLLM…」進度，避免使用者以為卡住；`requirements` 鎖版本；`start.bat` 只在依賴檔變更時才重裝。
+
+## E15　Gemini 免費層額度數字不在官方文件 〔已查證〕
+
+- 官方文件說明限制以專案為單位、RPD 於太平洋時間午夜重置、TPM 計輸入 Token，各模型實際數字要到 AI Studio 查看，且**不保證一定達到所列限制**。文件**沒有**列出免費層各模型的 RPM / TPM / RPD。
+- 付費層另有**以支出為基礎的限制**（每 10 分鐘：Tier 1 $10、Tier 2 $50、Tier 3 $200；免費層 N/A），超過同樣回 `429 RESOURCE_EXHAUSTED`。→ 錯誤分類時，429 可能是 RPM/TPM/RPD，也可能是支出限制，無法判斷時標「無法判斷」。
+- **對策**：額度參考檔與來源優先序（`06-spec-amendments.md` B.2.1、`guides/limits-reference-update.md`）；寫死預設（D-012）撤回。
+- **驗證**：T-17 ~ T-21。
+
+## E16　MySQL 26.10 是 Innovation 版 〔已查證〕
+
+- Oracle 已改用「年.月」版本格式；26.10 是 2026 年 10 月的 Innovation 版，LTS 為 8.4 與 9.7。`VERSION()` 仍維持三段式（如 `26.10.0`）。
+- Innovation 版會被下一版取代（下一個預定為 2027 年 1 月的 27.1），需要定期升級；LTS 則維持較長的穩定期。
+- **對策**：版本檢查不得寫死主版本（T-22）；升級 MySQL 前先執行 `mysqldump` 備份並做還原演練；若偏好長期穩定，可改用 LTS（由 PO 決定，目前已驗證可用，不需要改）。
 
 ---
 

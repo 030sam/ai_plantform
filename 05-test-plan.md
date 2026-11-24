@@ -68,7 +68,7 @@
   1. 連續兩則 user 訊息 → 依目標模型規則合併或過濾；
   2. 夾雜 `aborted` / `failed` → 過濾失敗訊息並妥善銜接；
   3. system 訊息位置 → 依供應商規則置於首位或獨立欄位。
-- **前置**：必須先完成 `docs/notes/litellm-400-findings.md`，測試案例對應其中的實測發現。
+- **前置**：依 `docs/notes/expected-issues.md` E2 的保守規則設計案例；若使用者日後提供手動驗證結果（`manual-verification.md` V4、V5），再補充對應案例。
 - **檔案**：`backend/tests/test_normalizer.py`
 
 ### T-10　事件迴圈不被阻塞（第二階段）
@@ -135,7 +135,7 @@
 |---|---|---|---|
 | T-11 | 上游錯誤處理 | 情境：(a) 第一個 chunk 前 429（含／不含 retry 資訊）；(b) 串流中途例外；(c) 401；(d) 模型不存在；(e) 逾時。每種都被正確分類、訊息已遮罩金鑰、SSE `error` + `done{failed}` 順序正確、訊息 `status=failed`、`usage_logs` 有記錄；retry 解析失敗不使處理崩潰；**LiteLLM 不自動重試**（Mock 被呼叫次數為 1） | `test_upstream_errors.py` |
 | T-12 | 軟刪除 | 刪除後：`deleted_at` 有值、`encrypted_key` 為 NULL；列表預設不含；同名可再建立；`chat_modes` 預設 Key 被清空；歷史訊息與用量仍可顯示別名；已刪除 Key 送出訊息回 `KEY_UNUSABLE`；**所有取得可用 Key 的路徑都不會取到已刪除者**（逐一覆蓋） | `test_soft_delete.py` |
-| T-13 | Rate Limit 計算 | RPM 60 秒滑動邊界；TPM 只計輸入 Token；RPD 以 `America/Los_Angeles` 午夜重置，**測試日期涵蓋 2026-11-01（秋季調整日，25 小時）與 2027-03-14（春季調整日，23 小時）**；上限為 NULL 時狀態為 `unconfigured`；80% 為 `warning`；收到 429 後該視窗標記 `suspected_exhausted` 且在重置後解除；程式碼中無內建額度數字（靜態檢查） | `test_rate_limits.py` |
+| T-13 | Rate Limit 計算 | RPM 60 秒滑動邊界；TPM 只計輸入 Token；RPD 以 `America/Los_Angeles` 午夜重置，**測試日期涵蓋 2026-11-01（秋季調整日，25 小時）與 2027-03-14（春季調整日，23 小時）**；上限為 NULL 時狀態為 `unconfigured`；80% 為 `warning`；收到 429 後該視窗標記 `suspected_exhausted` 且在重置後解除；**靜態檢查：額度數字只允許出現在 `config/provider_limits.reference.json` 與測試資料，原始碼（`.py`、`.vue`、`.ts`）中不得出現硬寫的 RPM/TPM/RPD 數值常數** | `test_rate_limits.py` |
 | T-14 | 網路與資料庫防護 | 測試中嘗試連到外部主機會失敗；`TEST_DATABASE_URL` 名稱不以 `_test` 結尾時測試拒絕啟動；`LLM_MODE` 在測試中強制為 `mock` | `test_guards.py` |
 | T-15 | Mock 供應商行為 | 每種情境可重現：分段吐字、usage 有／無、429、中途例外、不合格結構回 400、斷線觀察 | `test_fake_provider.py` |
 | T-16 | 費用規則 | `free` Key 費用為 0；`paid` Key 查無價格時費用為 NULL 且不使請求失敗；硬上限只對 `paid` 生效 | `test_cost_rules.py` |
@@ -160,3 +160,29 @@
 | A-4 | 改為：Mock 下製造 429 → 介面顯示完整錯誤區塊且儀表板標記疑似耗盡；付費 Key 硬上限拒絕且 Mock 上游呼叫次數為 0 |
 | A-6（新增） | 儀表板最小版：以 Mock 產生數十筆請求後，RPM / TPM / RPD 數字與資料庫記錄吻合 |
 | A-7（新增） | 一鍵啟動：L-01 ~ L-08 全數通過 |
+
+
+## 8. D-013 新增的測試（額度參考檔與來源標示，2026-11-24）
+
+### 後端
+
+| ID | 項目 | 通過條件 | 檔案 |
+|---|---|---|---|
+| T-17 | 來源優先序 | 同一模型同時有「使用者設定」「參考 verified」「參考 unverified」時，依序取用且 `source` 標示正確；移除高優先者後自動退到下一級；全無時為 `unconfigured` | `test_limit_resolution.py` |
+| T-18 | 參考檔容錯 | 檔案不存在、JSON 損壞、缺 `models`、值為 null、`confidence` 缺漏或不合法：皆退回「未設定」、記錄警告、API 不崩潰、不回傳任何猜測數字 | `test_reference_file.py` |
+| T-19 | 過期偵測 | 以假時鐘驗證：`last_reviewed` 距今 ≤30 天不過期、>30 天回傳 `stale=true` 與天數；缺少 `last_reviewed` 視為過期 | `test_reference_stale.py` |
+| T-20 | 免費／付費模式切換 | `free`：回傳 rpm/tpm/rpd 三視窗；`paid`：回傳使用量（Token、費用、Gemini 10 分鐘支出對照層級限制、軟/硬上限進度）；切換 `billing_mode` 後下一次請求即反映；`billing_mode` 與 `tier` 不一致時回傳警告 | `test_mode_switch.py` |
+| T-21 | 未驗證值不得強制 | `unverified` 的數字：只顯示；即使開啟「本機預先阻擋」也**不**阻擋請求；不產生 `warning` / `exhausted` 狀態。`verified` 與使用者設定的數字則可以 | `test_unverified_not_enforced.py` |
+| T-22 | 資料庫版本檢查 | `8.4.13`、`9.7.4`、`26.10.0` 皆通過；格式無法解析時警告而非崩潰；不得出現「主版本必須為 8」之類的寫死判斷 | `test_db_version_check.py` |
+
+### 前端
+
+| ID | 項目 | 通過條件 |
+|---|---|---|
+| F-12 | 來源標示與付費視圖 | 每個額度數字旁都有來源標籤（使用者設定／參考值（已查證 日期）／參考值（未驗證）／未設定）；過期時顯示橫幅；付費 Key 卡片顯示使用量而非三視窗；不一致警告可見；介面文字中不出現「保證」等官方文件未使用的強烈措辭 |
+
+### 驗收補充
+
+| ID | 內容 |
+|---|---|
+| A-8（新增） | 以 Mock 與測試用參考檔，依序製造：全無設定、僅參考值、使用者覆寫、參考檔損壞、參考檔過期五種情境，儀表板顯示皆符合 T-17 ~ T-21 |

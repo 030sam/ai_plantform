@@ -95,7 +95,7 @@
 
 `role`：`user | assistant | system`；`status`：`completed | aborted | failed`。
 
-### 2.4 Usage（第一階段僅提供彙總，儀表板屬第三階段）
+### 2.4 Usage（第一階段僅提供彙總；完整儀表板屬第三階段，最小版見 §6.3）
 
 | 方法 | 路徑 | 說明 |
 |---|---|---|
@@ -209,11 +209,11 @@ data: {"status":"completed"}
 
 ```json
 { "model": "gemini-3.5-flash-lite", "rpm": null, "tpm": null, "rpd": null,
-  "tpm_counts": "input", "reset_timezone": "America/Los_Angeles",
+  "tpm_counts": "input", "tier": "free", "reset_timezone": "America/Los_Angeles",
   "source_note": "AI Studio 2026-11-23" }
 ```
 
-> 數值由使用者填入（Q17）。**後端不得提供任何預設數字。**
+> 這是「使用者設定」，優先於參考檔。**後端不得在原始碼中寫死任何額度數字**；沒有使用者設定時，數字只能來自 `config/provider_limits.reference.json`，並依 §6.7 標示來源（D-013）。
 
 ### 6.3 限流儀表板
 
@@ -286,3 +286,41 @@ data: {"code":"RATE_LIMIT_NEAR","window":"rpd","used":41,"limit":50,"message":"�
 ### 6.6 用量
 
 `GET /api/usage/summary` 的回應新增 `by_status`（success / aborted / failed 各自次數）與 `errors_by_code`。免費 Key 的 `estimated_cost` 一律為 0。
+
+
+### 6.7 額度來源與模式（D-013）
+
+儀表板每張卡片新增欄位：
+
+```json
+{
+  "mode": "free",
+  "tier": "free",
+  "tier_mismatch_warning": null,
+  "reference_meta": { "last_reviewed": "2026-11-24", "stale": false, "stale_days": 0 },
+  "windows": {
+    "rpm": { "used": 3, "limit": null, "remaining": null,
+             "status": "unconfigured",
+             "source": "none", "source_verified_at": null }
+  }
+}
+```
+
+- `windows.*.source`：`user`（使用者設定）、`reference_verified`（參考值，已查證）、`reference_unverified`（參考值，未驗證）、`none`（未設定）。
+- `windows.*.status` 新增 `reference_only`：數字來自 `reference_unverified`，**只顯示，不參與 warning / exhausted 判斷**。
+- `mode = "paid"` 時，`windows` 可省略，改為：
+
+```json
+{
+  "mode": "paid",
+  "usage": {
+    "tokens": 12345, "usd": 0.42, "is_estimated": true,
+    "spend_10min_usd": 0.03, "spend_limit_10min_usd": 10,
+    "soft_limit_progress": 0.14, "hard_limit_progress": 0.08
+  }
+}
+```
+
+- `usage.spend_*` 僅適用 Gemini 付費層，數字來自參考檔 `tiers`（`verified`）；Anthropic 沒有則為 `null`。
+- `reference_meta.stale = true` 時前端顯示「額度參考已 N 天未更新」橫幅。
+- 參考檔載入失敗時，所有 `source` 為 `none`，`reference_meta` 為 `null`，API 仍回 200。

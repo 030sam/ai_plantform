@@ -22,6 +22,7 @@ class RateLimitProfile(Base):
     tpm: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rpd: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tpm_counts: Mapped[str] = mapped_column(String(16), default="input", nullable=False)
+    tier: Mapped[str] = mapped_column(String(16), default="free", nullable=False)
     reset_timezone: Mapped[str] = mapped_column(String(64), default="America/Los_Angeles", nullable=False)
     source_note: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
