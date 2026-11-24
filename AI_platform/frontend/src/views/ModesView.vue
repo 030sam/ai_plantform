@@ -99,37 +99,37 @@ onMounted(loadModes);
         <div class="form-group">
           <label>預設模型：</label>
           <select v-model="editingMode.default_model">
-            <optgroup label="Google Gemini (由新到舊)">
-              <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (4代旗艦)</option>
-              <option value="gemini-4-argon">Gemini 4 Argon</option>
-              <option value="gemini-4-carbon">Gemini 4 Carbon</option>
-              <option value="gemini-4-neon">Gemini 4 Neon</option>
-              <option value="gemma-4-31b">Gemma 4 31B (開源大模型)</option>
-              <option value="gemma-4-26b">Gemma 4 26B (開源高頻)</option>
-              <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
-              <option value="gemini-3.6-flash">Gemini 3.6 Flash</option>
-              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite (高額度)</option>
-              <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite</option>
-              <option value="gemini-3.1-pro">Gemini 3.1 Pro</option>
-              <option value="gemini-3-flash">Gemini 3 Flash</option>
-              <option value="gemini-2.5-pro">Gemini 2.5 Pro (深度推理)</option>
-              <option value="gemini-2.5-flash">Gemini 2.5 Flash (熱門推薦)</option>
-              <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite</option>
-              <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
-              <option value="gemini-2.0-flash-lite">Gemini 2.0 Flash-Lite</option>
-              <option value="gemini-1.5-pro">Gemini 1.5 Pro</option>
-              <option value="gemini-1.5-flash">Gemini 1.5 Flash</option>
-              <option value="antigravity">Antigravity (Agents)</option>
-              <option value="deep-research-pro-preview">Deep Research Pro Preview</option>
-              <option value="gemini-decision-1">Gemini Decision 1</option>
-              <option value="gemini-robotics-er-2-preview">Gemini Robotics ER 2</option>
+            <optgroup label="Google Gemini (由新到舊 - 標註免費配額)">
+              <option value="gemini-4-hydrogen">Gemini 4 Hydrogen [🎁 免費: 5 RPM / 20 RPD]</option>
+              <option value="gemini-4-argon">Gemini 4 Argon [💳 付費限定 0/0/0]</option>
+              <option value="gemini-4-carbon">Gemini 4 Carbon [💳 付費限定 0/0/0]</option>
+              <option value="gemini-4-neon">Gemini 4 Neon [💳 付費限定 0/0/0]</option>
+              <option value="gemma-4-31b">Gemma 4 31B [🎁 免費: 30 RPM / 14.4K RPD]</option>
+              <option value="gemma-4-26b">Gemma 4 26B [🎁 免費: 30 RPM / 14.4K RPD]</option>
+              <option value="gemini-3.8-flash">Gemini 3.8 Flash [🎁 免費: 5 RPM / 20 RPD]</option>
+              <option value="gemini-3.6-flash">Gemini 3.6 Flash [🎁 免費: 5 RPM / 20 RPD]</option>
+              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite [🎁 免費: 15 RPM / 500 RPD]</option>
+              <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite [🎁 免費: 15 RPM / 500 RPD]</option>
+              <option value="gemini-3.1-pro">Gemini 3.1 Pro [💳 付費限定 0/0/0]</option>
+              <option value="gemini-3-flash">Gemini 3 Flash [🎁 免費: 5 RPM / 20 RPD]</option>
+              <option value="gemini-2.5-pro">Gemini 2.5 Pro [💳 付費限定 0/0/0]</option>
+              <option value="gemini-2.5-flash">Gemini 2.5 Flash [🎁 免費: 5 RPM / 20 RPD]</option>
+              <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite [🎁 免費: 10 RPM / 20 RPD]</option>
+              <option value="gemini-2.0-flash">Gemini 2.0 Flash [💳 付費限定 0/0/0]</option>
+              <option value="gemini-2.0-flash-lite">Gemini 2.0 Flash-Lite [💳 付費限定 0/0/0]</option>
+              <option value="gemini-1.5-pro">Gemini 1.5 Pro [💳 付費限定]</option>
+              <option value="gemini-1.5-flash">Gemini 1.5 Flash [💳 付費限定]</option>
+              <option value="antigravity">Antigravity (Agents) [🎁 免費: 60 RPM / 100 RPD]</option>
+              <option value="deep-research-pro-preview">Deep Research Pro [💳 付費限定 0/0/0]</option>
+              <option value="gemini-decision-1">Gemini Decision 1 [🎁 免費: 200 RPM / 10K RPD]</option>
+              <option value="gemini-robotics-er-2-preview">Gemini Robotics ER 2 [🎁 免費: 5 RPM / 20 RPD]</option>
             </optgroup>
-            <optgroup label="Anthropic Claude (由新到舊)">
-              <option value="claude-3-7-sonnet">Claude 3.7 Sonnet (最新旗艦)</option>
-              <option value="claude-3-5-sonnet">Claude 3.5 Sonnet</option>
-              <option value="claude-3-5-haiku">Claude 3.5 Haiku</option>
-              <option value="claude-3-opus">Claude 3 Opus</option>
-              <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
+            <optgroup label="Anthropic Claude (由新到舊 - 全系列皆為付費限定)">
+              <option value="claude-3-7-sonnet">Claude 3.7 Sonnet [💳 付費限定]</option>
+              <option value="claude-3-5-sonnet">Claude 3.5 Sonnet [💳 付費限定]</option>
+              <option value="claude-3-5-haiku">Claude 3.5 Haiku [💳 付費限定]</option>
+              <option value="claude-3-opus">Claude 3 Opus [💳 付費限定]</option>
+              <option value="claude-sonnet-5-5">Claude Sonnet 5.5 [💳 付費限定]</option>
             </optgroup>
           </select>
         </div>

@@ -10,6 +10,7 @@ interface ModelInfo {
   badgeType: 'flagship' | 'recommended' | 'fast' | 'light' | 'stable';
   speed: string;
   isFreeEligible: boolean;
+  freeQuota?: string;
   provider: 'gemini' | 'anthropic';
 }
 
@@ -25,75 +26,79 @@ const emit = defineEmits<{
 const isOpen = ref(false);
 const activeProviderTab = ref<'gemini' | 'anthropic'>('gemini');
 const searchQuery = ref('');
+const onlyFreeFilter = ref(false);
 
-// 供應商模型定義 (依官方發布時間由新到舊排序)
+// 供應商模型定義 (依官方發布時間由新到舊排序，依官方 AI Studio 配額表核實是否具備免費額度)
 const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
   gemini: [
     // === Gemini 4 世代 (最新) ===
     {
       id: 'gemini-4-hydrogen',
       name: 'Gemini 4 Hydrogen',
-      tagline: '最新 4 代多模態旗艦 · 5 RPM / 250K TPM',
+      tagline: '最新 4 代多模態旗艦 · 免費額度 5 RPM / 20 RPD',
       context: '2,000,000 Tokens (2M)',
       badge: '4代旗艦',
       badgeType: 'flagship',
       speed: '極快',
       isFreeEligible: true,
+      freeQuota: '5 RPM / 20 RPD',
       provider: 'gemini',
     },
     {
       id: 'gemini-4-argon',
       name: 'Gemini 4 Argon',
-      tagline: '4 代專業架構推理 · 深度思維',
+      tagline: '4 代專業架構推理 (無免費配額 0/0/0 · 需付費帳戶)',
       context: '2,000,000 Tokens (2M)',
       badge: '4代推理',
       badgeType: 'flagship',
       speed: '均衡',
-      isFreeEligible: true,
+      isFreeEligible: false,
       provider: 'gemini',
     },
     {
       id: 'gemini-4-carbon',
       name: 'Gemini 4 Carbon',
-      tagline: '4 代資料密集型分析與長文處理',
+      tagline: '4 代資料密集型長文分析 (無免費配額 0/0/0 · 需付費帳戶)',
       context: '2,000,000 Tokens (2M)',
       badge: '4代長文',
       badgeType: 'stable',
       speed: '均衡',
-      isFreeEligible: true,
+      isFreeEligible: false,
       provider: 'gemini',
     },
     {
       id: 'gemini-4-neon',
       name: 'Gemini 4 Neon',
-      tagline: '4 代超低延遲 · 實時串流生成',
+      tagline: '4 代超低延遲實時串流 (無免費配額 0/0/0 · 需付費帳戶)',
       context: '1,000,000 Tokens (1M)',
       badge: '4代極速',
       badgeType: 'fast',
       speed: '光速',
-      isFreeEligible: true,
+      isFreeEligible: false,
       provider: 'gemini',
     },
     {
       id: 'gemma-4-31b',
       name: 'Gemma 4 31B',
-      tagline: '大參數量開源模型 · 30 RPM / 14.4K RPD',
+      tagline: '大參數量開源模型 · 免費額度 30 RPM / 14.4K RPD',
       context: '128,000 Tokens',
       badge: '開源旗艦',
       badgeType: 'recommended',
       speed: '極快',
       isFreeEligible: true,
+      freeQuota: '30 RPM / 14.4K RPD',
       provider: 'gemini',
     },
     {
       id: 'gemma-4-26b',
       name: 'Gemma 4 26B',
-      tagline: '高頻經濟開源模型 · 30 RPM / 14.4K RPD',
+      tagline: '高頻經濟開源模型 · 免費額度 30 RPM / 14.4K RPD',
       context: '128,000 Tokens',
       badge: '開源高頻',
       badgeType: 'fast',
       speed: '極快',
       isFreeEligible: true,
+      freeQuota: '30 RPM / 14.4K RPD',
       provider: 'gemini',
     },
 
@@ -101,12 +106,13 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'gemini-3.8-flash',
       name: 'Gemini 3.8 Flash',
-      tagline: '3.8 世代極速主力 · 5 RPM / 250K TPM',
+      tagline: '3.8 世代極速主力 · 免費額度 5 RPM / 20 RPD',
       context: '1,000,000 Tokens (1M)',
       badge: '3.8極速',
       badgeType: 'fast',
       speed: '極快',
       isFreeEligible: true,
+      freeQuota: '5 RPM / 20 RPD',
       provider: 'gemini',
     },
 
@@ -114,12 +120,13 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'gemini-3.6-flash',
       name: 'Gemini 3.6 Flash',
-      tagline: '3.6 世代極速多模態 · 5 RPM / 250K TPM',
+      tagline: '3.6 世代極速多模態 · 免費額度 5 RPM / 20 RPD',
       context: '1,000,000 Tokens (1M)',
       badge: '3.6推薦',
       badgeType: 'recommended',
       speed: '極快',
       isFreeEligible: true,
+      freeQuota: '5 RPM / 20 RPD',
       provider: 'gemini',
     },
 
@@ -127,12 +134,13 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'gemini-3.5-flash-lite',
       name: 'Gemini 3.5 Flash Lite',
-      tagline: '超高免費配額 · 15 RPM / 500 RPD',
+      tagline: '超高免費配額主力 · 免費額度 15 RPM / 500 RPD',
       context: '1,000,000 Tokens (1M)',
       badge: '高額度主力',
       badgeType: 'recommended',
       speed: '光速',
       isFreeEligible: true,
+      freeQuota: '15 RPM / 500 RPD',
       provider: 'gemini',
     },
 
@@ -140,23 +148,24 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'gemini-3.1-flash-lite',
       name: 'Gemini 3.1 Flash Lite',
-      tagline: '3.1 高配額輕量模型 · 15 RPM / 500 RPD',
+      tagline: '3.1 高配額輕量模型 · 免費額度 15 RPM / 500 RPD',
       context: '1,000,000 Tokens (1M)',
       badge: '高額度',
       badgeType: 'light',
       speed: '光速',
       isFreeEligible: true,
+      freeQuota: '15 RPM / 500 RPD',
       provider: 'gemini',
     },
     {
       id: 'gemini-3.1-pro',
       name: 'Gemini 3.1 Pro',
-      tagline: '3.1 深度專業思維與分析',
+      tagline: '3.1 深度專業思維 (無免費配額 0/0/0 · 需付費帳戶)',
       context: '2,000,000 Tokens (2M)',
       badge: '3.1推理',
       badgeType: 'flagship',
       speed: '均衡',
-      isFreeEligible: true,
+      isFreeEligible: false,
       provider: 'gemini',
     },
 
@@ -164,12 +173,13 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'gemini-3-flash',
       name: 'Gemini 3 Flash',
-      tagline: '3.0 旗艦多模態 · 5 RPM / 250K TPM',
+      tagline: '3.0 旗艦多模態 · 免費額度 5 RPM / 20 RPD',
       context: '1,000,000 Tokens (1M)',
       badge: '3代經典',
       badgeType: 'fast',
       speed: '極快',
       isFreeEligible: true,
+      freeQuota: '5 RPM / 20 RPD',
       provider: 'gemini',
     },
 
@@ -177,34 +187,36 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'gemini-2.5-pro',
       name: 'Gemini 2.5 Pro',
-      tagline: '最強深度推理 · 頂級邏輯與思維',
+      tagline: '頂級邏輯與深度推理 (無免費配額 0/0/0 · 需付費帳戶)',
       context: '2,000,000 Tokens (2M)',
       badge: '旗艦推理',
       badgeType: 'flagship',
       speed: '均衡',
-      isFreeEligible: true,
+      isFreeEligible: false,
       provider: 'gemini',
     },
     {
       id: 'gemini-2.5-flash',
       name: 'Gemini 2.5 Flash',
-      tagline: '綜合旗艦 · 速度質量最佳平衡點',
+      tagline: '綜合旗艦平衡首選 · 免費額度 5 RPM / 20 RPD',
       context: '1,000,000 Tokens (1M)',
       badge: '熱門旗艦',
       badgeType: 'recommended',
       speed: '極快',
       isFreeEligible: true,
+      freeQuota: '5 RPM / 20 RPD',
       provider: 'gemini',
     },
     {
       id: 'gemini-2.5-flash-lite',
       name: 'Gemini 2.5 Flash Lite',
-      tagline: '極致低延遲 · 10 RPM / 20 RPD',
+      tagline: '極致低延遲省配額 · 免費額度 10 RPM / 20 RPD',
       context: '1,000,000 Tokens (1M)',
       badge: '超輕量',
       badgeType: 'light',
       speed: '光速',
       isFreeEligible: true,
+      freeQuota: '10 RPM / 20 RPD',
       provider: 'gemini',
     },
 
@@ -212,23 +224,23 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'gemini-2.0-flash',
       name: 'Gemini 2.0 Flash',
-      tagline: '新世代多模態 · 毫秒級極速響應',
+      tagline: '2.0 多模態極速響應 (無免費配額 0/0/0 · 需付費帳戶)',
       context: '1,000,000 Tokens (1M)',
       badge: '極速穩定',
       badgeType: 'fast',
       speed: '超快',
-      isFreeEligible: true,
+      isFreeEligible: false,
       provider: 'gemini',
     },
     {
       id: 'gemini-2.0-flash-lite',
       name: 'Gemini 2.0 Flash-Lite',
-      tagline: '極致低延遲 · 超省用量配額',
+      tagline: '2.0 極致低延遲模型 (無免費配額 0/0/0 · 需付費帳戶)',
       context: '1,000,000 Tokens (1M)',
       badge: '省配額',
       badgeType: 'light',
       speed: '光速',
-      isFreeEligible: true,
+      isFreeEligible: false,
       provider: 'gemini',
     },
 
@@ -236,23 +248,23 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'gemini-1.5-pro',
       name: 'Gemini 1.5 Pro',
-      tagline: '百萬長上下文 · 穩定長文專案分析',
+      tagline: '百萬長上下文穩定模型 (官方已無免費額度 · 需付費帳戶)',
       context: '2,000,000 Tokens (2M)',
       badge: '穩定長文',
       badgeType: 'stable',
       speed: '一般',
-      isFreeEligible: true,
+      isFreeEligible: false,
       provider: 'gemini',
     },
     {
       id: 'gemini-1.5-flash',
       name: 'Gemini 1.5 Flash',
-      tagline: '經典高性價比 · 高頻日常調用首選',
+      tagline: '經典高性價比模型 (官方已無免費額度 · 需付費帳戶)',
       context: '1,000,000 Tokens (1M)',
       badge: '經典高頻',
       badgeType: 'recommended',
       speed: '極快',
-      isFreeEligible: true,
+      isFreeEligible: false,
       provider: 'gemini',
     },
 
@@ -260,45 +272,48 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'antigravity',
       name: 'Antigravity',
-      tagline: '自主代理調度 · 60 RPM / 100 RPD',
+      tagline: '自主代理調度 · 免費額度 60 RPM / 100 RPD',
       context: '1,000,000 Tokens (1M)',
       badge: '代理模型',
       badgeType: 'recommended',
       speed: '極快',
       isFreeEligible: true,
+      freeQuota: '60 RPM / 100 RPD',
       provider: 'gemini',
     },
     {
       id: 'deep-research-pro-preview',
       name: 'Deep Research Pro',
-      tagline: '深度研究專用預覽模型',
+      tagline: '深度研究專用預覽 (無免費配額 0/0/0 · 需付費帳戶)',
       context: '2,000,000 Tokens (2M)',
       badge: '深度研究',
       badgeType: 'flagship',
       speed: '深度思考',
-      isFreeEligible: true,
+      isFreeEligible: false,
       provider: 'gemini',
     },
     {
       id: 'gemini-decision-1',
       name: 'Gemini Decision 1',
-      tagline: '高併發決策特化 · 200 RPM / 10K RPD',
+      tagline: '高併發決策特化 · 免費額度 200 RPM / 10K RPD',
       context: '128,000 Tokens',
       badge: '決策特化',
       badgeType: 'fast',
       speed: '光速',
       isFreeEligible: true,
+      freeQuota: '200 RPM / 10K RPD',
       provider: 'gemini',
     },
     {
       id: 'gemini-robotics-er-2-preview',
       name: 'Gemini Robotics ER 2',
-      tagline: '機器人感知專用模型 · 5 RPM',
+      tagline: '實體感知專用模型 · 免費額度 5 RPM / 20 RPD',
       context: '250,000 Tokens',
       badge: '機器人感知',
       badgeType: 'stable',
       speed: '均衡',
       isFreeEligible: true,
+      freeQuota: '5 RPM / 20 RPD',
       provider: 'gemini',
     },
   ],
@@ -306,7 +321,7 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'claude-3-7-sonnet',
       name: 'Claude 3.7 Sonnet',
-      tagline: '最新混合思考 · 尖端編程與架構',
+      tagline: '最新混合思考 · 尖端編程 (Anthropic 僅支援付費 Key)',
       context: '200,000 Tokens',
       badge: '旗艦推理',
       badgeType: 'flagship',
@@ -317,7 +332,7 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'claude-3-5-sonnet',
       name: 'Claude 3.5 Sonnet',
-      tagline: '行業程式碼黃金標準 · 嚴謹結構',
+      tagline: '行業程式碼黃金標準 (Anthropic 僅支援付費 Key)',
       context: '200,000 Tokens',
       badge: '編程推薦',
       badgeType: 'recommended',
@@ -328,7 +343,7 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'claude-3-5-haiku',
       name: 'Claude 3.5 Haiku',
-      tagline: '高性價比輕量模型 · 極速響應',
+      tagline: '高性價比輕量模型 (Anthropic 僅支援付費 Key)',
       context: '200,000 Tokens',
       badge: '輕快',
       badgeType: 'fast',
@@ -339,7 +354,7 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'claude-3-opus',
       name: 'Claude 3 Opus',
-      tagline: '複雜哲理推演 · 深邃長篇創作',
+      tagline: '複雜哲理深邃創作 (Anthropic 僅支援付費 Key)',
       context: '200,000 Tokens',
       badge: '深度思考',
       badgeType: 'stable',
@@ -350,7 +365,7 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
     {
       id: 'claude-sonnet-5-5',
       name: 'Claude Sonnet 5.5',
-      tagline: '規範測試與跨供應商相容標準',
+      tagline: '規範測試相容標準 (Anthropic 僅支援付費 Key)',
       context: '200,000 Tokens',
       badge: '相容標準',
       badgeType: 'recommended',
@@ -361,8 +376,15 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
   ],
 };
 
+const freeModelsCount = computed(() => {
+  return ALL_MODELS[activeProviderTab.value].filter(m => m.isFreeEligible).length;
+});
+
 const currentModelList = computed(() => {
-  const list = ALL_MODELS[activeProviderTab.value];
+  let list = ALL_MODELS[activeProviderTab.value];
+  if (onlyFreeFilter.value) {
+    list = list.filter(m => m.isFreeEligible);
+  }
   if (!searchQuery.value.trim()) {
     return list;
   }
@@ -446,21 +468,30 @@ function toggleWidget() {
           </button>
         </div>
 
-        <!-- 快速搜尋與過濾 -->
-        <div class="search-box">
-          <input
-            v-model="searchQuery"
-            type="text"
-            class="model-search-input"
-            placeholder="🔍 搜尋模型 (例如: 4, flash, pro, 3.5, lite)..."
-          />
-          <button v-if="searchQuery" class="clear-search-btn" title="清除搜尋" @click="searchQuery = ''">✕</button>
+        <!-- 快速搜尋與免費篩選 -->
+        <div class="search-and-filter-row">
+          <div class="search-box">
+            <input
+              v-model="searchQuery"
+              type="text"
+              class="model-search-input"
+              placeholder="🔍 搜尋模型名稱、特色..."
+            />
+            <button v-if="searchQuery" class="clear-search-btn" title="清除搜尋" @click="searchQuery = ''">✕</button>
+          </div>
+          <button
+            :class="['filter-free-btn', { active: onlyFreeFilter }]"
+            :title="onlyFreeFilter ? '顯示全部模型' : '只顯示有免費配額的模型'"
+            @click="onlyFreeFilter = !onlyFreeFilter"
+          >
+            🎁 僅看免費 ({{ freeModelsCount }})
+          </button>
         </div>
 
         <!-- 現代化卡片網格 (依時間由新到舊排序) -->
         <div class="models-grid">
           <div v-if="currentModelList.length === 0" class="empty-models">
-            查無符合「{{ searchQuery }}」的模型
+            查無符合{{ onlyFreeFilter ? '免費' : '' }}條件的模型
           </div>
           <div
             v-for="model in currentModelList"
@@ -485,8 +516,19 @@ function toggleWidget() {
               <span class="chip speed-chip">
                 ⚡ {{ model.speed }}
               </span>
-              <span v-if="model.isFreeEligible" class="chip free-chip" title="Google AI Studio 支援免費額度">
-                🎁 Free
+              <span
+                v-if="model.isFreeEligible"
+                class="chip free-chip"
+                :title="model.freeQuota ? '官方免費配額：' + model.freeQuota : 'Google AI Studio 支援免費額度'"
+              >
+                🎁 免費 {{ model.freeQuota ? `(${model.freeQuota})` : '' }}
+              </span>
+              <span
+                v-else
+                class="chip paid-chip"
+                title="官方後台顯示此模型無免費配額 (0/0/0)，需使用付費 Key"
+              >
+                💳 付費限定
               </span>
             </div>
           </div>
@@ -496,7 +538,7 @@ function toggleWidget() {
         <div class="panel-footer">
           <span class="current-label">目前使用：</span>
           <span class="current-model-tag">{{ currentModelObj.name }}</span>
-          <span class="hint-text">共 {{ currentModelList.length }} 款 · 依發布時間由新到舊排序</span>
+          <span class="hint-text">共 {{ currentModelList.length }} 款 ({{ onlyFreeFilter ? '僅顯示免費可用' : '依發布時間由新到舊' }})</span>
         </div>
       </div>
     </transition>
@@ -699,10 +741,18 @@ function toggleWidget() {
   font-size: 0.7rem;
 }
 
-/* 搜尋列 */
+/* 搜尋與篩選列 */
+.search-and-filter-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
 .search-box {
   position: relative;
-  margin-bottom: 12px;
+  flex: 1;
+  margin-bottom: 0;
 }
 
 .model-search-input {
@@ -744,6 +794,35 @@ function toggleWidget() {
 
 .clear-search-btn:hover {
   color: #ffffff;
+}
+
+.filter-free-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  background: rgba(30, 41, 59, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 10px;
+  color: #94a3b8;
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s;
+}
+
+.filter-free-btn:hover {
+  color: #ffffff;
+  border-color: #10b981;
+}
+
+.filter-free-btn.active {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+  border-color: #10b981;
+  font-weight: 600;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
 }
 
 .empty-models {
@@ -900,6 +979,13 @@ function toggleWidget() {
   color: #34d399;
   border-color: rgba(16, 185, 129, 0.3);
   font-weight: 600;
+}
+
+.paid-chip {
+  background: rgba(245, 158, 11, 0.12);
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.25);
+  font-weight: 500;
 }
 
 /* 底部狀態列 */
