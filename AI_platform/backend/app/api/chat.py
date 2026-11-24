@@ -1,21 +1,162 @@
 import json
+import re
 import asyncio
 import datetime
-from typing import List, Optional
+import logging
+from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 from app.core.database import get_db, AsyncSessionLocal
-from app.core.crypto import get_crypto_service
+from app.core.crypto import get_crypto_service, CryptoService
 from app.models.conversations import Conversation
 from app.models.messages import Message
+from app.models.api_keys import APIKey
 from app.services.keys_repository import KeysRepository
 from app.services.llm import LLMService
 from app.services.usage import UsageService
 from app.services.fake_provider import FakeProviderError
 
+logger = logging.getLogger("app.api.chat")
 router = APIRouter(prefix="/api/conversations", tags=["Chat"])
+
+
+def classify_chat_error(
+    e: Exception,
+    model_name: str,
+    api_key_alias: str,
+    decrypted_key: str = ""
+) -> Dict[str, Any]:
+    """
+    依 06-spec-amendments.md §B.4.1 與 04-api-contract.md 6.4:
+    把上游或系統例外分類為：
+    RATE_LIMITED, QUOTA_EXHAUSTED, AUTH_FAILED, MODEL_NOT_FOUND, TIMEOUT, NETWORK_ERROR, SERVER_ERROR, UNKNOWN
+    並遮罩金鑰與長度截斷，解析 retry_after_seconds。
+    """
+    raw_msg = str(e)
+    masked_msg = raw_msg
+    if decrypted_key and len(decrypted_key) >= 6:
+        masked_msg = masked_msg.replace(decrypted_key, "[MASKED_KEY]")
+    masked_msg = CryptoService.mask_secrets_in_text(masked_msg)
+    # 截斷過長錯誤字串（上限 500 字）
+    if len(masked_msg) > 500:
+        masked_msg = masked_msg[:500] + "... (truncated)"
+
+    provider = "gemini" if ("gemini" in model_name.lower() or "gemma" in model_name.lower()) else ("anthropic" if "claude" in model_name.lower() else "unknown")
+
+    http_status: Optional[int] = None
+    retry_after_seconds: Optional[int] = None
+    code: str = "UNKNOWN"
+    user_message: str = "處理請求時發生未預期的錯誤"
+    suspected_windows: Optional[List[str]] = None
+    local_estimate: Optional[Dict[str, int]] = None
+
+    if isinstance(e, FakeProviderError):
+        http_status = e.status_code
+        code = e.error_code
+        retry_after_seconds = e.retry_after
+    else:
+        # 嘗試從例外屬性讀取 status_code 或 response
+        http_status = getattr(e, "status_code", None)
+        if http_status is None:
+            resp = getattr(e, "response", None)
+            if resp:
+                http_status = getattr(resp, "status_code", None)
+
+        # 嘗試讀取 retry_after
+        retry_val = getattr(e, "retry_after", None)
+        if retry_val is not None:
+            try:
+                retry_after_seconds = int(retry_val)
+            except (ValueError, TypeError):
+                pass
+
+        # 嘗試從 headers 讀取 retry-after
+        if retry_after_seconds is None:
+            headers = getattr(e, "headers", None) or getattr(getattr(e, "response", None), "headers", None)
+            if headers and hasattr(headers, "get"):
+                header_retry = headers.get("retry-after") or headers.get("Retry-After")
+                if header_retry:
+                    try:
+                        retry_after_seconds = int(header_retry)
+                    except (ValueError, TypeError):
+                        pass
+
+        # 從訊息本文 regex 解析 retry 秒數 (例如 "retry after 15s" 或 "retry in 10 seconds")
+        if retry_after_seconds is None:
+            retry_match = re.search(r'retry\s+(?:after|in)\s+(\d+)\s*(?:seconds|s)?', raw_msg, re.IGNORECASE)
+            if retry_match:
+                try:
+                    retry_after_seconds = int(retry_match.group(1))
+                except (ValueError, TypeError):
+                    pass
+
+        # 判斷分類 code
+        err_lower = raw_msg.lower()
+        class_name = e.__class__.__name__.lower()
+
+        if http_status == 429 or "rate_limit" in class_name or "rate limit" in err_lower or "429" in err_lower or "resource_exhausted" in err_lower:
+            if "quota" in err_lower or ("exhausted" in err_lower and "rate" not in err_lower):
+                code = "QUOTA_EXHAUSTED"
+                http_status = http_status or 429
+            else:
+                code = "RATE_LIMITED"
+                http_status = http_status or 429
+        elif http_status in (401, 403) or "auth" in class_name or "permission" in class_name or "unauthorized" in err_lower or "api_key" in err_lower or "invalid api key" in err_lower:
+            code = "AUTH_FAILED"
+            http_status = http_status or 401
+        elif http_status == 404 or "notfound" in class_name or "not found" in err_lower or "is not found for api version" in err_lower:
+            code = "MODEL_NOT_FOUND"
+            http_status = http_status or 404
+        elif http_status in (408, 504) or "timeout" in class_name or "timed out" in err_lower:
+            code = "TIMEOUT"
+            http_status = http_status or 408
+        elif "connection" in class_name or "network" in class_name or "connection error" in err_lower or "connecterror" in class_name:
+            code = "NETWORK_ERROR"
+            http_status = http_status or 503
+        elif http_status in (500, 502, 503) or "server" in class_name:
+            code = "SERVER_ERROR"
+            http_status = http_status or 500
+        else:
+            code = "UNKNOWN"
+            http_status = http_status or 500
+
+    # 給使用者看的簡短說明 (繁體中文)
+    if code == "RATE_LIMITED":
+        user_message = "請求過於頻繁（達到 Rate Limit），請稍後再試"
+        suspected_windows = ["rpd"]
+        local_estimate = {"rpm": 1, "tpm": 100, "rpd": 1}
+    elif code == "QUOTA_EXHAUSTED":
+        user_message = "額度已用罄（Quota Exhausted），請至供應商控制台確認額度"
+        suspected_windows = ["rpd"]
+        local_estimate = {"rpm": 1, "tpm": 100, "rpd": 1}
+    elif code == "AUTH_FAILED":
+        user_message = "金鑰無效或身分驗證失敗，請檢查 API Key 是否正確"
+    elif code == "MODEL_NOT_FOUND":
+        user_message = f"模型不存在或無法存取：{model_name}"
+    elif code == "TIMEOUT":
+        user_message = "呼叫模型逾時，請稍後重試"
+    elif code == "NETWORK_ERROR":
+        user_message = "網路連線異常，無法連線至模型供應商"
+    elif code == "SERVER_ERROR":
+        user_message = "模型供應商或伺服器發生內部錯誤"
+    else:
+        user_message = "處理請求時發生未預期的錯誤"
+
+    return {
+        "code": code,
+        "http_status": http_status,
+        "provider": provider,
+        "model": model_name,
+        "api_key_alias": api_key_alias,
+        "message": user_message,
+        "upstream_message": masked_msg,
+        "retry_after_seconds": retry_after_seconds,
+        "suspected_windows": suspected_windows,
+        "local_estimate": local_estimate,
+        "details": {}
+    }
 
 
 class ContentBlock(BaseModel):
@@ -116,6 +257,7 @@ async def chat_stream(
         is_aborted = False
         is_failed = False
         final_usage = None
+        failed_error_info: Optional[Dict[str, Any]] = None
         start_time = datetime.datetime.now()
 
         # 首先發送 meta 事件
@@ -161,89 +303,81 @@ async def chat_stream(
                 })
                 yield sse_format("done", {"status": "completed"})
 
-        except FakeProviderError as e:
-            is_failed = True
-            error_payload = {
-                "error": {
-                    "code": e.error_code,
-                    "http_status": e.status_code,
-                    "provider": "gemini" if "gemini" in model_name else "anthropic",
-                    "model": model_name,
-                    "api_key_alias": api_key_alias,
-                    "message": "請求過於頻繁或額度已用罄" if e.status_code == 429 else str(e),
-                    "upstream_message": str(e),
-                    "retry_after_seconds": e.retry_after,
-                    "suspected_windows": ["rpd"] if e.status_code == 429 else None,
-                    "local_estimate": {"rpm": 1, "tpm": 100, "rpd": 1},
-                    "details": {}
-                }
-            }
-            yield sse_format("error", error_payload)
-            yield sse_format("done", {"status": "failed"})
-
         except Exception as e:
             is_failed = True
-            error_payload = {
-                "error": {
-                    "code": "SERVER_ERROR",
-                    "http_status": 500,
-                    "provider": "gemini" if "gemini" in model_name else "anthropic",
-                    "model": model_name,
-                    "api_key_alias": api_key_alias,
-                    "message": "伺服器處理串流時發生內部錯誤",
-                    "upstream_message": str(e),
-                    "retry_after_seconds": None,
-                    "suspected_windows": None,
-                    "local_estimate": None,
-                    "details": {}
-                }
-            }
-            yield sse_format("error", error_payload)
+            error_info = classify_chat_error(
+                e=e,
+                model_name=model_name,
+                api_key_alias=api_key_alias,
+                decrypted_key=decrypted_key
+            )
+            failed_error_info = error_info
+            yield sse_format("error", {"error": error_info})
             yield sse_format("done", {"status": "failed"})
 
         finally:
             # 依硬性規範 #5：finally 收尾更新 assistant 訊息與 usage_logs
             # 建立獨立 session 避免因外部斷線取消交易
-            async with AsyncSessionLocal() as post_session:
-                msg_to_update = await post_session.get(Message, asst_msg_id)
-                status_str = "aborted" if is_aborted else ("failed" if is_failed else "completed")
-                
-                if msg_to_update:
-                    msg_to_update.status = status_str
-                    msg_to_update.content_blocks = [{"type": "text", "text": accumulated_text}]
-                    if final_usage:
-                        msg_to_update.usage = {
-                            "input_tokens": final_usage.get("prompt_tokens", 0),
-                            "output_tokens": final_usage.get("completion_tokens", 0),
-                            "is_estimated": False
-                        }
-                    else:
-                        msg_to_update.usage = {
-                            "input_tokens": max(len(user_text) // 4, 1),
-                            "output_tokens": max(len(accumulated_text) // 4, 1),
-                            "is_estimated": True
-                        }
-                    await post_session.commit()
+            try:
+                async with AsyncSessionLocal() as post_session:
+                    msg_to_update = await post_session.get(Message, asst_msg_id)
+                    status_str = "aborted" if is_aborted else ("failed" if is_failed else "completed")
+                    
+                    if msg_to_update:
+                        msg_to_update.status = status_str
+                        msg_to_update.content_blocks = [{"type": "text", "text": accumulated_text}]
+                        if final_usage:
+                            msg_to_update.usage = {
+                                "input_tokens": final_usage.get("prompt_tokens", 0),
+                                "output_tokens": final_usage.get("completion_tokens", 0),
+                                "is_estimated": False
+                            }
+                        else:
+                            msg_to_update.usage = {
+                                "input_tokens": max(len(user_text) // 4, 1),
+                                "output_tokens": max(len(accumulated_text) // 4, 1),
+                                "is_estimated": True
+                            }
+                        await post_session.commit()
 
-                # 寫入 usage_logs
-                usage_service = UsageService(post_session)
-                key_in_db = await post_session.get(APIKey, api_key_id_val)
-                latency = int((datetime.datetime.now() - start_time).total_seconds() * 1000)
-                
-                in_tok = max(len(user_text) // 4, 1)
-                out_tok = max(len(accumulated_text) // 4, 1)
-                
-                await usage_service.record_usage(
-                    api_key=key_in_db,
-                    model=model_name,
-                    input_tokens=in_tok,
-                    output_tokens=out_tok,
-                    is_estimated=True if (is_aborted or is_failed or not final_usage) else False,
-                    status=status_str,
-                    http_status=429 if is_failed else (200 if not is_aborted else 499),
-                    error_code="RATE_LIMITED" if is_failed else None,
-                    latency_ms=latency
-                )
+                    # 寫入 usage_logs (依 06-spec-amendments.md §C)
+                    usage_service = UsageService(post_session)
+                    key_in_db = await post_session.get(APIKey, api_key_id_val)
+                    latency = int((datetime.datetime.now() - start_time).total_seconds() * 1000)
+                    
+                    in_tok = max(len(user_text) // 4, 1) if not final_usage else final_usage.get("prompt_tokens", max(len(user_text) // 4, 1))
+                    out_tok = max(len(accumulated_text) // 4, 1) if not final_usage else final_usage.get("completion_tokens", max(len(accumulated_text) // 4, 1))
+                    
+                    usage_status = "aborted" if is_aborted else ("failed" if is_failed else "success")
+
+                    http_status_val = 200
+                    error_code_val = None
+                    error_msg_val = None
+                    retry_after_val = None
+
+                    if is_failed and failed_error_info:
+                        http_status_val = failed_error_info.get("http_status") or 500
+                        error_code_val = failed_error_info.get("code")
+                        error_msg_val = failed_error_info.get("upstream_message")
+                        retry_after_val = failed_error_info.get("retry_after_seconds")
+                    elif is_aborted:
+                        http_status_val = 499
+
+                    await usage_service.record_usage(
+                        api_key=key_in_db,
+                        model=model_name,
+                        input_tokens=in_tok,
+                        output_tokens=out_tok,
+                        is_estimated=True if (is_aborted or is_failed or not final_usage) else False,
+                        status=usage_status,
+                        http_status=http_status_val,
+                        error_code=error_code_val,
+                        error_message=error_msg_val,
+                        retry_after_seconds=retry_after_val,
+                        latency_ms=latency
+                    )
+            except Exception as finally_err:
+                logger.exception("Error during chat stream cleanup in finally block: %s", finally_err)
 
     return StreamingResponse(
         event_generator(),

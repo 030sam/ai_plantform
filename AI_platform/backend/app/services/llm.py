@@ -1,5 +1,9 @@
 import os
 from typing import AsyncGenerator, Dict, Any, List, Optional
+
+# 依 expected-issues.md E1：停用遠端 GitHub 價格表，使用本機備援，避免連線逾時或阻塞
+os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+
 from app.core.config import settings
 from app.services.fake_provider import FakeProvider
 

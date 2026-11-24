@@ -165,7 +165,8 @@ async function sendMessage() {
         },
         onError: (errData) => {
           const err = errData?.error;
-          errorBanner.value = `[${err?.code || 'ERROR'}] ${err?.message || '發生錯誤'}`;
+          const upstream = err?.upstream_message ? `：${err.upstream_message}` : '';
+          errorBanner.value = `[${err?.code || 'ERROR'}] ${err?.message || '發生錯誤'}${upstream}`;
         },
         onDone: async () => {
           flush();
