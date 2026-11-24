@@ -24,10 +24,156 @@ const emit = defineEmits<{
 
 const isOpen = ref(false);
 const activeProviderTab = ref<'gemini' | 'anthropic'>('gemini');
+const searchQuery = ref('');
 
-// 供應商核心模型定義 (依規範：每個供應商上限最多 6 個，每 ROW 2 個)
+// 供應商模型定義 (依官方發布時間由新到舊排序)
 const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
   gemini: [
+    // === Gemini 4 世代 (最新) ===
+    {
+      id: 'gemini-4-hydrogen',
+      name: 'Gemini 4 Hydrogen',
+      tagline: '最新 4 代多模態旗艦 · 5 RPM / 250K TPM',
+      context: '2,000,000 Tokens (2M)',
+      badge: '4代旗艦',
+      badgeType: 'flagship',
+      speed: '極快',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemini-4-argon',
+      name: 'Gemini 4 Argon',
+      tagline: '4 代專業架構推理 · 深度思維',
+      context: '2,000,000 Tokens (2M)',
+      badge: '4代推理',
+      badgeType: 'flagship',
+      speed: '均衡',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemini-4-carbon',
+      name: 'Gemini 4 Carbon',
+      tagline: '4 代資料密集型分析與長文處理',
+      context: '2,000,000 Tokens (2M)',
+      badge: '4代長文',
+      badgeType: 'stable',
+      speed: '均衡',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemini-4-neon',
+      name: 'Gemini 4 Neon',
+      tagline: '4 代超低延遲 · 實時串流生成',
+      context: '1,000,000 Tokens (1M)',
+      badge: '4代極速',
+      badgeType: 'fast',
+      speed: '光速',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemma-4-31b',
+      name: 'Gemma 4 31B',
+      tagline: '大參數量開源模型 · 30 RPM / 14.4K RPD',
+      context: '128,000 Tokens',
+      badge: '開源旗艦',
+      badgeType: 'recommended',
+      speed: '極快',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemma-4-26b',
+      name: 'Gemma 4 26B',
+      tagline: '高頻經濟開源模型 · 30 RPM / 14.4K RPD',
+      context: '128,000 Tokens',
+      badge: '開源高頻',
+      badgeType: 'fast',
+      speed: '極快',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+
+    // === Gemini 3.8 世代 ===
+    {
+      id: 'gemini-3.8-flash',
+      name: 'Gemini 3.8 Flash',
+      tagline: '3.8 世代極速主力 · 5 RPM / 250K TPM',
+      context: '1,000,000 Tokens (1M)',
+      badge: '3.8極速',
+      badgeType: 'fast',
+      speed: '極快',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+
+    // === Gemini 3.6 世代 ===
+    {
+      id: 'gemini-3.6-flash',
+      name: 'Gemini 3.6 Flash',
+      tagline: '3.6 世代極速多模態 · 5 RPM / 250K TPM',
+      context: '1,000,000 Tokens (1M)',
+      badge: '3.6推薦',
+      badgeType: 'recommended',
+      speed: '極快',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+
+    // === Gemini 3.5 世代 ===
+    {
+      id: 'gemini-3.5-flash-lite',
+      name: 'Gemini 3.5 Flash Lite',
+      tagline: '超高免費配額 · 15 RPM / 500 RPD',
+      context: '1,000,000 Tokens (1M)',
+      badge: '高額度主力',
+      badgeType: 'recommended',
+      speed: '光速',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+
+    // === Gemini 3.1 世代 ===
+    {
+      id: 'gemini-3.1-flash-lite',
+      name: 'Gemini 3.1 Flash Lite',
+      tagline: '3.1 高配額輕量模型 · 15 RPM / 500 RPD',
+      context: '1,000,000 Tokens (1M)',
+      badge: '高額度',
+      badgeType: 'light',
+      speed: '光速',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemini-3.1-pro',
+      name: 'Gemini 3.1 Pro',
+      tagline: '3.1 深度專業思維與分析',
+      context: '2,000,000 Tokens (2M)',
+      badge: '3.1推理',
+      badgeType: 'flagship',
+      speed: '均衡',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+
+    // === Gemini 3 世代 ===
+    {
+      id: 'gemini-3-flash',
+      name: 'Gemini 3 Flash',
+      tagline: '3.0 旗艦多模態 · 5 RPM / 250K TPM',
+      context: '1,000,000 Tokens (1M)',
+      badge: '3代經典',
+      badgeType: 'fast',
+      speed: '極快',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+
+    // === Gemini 2.5 世代 ===
     {
       id: 'gemini-2.5-pro',
       name: 'Gemini 2.5 Pro',
@@ -44,18 +190,31 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
       name: 'Gemini 2.5 Flash',
       tagline: '綜合旗艦 · 速度質量最佳平衡點',
       context: '1,000,000 Tokens (1M)',
-      badge: '最推薦',
+      badge: '熱門旗艦',
       badgeType: 'recommended',
       speed: '極快',
       isFreeEligible: true,
       provider: 'gemini',
     },
     {
+      id: 'gemini-2.5-flash-lite',
+      name: 'Gemini 2.5 Flash Lite',
+      tagline: '極致低延遲 · 10 RPM / 20 RPD',
+      context: '1,000,000 Tokens (1M)',
+      badge: '超輕量',
+      badgeType: 'light',
+      speed: '光速',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+
+    // === Gemini 2.0 世代 ===
+    {
       id: 'gemini-2.0-flash',
       name: 'Gemini 2.0 Flash',
       tagline: '新世代多模態 · 毫秒級極速響應',
       context: '1,000,000 Tokens (1M)',
-      badge: '極速',
+      badge: '極速穩定',
       badgeType: 'fast',
       speed: '超快',
       isFreeEligible: true,
@@ -66,12 +225,14 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
       name: 'Gemini 2.0 Flash-Lite',
       tagline: '極致低延遲 · 超省用量配額',
       context: '1,000,000 Tokens (1M)',
-      badge: '超輕量',
+      badge: '省配額',
       badgeType: 'light',
       speed: '光速',
       isFreeEligible: true,
       provider: 'gemini',
     },
+
+    // === Gemini 1.5 世代 ===
     {
       id: 'gemini-1.5-pro',
       name: 'Gemini 1.5 Pro',
@@ -88,9 +249,55 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
       name: 'Gemini 1.5 Flash',
       tagline: '經典高性價比 · 高頻日常調用首選',
       context: '1,000,000 Tokens (1M)',
-      badge: '高頻經濟',
+      badge: '經典高頻',
       badgeType: 'recommended',
       speed: '極快',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+
+    // === Agents 與特化模型 ===
+    {
+      id: 'antigravity',
+      name: 'Antigravity',
+      tagline: '自主代理調度 · 60 RPM / 100 RPD',
+      context: '1,000,000 Tokens (1M)',
+      badge: '代理模型',
+      badgeType: 'recommended',
+      speed: '極快',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'deep-research-pro-preview',
+      name: 'Deep Research Pro',
+      tagline: '深度研究專用預覽模型',
+      context: '2,000,000 Tokens (2M)',
+      badge: '深度研究',
+      badgeType: 'flagship',
+      speed: '深度思考',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemini-decision-1',
+      name: 'Gemini Decision 1',
+      tagline: '高併發決策特化 · 200 RPM / 10K RPD',
+      context: '128,000 Tokens',
+      badge: '決策特化',
+      badgeType: 'fast',
+      speed: '光速',
+      isFreeEligible: true,
+      provider: 'gemini',
+    },
+    {
+      id: 'gemini-robotics-er-2-preview',
+      name: 'Gemini Robotics ER 2',
+      tagline: '機器人感知專用模型 · 5 RPM',
+      context: '250,000 Tokens',
+      badge: '機器人感知',
+      badgeType: 'stable',
+      speed: '均衡',
       isFreeEligible: true,
       provider: 'gemini',
     },
@@ -140,10 +347,33 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
       isFreeEligible: false,
       provider: 'anthropic',
     },
+    {
+      id: 'claude-sonnet-5-5',
+      name: 'Claude Sonnet 5.5',
+      tagline: '規範測試與跨供應商相容標準',
+      context: '200,000 Tokens',
+      badge: '相容標準',
+      badgeType: 'recommended',
+      speed: '快',
+      isFreeEligible: false,
+      provider: 'anthropic',
+    },
   ],
 };
 
-const currentModelList = computed(() => ALL_MODELS[activeProviderTab.value].slice(0, 6));
+const currentModelList = computed(() => {
+  const list = ALL_MODELS[activeProviderTab.value];
+  if (!searchQuery.value.trim()) {
+    return list;
+  }
+  const q = searchQuery.value.toLowerCase().trim();
+  return list.filter(m =>
+    m.name.toLowerCase().includes(q) ||
+    m.id.toLowerCase().includes(q) ||
+    m.tagline.toLowerCase().includes(q) ||
+    m.badge.toLowerCase().includes(q)
+  );
+});
 
 const currentModelObj = computed(() => {
   for (const prov of ['gemini', 'anthropic'] as const) {
@@ -200,24 +430,38 @@ function toggleWidget() {
         <div class="provider-tabs">
           <button
             :class="['tab-btn', { active: activeProviderTab === 'gemini' }]"
-            @click="activeProviderTab = 'gemini'"
+            @click="activeProviderTab = 'gemini'; searchQuery = ''"
           >
             <span class="tab-icon">🌐</span>
             Google Gemini
-            <span class="count-pill">6</span>
+            <span class="count-pill">{{ ALL_MODELS.gemini.length }}</span>
           </button>
           <button
             :class="['tab-btn', { active: activeProviderTab === 'anthropic' }]"
-            @click="activeProviderTab = 'anthropic'"
+            @click="activeProviderTab = 'anthropic'; searchQuery = ''"
           >
             <span class="tab-icon">🧠</span>
             Anthropic Claude
-            <span class="count-pill">4</span>
+            <span class="count-pill">{{ ALL_MODELS.anthropic.length }}</span>
           </button>
         </div>
 
-        <!-- 每 ROW 最多 2 個，上限 6 個的現代化卡片網格 -->
+        <!-- 快速搜尋與過濾 -->
+        <div class="search-box">
+          <input
+            v-model="searchQuery"
+            type="text"
+            class="model-search-input"
+            placeholder="🔍 搜尋模型 (例如: 4, flash, pro, 3.5, lite)..."
+          />
+          <button v-if="searchQuery" class="clear-search-btn" title="清除搜尋" @click="searchQuery = ''">✕</button>
+        </div>
+
+        <!-- 現代化卡片網格 (依時間由新到舊排序) -->
         <div class="models-grid">
+          <div v-if="currentModelList.length === 0" class="empty-models">
+            查無符合「{{ searchQuery }}」的模型
+          </div>
           <div
             v-for="model in currentModelList"
             :key="model.id"
@@ -252,7 +496,7 @@ function toggleWidget() {
         <div class="panel-footer">
           <span class="current-label">目前使用：</span>
           <span class="current-model-tag">{{ currentModelObj.name }}</span>
-          <span class="hint-text">每 row 2 卡片 · 上限 6 款精選主力</span>
+          <span class="hint-text">共 {{ currentModelList.length }} 款 · 依發布時間由新到舊排序</span>
         </div>
       </div>
     </transition>
@@ -453,6 +697,61 @@ function toggleWidget() {
   padding: 1px 6px;
   border-radius: 9999px;
   font-size: 0.7rem;
+}
+
+/* 搜尋列 */
+.search-box {
+  position: relative;
+  margin-bottom: 12px;
+}
+
+.model-search-input {
+  width: 100%;
+  padding: 8px 30px 8px 12px;
+  background: rgba(30, 41, 59, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  color: #f8fafc;
+  font-size: 0.8rem;
+  outline: none;
+  box-sizing: border-box;
+  transition: all 0.2s;
+}
+
+.model-search-input:focus {
+  border-color: #3b82f6;
+  background: rgba(30, 41, 59, 0.95);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+}
+
+.model-search-input::placeholder {
+  color: #64748b;
+}
+
+.clear-search-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  font-size: 0.8rem;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.clear-search-btn:hover {
+  color: #ffffff;
+}
+
+.empty-models {
+  grid-column: span 2;
+  text-align: center;
+  padding: 32px 16px;
+  color: #94a3b8;
+  font-size: 0.85rem;
 }
 
 /* 核心卡片網格：每 ROW 最多 2 個，最多 6 個 */

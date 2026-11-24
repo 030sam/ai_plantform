@@ -8,8 +8,99 @@ from app.core.config import settings
 from app.services.fake_provider import FakeProvider
 
 # 模型註冊表 (依 D-002 與 expected-issues.md E1：不依賴 LiteLLM 內建表)
+# 依官方發布時間由新到舊排序
 MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
-    # Google Gemini 核心系列 (官方主力支援最多 6 款)
+    # === Google Gemini 4 系列 (最新) ===
+    "gemini-4-hydrogen": {
+        "litellm_model": "gemini/gemini-4-hydrogen",
+        "provider": "gemini",
+        "context_window": 2097152,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "gemini-4-argon": {
+        "litellm_model": "gemini/gemini-4-argon",
+        "provider": "gemini",
+        "context_window": 2097152,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "gemini-4-carbon": {
+        "litellm_model": "gemini/gemini-4-carbon",
+        "provider": "gemini",
+        "context_window": 2097152,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "gemini-4-neon": {
+        "litellm_model": "gemini/gemini-4-neon",
+        "provider": "gemini",
+        "context_window": 1048576,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "gemma-4-31b": {
+        "litellm_model": "gemini/gemma-4-31b",
+        "provider": "gemini",
+        "context_window": 131072,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "gemma-4-26b": {
+        "litellm_model": "gemini/gemma-4-26b",
+        "provider": "gemini",
+        "context_window": 131072,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    # === Google Gemini 3.8 系列 ===
+    "gemini-3.8-flash": {
+        "litellm_model": "gemini/gemini-3.8-flash",
+        "provider": "gemini",
+        "context_window": 1048576,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    # === Google Gemini 3.6 系列 ===
+    "gemini-3.6-flash": {
+        "litellm_model": "gemini/gemini-3.6-flash",
+        "provider": "gemini",
+        "context_window": 1048576,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    # === Google Gemini 3.5 系列 ===
+    "gemini-3.5-flash-lite": {
+        "litellm_model": "gemini/gemini-3.5-flash-lite",
+        "provider": "gemini",
+        "context_window": 1048576,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    # === Google Gemini 3.1 系列 ===
+    "gemini-3.1-flash-lite": {
+        "litellm_model": "gemini/gemini-3.1-flash-lite",
+        "provider": "gemini",
+        "context_window": 1048576,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "gemini-3.1-pro": {
+        "litellm_model": "gemini/gemini-3.1-pro",
+        "provider": "gemini",
+        "context_window": 2097152,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    # === Google Gemini 3 系列 ===
+    "gemini-3-flash": {
+        "litellm_model": "gemini/gemini-3-flash",
+        "provider": "gemini",
+        "context_window": 1048576,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    # === Google Gemini 2.5 系列 ===
     "gemini-2.5-pro": {
         "litellm_model": "gemini/gemini-2.5-pro",
         "provider": "gemini",
@@ -24,6 +115,14 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "max_output_tokens": 8192,
         "default_thinking": None,
     },
+    "gemini-2.5-flash-lite": {
+        "litellm_model": "gemini/gemini-2.5-flash-lite",
+        "provider": "gemini",
+        "context_window": 1048576,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    # === Google Gemini 2.0 系列 ===
     "gemini-2.0-flash": {
         "litellm_model": "gemini/gemini-2.0-flash",
         "provider": "gemini",
@@ -38,6 +137,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "max_output_tokens": 8192,
         "default_thinking": None,
     },
+    # === Google Gemini 1.5 系列 ===
     "gemini-1.5-pro": {
         "litellm_model": "gemini/gemini-1.5-pro",
         "provider": "gemini",
@@ -52,14 +152,36 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "max_output_tokens": 8192,
         "default_thinking": None,
     },
-    "gemini-3.5-flash-lite": {
-        "litellm_model": "gemini/gemini-3.5-flash-lite",
+    # === 特化與 Agent 系列 ===
+    "antigravity": {
+        "litellm_model": "gemini/antigravity",
         "provider": "gemini",
         "context_window": 1048576,
         "max_output_tokens": 8192,
         "default_thinking": None,
     },
-    # Anthropic Claude 系列
+    "deep-research-pro-preview": {
+        "litellm_model": "gemini/deep-research-pro-preview",
+        "provider": "gemini",
+        "context_window": 2097152,
+        "max_output_tokens": 8192,
+        "default_thinking": None,
+    },
+    "gemini-decision-1": {
+        "litellm_model": "gemini/gemini-decision-1",
+        "provider": "gemini",
+        "context_window": 131072,
+        "max_output_tokens": 4096,
+        "default_thinking": None,
+    },
+    "gemini-robotics-er-2-preview": {
+        "litellm_model": "gemini/gemini-robotics-er-2-preview",
+        "provider": "gemini",
+        "context_window": 262144,
+        "max_output_tokens": 4096,
+        "default_thinking": None,
+    },
+    # === Anthropic Claude 系列 (由新到舊) ===
     "claude-3-7-sonnet": {
         "litellm_model": "anthropic/claude-3-7-sonnet-20250219",
         "provider": "anthropic",
@@ -114,6 +236,23 @@ class LLMService:
     def get_model_info(self, model_name: str) -> Dict[str, Any]:
         if model_name in MODEL_REGISTRY:
             return MODEL_REGISTRY[model_name]
+        
+        # 智慧推斷供應商與前綴
+        if "gemini" in model_name.lower() or "gemma" in model_name.lower() or model_name in ("antigravity", "deep-research-pro-preview", "computer-use-preview"):
+            return {
+                "litellm_model": f"gemini/{model_name}" if not model_name.startswith("gemini/") else model_name,
+                "provider": "gemini",
+                "context_window": 1048576,
+                "max_output_tokens": 8192,
+            }
+        elif "claude" in model_name.lower():
+            return {
+                "litellm_model": f"anthropic/{model_name}" if not model_name.startswith("anthropic/") else model_name,
+                "provider": "anthropic",
+                "context_window": 200000,
+                "max_output_tokens": 8192,
+            }
+
         # 通用 fallback
         return {
             "litellm_model": model_name,
