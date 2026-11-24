@@ -18,6 +18,15 @@
 
 ## 紀錄
 
+### D-015　新增真實數據啟動腳本 `start-live.bat`
+- 日期：2026-11-24
+- 角色：【BE 小核】、【PM 小專】
+- 關聯：P1-20、`guides/windows-launcher-spec.md`、`start.bat`
+- 決定：於 `start.bat` 旁新增 `start-live.bat`，直接帶入 `--live` 參數；`scripts/launcher.py` 支援 `--live` 參數並將環境變數強制覆寫為 `LLM_MODE=live`，啟動時顯示「真實數據模式 (Live Mode)」提示；在專案根目錄與 `AI_platform/` 均提供雙擊入口。
+- 理由：符合 PO 要求一鍵雙擊即可選擇以「本機模擬 (start.bat)」或「真實呼叫 (start-live.bat)」模式啟動系統。
+- 替代方案：每次手動修改 `.env` 檔案中的 `LLM_MODE`（較繁瑣且容易忘記切回）。
+- PO 狀態：已確認（PO 2026-11-24 指示）
+
 ### D-014　更新 Gemini 各模型官方配額參考值（依使用者提供之 AI Studio 數據）
 - 日期：2026-11-24
 - 角色：【BE 小料】、【PM 小專】

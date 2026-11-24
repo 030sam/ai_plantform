@@ -78,7 +78,8 @@ def release_port(port: int):
 
 def main():
     parser = argparse.ArgumentParser(description="AI 綜合平台 一鍵啟動器")
-    parser.add_argument("--mock", action="store_true", help="強制以 LLM_MODE=mock 啟動")
+    parser.add_argument("--mock", action="store_true", help="強制以 LLM_MODE=mock 啟動 (本機模擬測試)")
+    parser.add_argument("--live", action="store_true", help="強制以 LLM_MODE=live 啟動 (真實數據模式，使用真實 API 金鑰)")
     parser.add_argument("--check", action="store_true", help="僅執行環境、設定與資料庫檢查，不安裝或啟動服務")
     parser.add_argument("--no-browser", action="store_true", help="服務啟動後不自動開啟瀏覽器")
     parser.add_argument("--reset-deps", action="store_true", help="忽略快取雜湊，強制重新安裝依賴")
@@ -88,8 +89,15 @@ def main():
     log_file = LOGS_DIR / f"start-{timestamp}.log"
     sys.stdout = Logger(log_file)
 
+    if args.live:
+        mode_label = "真實數據模式 (Live Mode)"
+    elif args.mock:
+        mode_label = "本機模擬模式 (Mock Mode)"
+    else:
+        mode_label = "標準啟動"
+
     print("=" * 62)
-    print("  AI 平台 一鍵啟動 (Windows Localhost BYOK)")
+    print(f"  AI 平台 一鍵啟動 - {mode_label}")
     print("=" * 62)
     print("本次將依序執行：")
     print("  [1] 環境檢查 (scripts\\check_env.py)")
@@ -184,8 +192,12 @@ def main():
     release_port(5173)
 
     env_overrides = os.environ.copy()
-    if args.mock:
+    if args.live:
+        env_overrides["LLM_MODE"] = "live"
+        print(">> 模式通知：已啟用 LLM_MODE=live (正式真實數據呼叫模式)")
+    elif args.mock:
         env_overrides["LLM_MODE"] = "mock"
+        print(">> 模式通知：已啟用 LLM_MODE=mock (本機模擬測試模式)")
 
     be_cmd = [
         target_python, "-m", "uvicorn", "app.main:app",
