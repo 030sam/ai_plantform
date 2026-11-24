@@ -30,6 +30,25 @@ app.include_router(dashboard_router)
 app.include_router(modes_router)
 
 
+@app.on_event("startup")
+async def startup_db_check():
+    """
+    伺服器啟動時檢查資料庫結構完整性 (例如 D-013 / P1-24 之 tier 欄位熱遷移)
+    """
+    try:
+        from app.core.database import engine
+        from sqlalchemy import text
+        async with engine.begin() as conn:
+            res = await conn.execute(text("SHOW TABLES LIKE 'rate_limit_profiles';"))
+            if res.scalar():
+                cols_res = await conn.execute(text("DESCRIBE rate_limit_profiles;"))
+                cols = [r[0] for r in cols_res.fetchall()]
+                if "tier" not in cols:
+                    await conn.execute(text("ALTER TABLE rate_limit_profiles ADD COLUMN tier VARCHAR(16) NOT NULL DEFAULT 'free' AFTER tpm_counts;"))
+    except Exception:
+        pass
+
+
 @app.get("/api/health", tags=["Health"])
 async def health_check():
     """

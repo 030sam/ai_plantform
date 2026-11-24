@@ -78,6 +78,12 @@ async def verify():
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            # 檢查並確保 rate_limit_profiles 包含 tier 欄位 (D-013 / P1-24)
+            cols_res = await conn.execute(text("DESCRIBE rate_limit_profiles;"))
+            cols = [r[0] for r in cols_res.fetchall()]
+            if "tier" not in cols:
+                print("   >> 偵測到 rate_limit_profiles 缺少 tier 欄位，正在自動遷移...")
+                await conn.execute(text("ALTER TABLE rate_limit_profiles ADD COLUMN tier VARCHAR(16) NOT NULL DEFAULT 'free' AFTER tpm_counts;"))
         print("   [OK] 資料表結構建立/更新成功！")
     except Exception as e:
         print(f"   [FAIL] 建立資料表失敗: {e}")

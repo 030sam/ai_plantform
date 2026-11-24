@@ -66,8 +66,15 @@ async function addKey() {
       newKey.value = ''; // 依規範即刻清除記憶體明文
       await loadKeys();
     } else {
-      const err = await res.json();
-      formError.value = err.detail || '新增失敗';
+      let msg = '新增失敗';
+      try {
+        const err = await res.json();
+        msg = err.detail || msg;
+      } catch {
+        const text = await res.text();
+        msg = text || `伺服器回應錯誤 (${res.status})`;
+      }
+      formError.value = msg;
     }
   } catch (err: any) {
     formError.value = err.message || '連線錯誤';
@@ -97,10 +104,15 @@ async function testConnection(id: number) {
   testResult.value = null;
   try {
     const res = await fetch(`/api/keys/${id}/test`, { method: 'POST' });
-    const data = await res.json();
+    let data: any = {};
+    try {
+      data = await res.json();
+    } catch {
+      data = { status: 'error', message: `伺服器回應錯誤 (${res.status})` };
+    }
     testResult.value = {
       id,
-      message: data.message,
+      message: data.message || '測試失敗',
       ok: data.status === 'ok',
     };
   } catch (err: any) {
