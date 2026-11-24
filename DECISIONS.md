@@ -18,6 +18,19 @@
 
 ## 紀錄
 
+### D-014　更新 Gemini 各模型官方配額參考值（依使用者提供之 AI Studio 數據）
+- 日期：2026-11-24
+- 角色：【BE 小料】、【PM 小專】
+- 關聯：D-013、硬性規範 #17、`guides/limits-reference-update.md`、`config/provider_limits.reference.json`
+- 決定：依流程 B 將使用者自 Google AI Studio 後台「Rate limits by model」頁面查得之 47 組模型與 Grounding 工具配額寫入 `config/provider_limits.reference.json`（與 `AI_platform/config/provider_limits.reference.json`）：
+  1. 涵蓋 Gemini 2.5 Flash（5 RPM / 250K TPM / 20 RPD）、Gemini 2.5 Flash Lite（10 RPM / 250K TPM / 20 RPD）、Gemini 3 Flash（5 RPM / 250K TPM / 20 RPD）、Gemini 3.5 Flash Lite（15 RPM / 250K TPM / 500 RPD）、Antigravity（60 RPM / 100K TPM / 100 RPD）、Gemma 4 系列、Live API 系列等完整列表。
+  2. 每一項目皆標記 `confidence: "verified"`、`source: "使用者於 AI Studio 查得"`、`verified_at: "2026-11-24"`。
+  3. 建立常用別名如 `gemini-2.0-flash` 與 `gemini-2.0-flash-lite` 指向對應額度；未列於清單之舊模型標記 `confidence: "unknown"`。
+  4. 記錄 Grounding 工具配額（如 Search grounding 預設 1,500 RPD、Gemini 3+ 為 0 RPD）。
+- 理由：落實 D-013 與規範 #17，以真實後台數據填補官方文件未明記之各模型額度，提供儀表板在未設定時之精確參考。
+- 替代方案：維持各模型為 null 或未設定（使用者仍需逐一在 UI 手動輸入）。
+- PO 狀態：已確認（使用者提供之數據）
+
 ### D-013　額度參考檔取代內建預設；刪除 B.2 的限制；記錄 MySQL 版本
 - 日期：2026-11-24
 - 角色：【PM 小專】、【BE 小料】

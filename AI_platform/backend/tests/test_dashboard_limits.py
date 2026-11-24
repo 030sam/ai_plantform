@@ -142,4 +142,7 @@ async def test_get_dashboard_limits_active_model_and_card_structure():
     assert flash_card["is_recent_used"] is True
     assert flash_card["mode"] == "free"
     assert "windows" in flash_card
-    assert flash_card["windows"]["rpm"]["source"] == "none"
+    assert flash_card["windows"]["rpm"]["source"] == "reference_verified"
+    assert flash_card["windows"]["rpm"]["limit"] == 5
+    assert flash_card["windows"]["tpm"]["limit"] == 250000
+    assert flash_card["windows"]["rpd"]["limit"] == 20
