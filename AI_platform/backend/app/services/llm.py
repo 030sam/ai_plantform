@@ -289,6 +289,14 @@ class LLMService:
         info = self.get_model_info(model_name)
         target_model = info["litellm_model"]
 
+        # 雙重防禦：確保傳入 litellm 的 model 一定包含供應商前綴 (避免拋出 LLM Provider NOT provided)
+        if "/" not in target_model:
+            lower_target = target_model.lower()
+            if any(k in lower_target for k in ["gemini", "gemma", "antigravity", "banana", "robotics", "deep-research", "decision"]):
+                target_model = f"gemini/{target_model}"
+            elif "claude" in lower_target:
+                target_model = f"anthropic/{target_model}"
+
         # 檢查當前執行模式
         if settings.LLM_MODE == "mock":
             # 本機 Mock 模式：調度 FakeProvider

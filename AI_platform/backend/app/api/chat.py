@@ -115,6 +115,9 @@ def classify_chat_error(
         elif "connection" in class_name or "network" in class_name or "connection error" in err_lower or "connecterror" in class_name:
             code = "NETWORK_ERROR"
             http_status = http_status or 503
+        elif "provider not provided" in err_lower or "llm provider not provided" in err_lower or "badrequesterror" in class_name or "bad_request" in err_lower:
+            code = "INVALID_REQUEST"
+            http_status = http_status or 400
         elif http_status in (500, 502, 503) or "server" in class_name:
             code = "SERVER_ERROR"
             http_status = http_status or 500
@@ -141,6 +144,8 @@ def classify_chat_error(
         user_message = "網路連線異常，無法連線至模型供應商"
     elif code == "SERVER_ERROR":
         user_message = "模型供應商或伺服器發生內部錯誤"
+    elif code == "INVALID_REQUEST":
+        user_message = "模型調用參數或前綴設定不正確，請確認模型供應商設定"
     else:
         user_message = "處理請求時發生未預期的錯誤"
 

@@ -66,3 +66,12 @@ def test_message_truncation():
     result = classify_chat_error(huge_msg, model_name="gemini-2.5-flash", api_key_alias="MyKey")
     assert len(result["upstream_message"]) <= 520
     assert "... (truncated)" in result["upstream_message"]
+
+
+def test_classify_bad_request_error():
+    # 測試 LLM Provider NOT provided 錯誤分類為 INVALID_REQUEST
+    bad_err = Exception("LLM Provider NOT provided. Pass in the LLM provider you are trying to call. You passed model=gemini-3.6-flash")
+    setattr(bad_err, "status_code", 400)
+    result = classify_chat_error(bad_err, model_name="gemini-3.6-flash", api_key_alias="MyKey")
+    assert result["code"] == "INVALID_REQUEST"
+    assert result["http_status"] == 400
