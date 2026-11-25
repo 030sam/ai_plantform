@@ -287,12 +287,15 @@ async def chat_stream(
                     is_aborted = True
                     break
 
-                delta_text = chunk["choices"][0]["delta"].get("content", "")
-                if delta_text:
-                    accumulated_text += delta_text
-                    yield sse_format("delta", {"text": delta_text})
+                choices = chunk.get("choices") or []
+                if choices:
+                    delta = choices[0].get("delta") or {}
+                    delta_text = delta.get("content") or ""
+                    if delta_text:
+                        accumulated_text += delta_text
+                        yield sse_format("delta", {"text": delta_text})
 
-                if "usage" in chunk:
+                if chunk.get("usage"):
                     final_usage = chunk["usage"]
 
             if not is_aborted:

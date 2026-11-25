@@ -313,6 +313,9 @@ class LLMService:
         else:
             # 正式 Live 模式 (僅限使用者在本機手動啟動，AI 不得主動呼叫)
             import litellm
+            from app.services.llm_patches import apply_gemini_stream_chunk_patch
+            apply_gemini_stream_chunk_patch()
+
             # 確保環境變數不殘留金鑰
             call_kwargs = {
                 "model": target_model,
