@@ -868,8 +868,9 @@ onUnmounted(() => {
   position: absolute;
   right: 0;
   top: calc(100% + 6px);
-  width: 164px;
-  padding: 6px;
+  width: max-content;
+  min-width: 116px;
+  padding: 5px;
   border-radius: 12px;
   background: rgba(15, 23, 42, 0.97);
   backdrop-filter: blur(18px);
@@ -900,7 +901,7 @@ onUnmounted(() => {
 
 .popover-item {
   width: 100%;
-  padding: 8px 10px;
+  padding: 7px 12px;
   border: none;
   border-radius: 8px;
   background: transparent;
@@ -908,9 +909,10 @@ onUnmounted(() => {
   font-size: 0.82rem;
   font-weight: 500;
   font-family: inherit;
+  white-space: nowrap;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   cursor: pointer;
   text-align: left;
   transition: background-color 0.14s ease, color 0.14s ease;
@@ -940,6 +942,7 @@ onUnmounted(() => {
   padding: 6px 6px 4px;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
 }
 
@@ -948,21 +951,24 @@ onUnmounted(() => {
   color: #fca5a5;
   font-weight: 600;
   text-align: center;
+  white-space: nowrap;
 }
 
 .delete-confirm-actions {
   display: flex;
+  align-items: center;
+  justify-content: center;
   gap: 6px;
 }
 
 .confirm-delete-btn,
 .cancel-delete-btn {
-  flex: 1;
-  padding: 6px 8px;
+  padding: 5px 10px;
   border-radius: 7px;
   font-size: 0.76rem;
   font-weight: 600;
   font-family: inherit;
+  white-space: nowrap;
   cursor: pointer;
   border: 1px solid transparent;
 }
