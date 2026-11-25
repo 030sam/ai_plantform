@@ -1,5 +1,17 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, nextTick } from 'vue';
+import { ref, computed, watch, onMounted, nextTick } from 'vue';
+import {
+  KeyRound,
+  ArrowUp,
+  Square,
+  Sparkles,
+  CircleAlert,
+  X,
+  Code,
+  Languages,
+  FileText,
+  Lightbulb,
+} from 'lucide-vue-next';
 import MessageHistory, { ChatMessage } from '../components/MessageHistory.vue';
 import StreamingMessage from '../components/StreamingMessage.vue';
 import ModelSelectorWidget from '../components/ModelSelectorWidget.vue';
@@ -35,6 +47,31 @@ watch(selectedKeyId, (newVal) => {
   }
 });
 
+// ---- 介面狀態 (新版首頁互動) ----
+const textareaEl = ref<HTMLTextAreaElement | null>(null);
+
+const suggestions = [
+  { icon: Code, title: '協助除錯', desc: '貼上錯誤訊息，一起找出原因', prompt: '我遇到一個錯誤，請幫我分析可能的原因與修正方式：\n\n' },
+  { icon: Languages, title: '翻譯與潤飾', desc: '中英互譯，讓語氣更自然', prompt: '請幫我把下面這段文字翻譯並潤飾成自然流暢的英文：\n\n' },
+  { icon: FileText, title: '整理摘要', desc: '把長文濃縮成重點', prompt: '請幫我把以下內容整理成條列式重點摘要：\n\n' },
+  { icon: Lightbulb, title: '激發靈感', desc: '腦力激盪與方案比較', prompt: '我想做一個新專案，請給我 5 個不同方向的點子並比較優缺點。' },
+];
+
+function autoResize() {
+  const el = textareaEl.value;
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 200) + 'px';
+}
+
+function applySuggestion(prompt: string) {
+  inputText.value = prompt;
+  nextTick(() => {
+    autoResize();
+    textareaEl.value?.focus();
+  });
+}
+
 function onModelQuickSelect(newModelId: string) {
   selectedModel.value = newModelId;
   try {
@@ -43,7 +80,11 @@ function onModelQuickSelect(newModelId: string) {
     // ignore
   }
   // 自動適配相符供應商的金鑰
-  const provider = newModelId.includes('gemini') ? 'gemini' : 'anthropic';
+  const lower = newModelId.toLowerCase();
+  const provider =
+    lower.includes('gemini') || lower.includes('gemma') || lower === 'antigravity'
+      ? 'gemini'
+      : 'anthropic';
   const matchingKey = keys.value.find(k => k.provider.toLowerCase() === provider);
   if (matchingKey) {
     selectedKeyId.value = matchingKey.id;
@@ -57,6 +98,10 @@ let abortController: AbortController | null = null;
 
 const { displayedText, appendChunk, flush, reset } = useThrottledStream(50);
 const messagesContainer = ref<HTMLElement | null>(null);
+
+const showEmptyState = computed(() => messages.value.length === 0 && !isStreaming.value);
+
+watch(inputText, () => nextTick(autoResize));
 
 function scrollToBottom() {
   nextTick(() => {
@@ -187,7 +232,7 @@ async function selectConversation(id: number) {
   activeConvId.value = id;
   const found = conversations.value.find(c => c.id === id);
   activeConvTitle.value = found ? found.title : '對話';
-  
+
   try {
     const res = await fetch(`/api/conversations/${id}/messages`);
     if (res.ok) {
@@ -295,7 +340,7 @@ onMounted(() => {
 
 <template>
   <div class="chat-container">
-    <!-- 左側現代化對話清單側邊欄 -->
+    <!-- 左側現代化對話清單側邊欄 (保留漢堡選單：置頂 / 修改標籤 / 刪除) -->
     <ConversationSidebar
       :conversations="conversations"
       :active-conv-id="activeConvId"
@@ -306,66 +351,105 @@ onMounted(() => {
       @delete="deleteConversation"
     />
 
-    <!-- 右側對話區域 -->
+    <!-- 右側對話區域 (套用 homepage-redesign 現代化版面) -->
     <section class="chat-main">
-      <!-- 頂部模型與 Key 控制列 -->
+      <!-- 頂部標題與 Key 控制列 -->
       <header class="chat-header">
         <div class="conv-heading">
           <h2>{{ activeConvTitle }}</h2>
         </div>
 
         <div class="controls">
-          <div class="control-group">
-            <label>金鑰：</label>
+          <label class="key-select">
+            <KeyRound :size="15" class="key-icon" />
+            <span class="key-label">金鑰</span>
             <select v-model="selectedKeyId" :disabled="isStreaming">
               <option v-for="k in keys" :key="k.id" :value="k.id">
                 {{ k.alias }} ({{ k.provider }})
               </option>
             </select>
-          </div>
+          </label>
         </div>
       </header>
 
       <!-- 錯誤橫幅 -->
       <div v-if="errorBanner" class="error-banner">
-        ⚠️ {{ errorBanner }}
+        <CircleAlert :size="16" />
+        <span>{{ errorBanner }}</span>
+        <button class="banner-close" type="button" title="關閉" @click="errorBanner = ''">
+          <X :size="15" />
+        </button>
       </div>
 
       <!-- 訊息列表滾動區 -->
       <div class="messages-container" ref="messagesContainer">
-        <MessageHistory :messages="messages" />
-        <StreamingMessage
-          v-if="isStreaming"
-          :text="displayedText"
-          :model-name="selectedModel"
-        />
+        <div class="thread">
+          <!-- 空狀態：歡迎畫面 + 快速開始 -->
+          <div v-if="showEmptyState" class="empty-state">
+            <div class="hero-icon">
+              <Sparkles :size="28" />
+            </div>
+            <h3>今天想聊些什麼？</h3>
+            <p>選擇一個起點，或直接在下方輸入你的問題</p>
+
+            <div class="suggestion-grid">
+              <button
+                v-for="s in suggestions"
+                :key="s.title"
+                type="button"
+                class="suggestion-card"
+                @click="applySuggestion(s.prompt)"
+              >
+                <span class="s-icon"><component :is="s.icon" :size="18" /></span>
+                <span class="s-text">
+                  <span class="s-title">{{ s.title }}</span>
+                  <span class="s-desc">{{ s.desc }}</span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <MessageHistory :messages="messages" />
+          <StreamingMessage
+            v-if="isStreaming"
+            :text="displayedText"
+            :model-name="selectedModel"
+          />
+        </div>
       </div>
 
       <!-- 底部輸入列 -->
       <footer class="chat-input-area">
         <div class="input-wrapper">
           <textarea
+            ref="textareaEl"
             v-model="inputText"
-            placeholder="輸入訊息... (Enter 發送，Shift+Enter 換行)"
-            rows="3"
+            placeholder="輸入訊息…"
+            rows="1"
             @keydown.enter.exact.prevent="sendMessage"
           ></textarea>
 
-          <div class="input-actions">
+          <div class="input-bar">
+            <span class="input-hint"><kbd>Enter</kbd> 發送　<kbd>Shift</kbd> + <kbd>Enter</kbd> 換行</span>
+
             <button
               v-if="isStreaming"
+              type="button"
               class="stop-btn"
               @click="stopGeneration"
             >
-              ⏹ 停止生成
+              <Square :size="13" fill="currentColor" />
+              停止生成
             </button>
             <button
               v-else
+              type="button"
               class="send-btn"
               :disabled="!inputText.trim()"
+              title="發送"
               @click="sendMessage"
             >
-              發送 ➔
+              <ArrowUp :size="18" :stroke-width="2.6" />
             </button>
           </div>
         </div>
@@ -388,157 +472,370 @@ onMounted(() => {
   position: relative;
 }
 
+/* ───────── 主對話區 ───────── */
 .chat-main {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  background-color: var(--color-bg-base);
+  background:
+    radial-gradient(900px 380px at 50% -120px, rgba(59, 130, 246, 0.08), transparent 70%),
+    var(--color-bg-base);
   position: relative;
 }
 
 .chat-header {
-  height: 64px;
+  height: 60px;
+  flex-shrink: 0;
   padding: 0 28px;
-  background: rgba(15, 23, 42, 0.75);
+  background: rgba(9, 13, 22, 0.6);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--color-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 16px;
+}
+
+.conv-heading {
+  min-width: 0;
 }
 
 .conv-heading h2 {
-  font-size: 1.05rem;
-  font-weight: 700;
+  font-size: 1rem;
+  font-weight: 650;
   color: var(--color-text-main);
   letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .controls {
   display: flex;
-  gap: 14px;
+  gap: 12px;
+  flex-shrink: 0;
 }
 
-.control-group {
+.key-select {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 0.82rem;
+  gap: 7px;
+  padding: 0 6px 0 12px;
+  height: 36px;
+  border-radius: var(--radius-full);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 0.8rem;
   color: var(--color-text-muted);
+  transition: border-color 0.2s, background 0.2s;
 }
 
-.control-group select {
-  padding: 6px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background-color: var(--color-bg-card);
+.key-select:focus-within,
+.key-select:hover {
+  border-color: var(--color-border-hover);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.key-icon {
+  color: var(--color-primary-hover);
+}
+
+.key-select select {
+  max-width: 220px;
+  height: 100%;
+  padding: 0 8px 0 2px;
+  border: none;
+  background: transparent;
   color: var(--color-text-main);
   font-family: inherit;
   font-size: 0.84rem;
+  font-weight: 500;
   cursor: pointer;
   outline: none;
-  transition: border-color 0.2s;
 }
 
-.control-group select:focus {
-  border-color: var(--color-primary);
+.key-select select option {
+  background: var(--color-bg-card);
+  color: var(--color-text-main);
+}
+
+.key-select select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .error-banner {
-  background: rgba(239, 68, 68, 0.15);
-  color: #f87171;
-  padding: 10px 28px;
-  border-bottom: 1px solid rgba(239, 68, 68, 0.3);
-  font-size: 0.88rem;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  margin: 12px 28px 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
+  font-size: 0.86rem;
+}
+
+.error-banner span {
+  flex: 1;
+}
+
+.banner-close {
+  display: flex;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.7;
+  border-radius: 6px;
+  padding: 2px;
+}
+
+.banner-close:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .messages-container {
   flex: 1;
   overflow-y: auto;
-  padding: 24px 28px;
+  padding: 8px 28px 24px;
 }
 
+.thread {
+  max-width: 820px;
+  margin: 0 auto;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ───────── 空狀態 ───────── */
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 40px 0 24px;
+  animation: rise 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.hero-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #bfdbfe;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.28), rgba(139, 92, 246, 0.28));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 40px -8px rgba(59, 130, 246, 0.5);
+  margin-bottom: 22px;
+}
+
+.empty-state h3 {
+  font-size: 1.7rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  background: linear-gradient(135deg, #f8fafc 30%, #93c5fd);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.empty-state p {
+  margin-top: 8px;
+  font-size: 0.95rem;
+  color: var(--color-text-muted);
+}
+
+.suggestion-grid {
+  margin-top: 34px;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.suggestion-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding: 16px;
+  text-align: left;
+  font-family: inherit;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--color-text-main);
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s, background 0.2s, box-shadow 0.2s;
+}
+
+.suggestion-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--color-border-hover);
+  background: rgba(59, 130, 246, 0.07);
+  box-shadow: 0 10px 28px -12px rgba(59, 130, 246, 0.45);
+}
+
+.s-icon {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  color: var(--color-primary-hover);
+  background: var(--color-primary-subtle);
+}
+
+.s-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.s-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.s-desc {
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+  line-height: 1.45;
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ───────── 輸入區 ───────── */
+/* 底部保留空間，讓右下角的模型選擇器不會蓋住輸入框 */
 .chat-input-area {
-  padding: 16px 28px;
-  background: rgba(15, 23, 42, 0.85);
-  backdrop-filter: blur(16px);
-  border-top: 1px solid var(--color-border);
+  flex-shrink: 0;
+  padding: 8px 28px 76px;
+  background: linear-gradient(to top, var(--color-bg-base) 70%, transparent);
 }
 
 .input-wrapper {
-  max-width: 960px;
+  max-width: 820px;
   margin: 0 auto;
-  position: relative;
-}
-
-.input-wrapper textarea {
-  width: 100%;
-  padding: 14px 16px 44px 16px;
+  padding: 12px 12px 10px 18px;
+  border-radius: 22px;
   border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: var(--radius-lg);
-  background-color: var(--color-bg-input);
-  color: var(--color-text-main);
-  font-family: inherit;
-  font-size: 0.95rem;
-  line-height: 1.5;
-  resize: none;
-  outline: none;
-  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.4);
+  background: var(--color-bg-input);
+  box-shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.6);
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 
-.input-wrapper textarea:focus {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25), 0 10px 30px -10px rgba(0, 0, 0, 0.4);
+.input-wrapper:focus-within {
+  border-color: var(--color-border-active);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2), 0 16px 40px -16px rgba(0, 0, 0, 0.6);
 }
 
-.input-actions {
-  position: absolute;
-  right: 14px;
-  bottom: 14px;
-}
-
-.send-btn, .stop-btn {
-  padding: 7px 16px;
-  border-radius: var(--radius-sm);
+.input-wrapper textarea {
+  display: block;
+  width: 100%;
+  min-height: 28px;
+  max-height: 200px;
+  padding: 4px 0;
   border: none;
-  font-size: 0.86rem;
-  cursor: pointer;
-  font-weight: 600;
+  background: transparent;
+  color: var(--color-text-main);
+  font-family: inherit;
+  font-size: 0.97rem;
+  line-height: 1.6;
+  resize: none;
+  outline: none;
+}
+
+.input-wrapper textarea::placeholder {
+  color: var(--color-text-subtle);
+}
+
+.input-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  transition: all 0.2s ease;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.input-hint {
+  font-size: 0.72rem;
+  color: var(--color-text-subtle);
+}
+
+.input-hint kbd {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--color-text-muted);
+}
+
+.send-btn,
+.stop-btn {
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s, opacity 0.2s;
 }
 
 .send-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
   background: var(--color-primary-gradient);
   color: #ffffff;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.4);
 }
 
 .send-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.45);
+  transform: translateY(-1px) scale(1.04);
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.5);
 }
 
 .send-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.35;
   cursor: not-allowed;
   box-shadow: none;
 }
 
 .stop-btn {
-  background: linear-gradient(135deg, #f59e0b, #d97706);
-  color: #ffffff;
-  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.35);
+  gap: 7px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-full);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.4);
 }
 
 .stop-btn:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.25);
+}
+
+@media (max-width: 900px) {
+  .suggestion-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
