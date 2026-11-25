@@ -26,7 +26,8 @@ def classify_chat_error(
     e: Exception,
     model_name: str,
     api_key_alias: str,
-    decrypted_key: str = ""
+    decrypted_key: str = "",
+    base_url: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     依 06-spec-amendments.md §B.4.1 與 04-api-contract.md 6.4:
@@ -43,7 +44,7 @@ def classify_chat_error(
     if len(masked_msg) > 500:
         masked_msg = masked_msg[:500] + "... (truncated)"
 
-    provider = "gemini" if ("gemini" in model_name.lower() or "gemma" in model_name.lower()) else ("anthropic" if "claude" in model_name.lower() else "unknown")
+    provider = LLMService().get_model_info(model_name, base_url=base_url).get("provider", "unknown")
 
     http_status: Optional[int] = None
     retry_after_seconds: Optional[int] = None
@@ -334,7 +335,8 @@ async def chat_stream(
                 e=e,
                 model_name=model_name,
                 api_key_alias=api_key_alias,
-                decrypted_key=decrypted_key
+                decrypted_key=decrypted_key,
+                base_url=effective_base_url
             )
             failed_error_info = error_info
             yield sse_format("error", {"error": error_info})

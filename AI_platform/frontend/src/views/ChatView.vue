@@ -29,6 +29,7 @@ interface APIKeyItem {
   alias: string;
   provider: string;
   billing_mode: string;
+  base_url?: string | null;
 }
 
 const conversations = ref<ConversationItem[]>([]);
@@ -303,13 +304,21 @@ async function sendMessage() {
   abortController = new AbortController();
 
   try {
+    const trimmedCustomBaseUrl = customBaseUrl.value.trim();
+    const selectedKeyObj = keys.value.find(k => k.id === selectedKeyId.value);
+    const effectiveApiKeyId = trimmedCustomBaseUrl
+      ? (selectedKeyObj && (['custom', 'openai'].includes(selectedKeyObj.provider.toLowerCase()) || Boolean(selectedKeyObj.base_url))
+          ? selectedKeyObj.id
+          : null)
+      : selectedKeyId.value;
+
     await fetchSSE(
       `/api/conversations/${activeConvId.value}/chat`,
       {
         content_blocks: [{ type: 'text', text }],
-        api_key_id: selectedKeyId.value,
+        api_key_id: effectiveApiKeyId,
         model: selectedModel.value,
-        base_url: customBaseUrl.value.trim() || undefined,
+        base_url: trimmedCustomBaseUrl || undefined,
       },
       {
         onDelta: (data) => {

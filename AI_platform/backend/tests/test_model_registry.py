@@ -54,3 +54,25 @@ def test_model_registry_self_hosted_base_url():
     info_ollama = service.get_model_info("ollama/llama3.3", base_url="http://127.0.0.1:11434")
     assert info_ollama["provider"] == "ollama"
     assert info_ollama["litellm_model"] == "ollama/llama3.3"
+
+    # 自架 LM Studio 常見帶組織與 gemma 關鍵字的名稱 (google/gemma-4-e2b)，不應誤判為 Google AI Studio gemini/
+    info_lm_studio = service.get_model_info("google/gemma-4-e2b", base_url="http://localhost:1235/v1")
+    assert info_lm_studio["provider"] == "openai"
+    assert info_lm_studio["litellm_model"] == "openai/google/gemma-4-e2b"
+
+    info_gemma_unprefixed = service.get_model_info("gemma-4-e2b", base_url="http://localhost:1235/v1")
+    assert info_gemma_unprefixed["provider"] == "openai"
+    assert info_gemma_unprefixed["litellm_model"] == "openai/gemma-4-e2b"
+
+
+def test_classify_chat_error_respects_custom_base_url():
+    from app.api.chat import classify_chat_error
+
+    err_info = classify_chat_error(
+        e=ConnectionError("Connection error to localhost:1235"),
+        model_name="google/gemma-4-e2b",
+        api_key_alias="自架 API",
+        base_url="http://localhost:1235/v1",
+    )
+    assert err_info["provider"] == "openai"
+    assert err_info["code"] == "NETWORK_ERROR"

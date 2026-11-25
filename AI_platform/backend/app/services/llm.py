@@ -234,6 +234,38 @@ class LLMService:
         self.fake_provider = fake_provider or FakeProvider()
 
     def get_model_info(self, model_name: str, base_url: Optional[str] = None) -> Dict[str, Any]:
+        # 若指定自架/自訂 API 位置（非 Google / Anthropic 官方網域），優先視為自架 OpenAI 相容端點
+        clean_base_url = (base_url or "").strip()
+        is_custom_endpoint = bool(
+            clean_base_url
+            and "generativelanguage.googleapis.com" not in clean_base_url.lower()
+            and "api.anthropic.com" not in clean_base_url.lower()
+        )
+        known_litellm_prefixes = {
+            "openai", "ollama", "ollama_chat", "anthropic", "gemini",
+            "vertex_ai", "vllm", "huggingface", "azure", "litellm_proxy",
+            "deepseek", "groq", "mistral", "cohere", "bedrock",
+        }
+
+        if is_custom_endpoint:
+            if "/" in model_name:
+                first_seg = model_name.split("/", 1)[0].lower()
+                if first_seg in known_litellm_prefixes:
+                    return {
+                        "litellm_model": model_name,
+                        "provider": first_seg,
+                        "context_window": 131072,
+                        "max_output_tokens": 8192,
+                    }
+            # 含組織前綴的模型名 (如 LM Studio 的 google/gemma-4-e2b、meta-llama/...) 或無前綴模型名
+            # 統一補上 openai/ 讓 LiteLLM 以 OpenAI 相容協議呼叫 base_url
+            return {
+                "litellm_model": f"openai/{model_name}",
+                "provider": "openai",
+                "context_window": 131072,
+                "max_output_tokens": 8192,
+            }
+
         if model_name in MODEL_REGISTRY:
             return MODEL_REGISTRY[model_name]
 
@@ -257,21 +289,13 @@ class LLMService:
         # 已帶有明確 LiteLLM 供應商前綴 (例如 ollama/llama3、openai/qwen2.5、vllm/...)
         if "/" in model_name:
             prefix = model_name.split("/", 1)[0].lower()
-            return {
-                "litellm_model": model_name,
-                "provider": prefix,
-                "context_window": 131072,
-                "max_output_tokens": 8192,
-            }
-
-        # 若指定了自架 API 位置 (base_url)，預設採 OpenAI 相容協議 (openai/<model>)
-        if base_url:
-            return {
-                "litellm_model": f"openai/{model_name}",
-                "provider": "openai",
-                "context_window": 131072,
-                "max_output_tokens": 8192,
-            }
+            if prefix in known_litellm_prefixes:
+                return {
+                    "litellm_model": model_name,
+                    "provider": prefix,
+                    "context_window": 131072,
+                    "max_output_tokens": 8192,
+                }
 
         # 通用 fallback
         return {

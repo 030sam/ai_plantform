@@ -560,9 +560,9 @@ function toggleWidget() {
             <button
               type="button"
               class="preset-chip"
-              @click="applyCustomPreset('http://127.0.0.1:1234/v1', 'local-model')"
+              @click="applyCustomPreset('http://localhost:1235/v1', 'google/gemma-4-e2b')"
             >
-              LM Studio (1234)
+              LM Studio (1235)
             </button>
             <button
               type="button"
@@ -591,11 +591,11 @@ function toggleWidget() {
               v-model="customModelInput"
               type="text"
               class="model-search-input custom-input"
-              placeholder="例如：qwen2.5:14b、llama3.3 或 ollama/llama3.2"
+              placeholder="例如：google/gemma-4-e2b、qwen2.5:14b 或 ollama/llama3.2"
               @keydown.enter.prevent="applyCustomModel"
             />
             <p class="custom-hint">
-              💡 若輸入不帶斜線的模型名（如 <code>qwen2.5:14b</code>），系統會以 OpenAI 相容端點格式呼叫自架位置；也可手動指定 <code>ollama/...</code> 前綴。
+              💡 若設定了自架 API 位置，無論無斜線（如 <code>qwen2.5:14b</code>）或含組織名稱的模型 ID（如 LM Studio 的 <code>google/gemma-4-e2b</code>），都會自動以 OpenAI 相容協議呼叫；若要改用其他協定可手動加上 <code>ollama/...</code> 等前綴。
             </p>
           </div>
 
