@@ -41,3 +41,16 @@ def test_model_registry_dynamic_prefix_fallback():
     info_claude = service.get_model_info("claude-4-sonnet")
     assert info_claude["provider"] == "anthropic"
     assert info_claude["litellm_model"] == "anthropic/claude-4-sonnet"
+
+
+def test_model_registry_self_hosted_base_url():
+    service = LLMService()
+    # 自架 API 未指定供應商前綴時，自動加上 openai/ 以相容 Ollama/vLLM/LM Studio
+    info_self = service.get_model_info("qwen2.5:14b", base_url="http://127.0.0.1:11434/v1")
+    assert info_self["provider"] == "openai"
+    assert info_self["litellm_model"] == "openai/qwen2.5:14b"
+
+    # 若已明確指定 LiteLLM 前綴 (如 ollama/)，則完整保留
+    info_ollama = service.get_model_info("ollama/llama3.3", base_url="http://127.0.0.1:11434")
+    assert info_ollama["provider"] == "ollama"
+    assert info_ollama["litellm_model"] == "ollama/llama3.3"

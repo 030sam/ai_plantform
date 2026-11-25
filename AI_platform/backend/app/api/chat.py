@@ -171,8 +171,9 @@ class ContentBlock(BaseModel):
 
 class ChatRequest(BaseModel):
     content_blocks: List[ContentBlock]
-    api_key_id: int
+    api_key_id: Optional[int] = None
     model: str
+    base_url: Optional[str] = None
     mode_id: Optional[int] = None
     scenario: Optional[str] = "normal"  # 測試用：normal | 429 | mid_error
 
@@ -193,21 +194,36 @@ async def chat_stream(
     if not conv:
         raise HTTPException(status_code=404, detail="對話室不存在")
 
-    # 2. 驗證金鑰 (repository 層強制過濾已刪除 Key)
-    repo = KeysRepository(db)
-    key_obj = await repo.get_by_id(req_body.api_key_id, include_deleted=False)
-    if not key_obj:
+    # 2. 驗證金鑰或自架 API 位置
+    key_obj = None
+    if req_body.api_key_id is not None:
+        repo = KeysRepository(db)
+        key_obj = await repo.get_by_id(req_body.api_key_id, include_deleted=False)
+        if not key_obj:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"error": {"code": "KEY_UNUSABLE", "message": "此金鑰不存在或已被刪除，無法發送訊息"}}
+            )
+
+    req_base_url = (req_body.base_url or "").strip() or None
+    key_base_url = (key_obj.base_url or "").strip() if key_obj and key_obj.base_url else None
+    effective_base_url = req_base_url or key_base_url
+
+    if key_obj is None and not effective_base_url:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={"error": {"code": "KEY_UNUSABLE", "message": "此金鑰不存在或已被刪除，無法發送訊息"}}
+            detail={"error": {"code": "KEY_UNUSABLE", "message": "請先選擇可用 API Key，或設定自架 API 位置"}}
         )
 
-    # 3. 解密金鑰
-    crypto = get_crypto_service()
-    try:
-        decrypted_key = crypto.decrypt(key_obj.encrypted_key or "")
-    except Exception:
-        raise HTTPException(status_code=500, detail="金鑰解密失敗，請檢查 Master Key 設定")
+    # 3. 解密金鑰（若為無金鑰之本機自架服務，帶入預設佔位字串）
+    if key_obj is not None:
+        crypto = get_crypto_service()
+        try:
+            decrypted_key = crypto.decrypt(key_obj.encrypted_key or "")
+        except Exception:
+            raise HTTPException(status_code=500, detail="金鑰解密失敗，請檢查 Master Key 設定")
+    else:
+        decrypted_key = "local-no-key"
 
     # 4. 建立 user 訊息
     user_text = "".join(b.text for b in req_body.content_blocks)
@@ -216,7 +232,7 @@ async def chat_stream(
         role="user",
         status="completed",
         content_blocks=[{"type": "text", "text": user_text}],
-        api_key_id=key_obj.id,
+        api_key_id=key_obj.id if key_obj else None,
         model=req_body.model,
         created_at=datetime.datetime.now(datetime.timezone.utc)
     )
@@ -228,7 +244,7 @@ async def chat_stream(
         role="assistant",
         status="completed",
         content_blocks=[{"type": "text", "text": ""}],
-        api_key_id=key_obj.id,
+        api_key_id=key_obj.id if key_obj else None,
         model=req_body.model,
         created_at=datetime.datetime.now(datetime.timezone.utc)
     )
@@ -243,9 +259,9 @@ async def chat_stream(
     await db.refresh(asst_msg)
 
     asst_msg_id = asst_msg.id
-    api_key_id_val = key_obj.id
-    api_key_alias = key_obj.alias
-    api_key_billing = key_obj.billing_mode
+    api_key_id_val = key_obj.id if key_obj else None
+    api_key_alias = key_obj.alias if key_obj else "自架 API"
+    api_key_billing = key_obj.billing_mode if key_obj else "free"
     model_name = req_body.model
 
     # 6. 構造傳送給模型的上下文並依序執行：滑動視窗 -> MessageNormalizer
@@ -278,6 +294,7 @@ async def chat_stream(
                 model_name=model_name,
                 messages=normalized_messages,
                 decrypted_api_key=decrypted_key,
+                base_url=effective_base_url,
                 scenario=req_body.scenario or "normal"
             )
 
@@ -350,7 +367,7 @@ async def chat_stream(
 
                     # 寫入 usage_logs (依 06-spec-amendments.md §C)
                     usage_service = UsageService(post_session)
-                    key_in_db = await post_session.get(APIKey, api_key_id_val)
+                    key_in_db = await post_session.get(APIKey, api_key_id_val) if api_key_id_val is not None else None
                     latency = int((datetime.datetime.now() - start_time).total_seconds() * 1000)
                     
                     in_tok = max(len(user_text) // 4, 1) if not final_usage else final_usage.get("prompt_tokens", max(len(user_text) // 4, 1))

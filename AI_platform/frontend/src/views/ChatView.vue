@@ -39,11 +39,24 @@ const messages = ref<ChatMessage[]>([]);
 const keys = ref<APIKeyItem[]>([]);
 const selectedKeyId = ref<number | null>(null);
 const selectedModel = ref('gemini-2.5-flash');
+const customBaseUrl = ref('');
 
 watch(selectedKeyId, (newVal) => {
   try {
     if (newVal !== null) {
       localStorage.setItem('ai_platform_selected_key_id', String(newVal));
+    }
+  } catch (e) {
+    // ignore
+  }
+});
+
+watch(customBaseUrl, (newUrl) => {
+  try {
+    if (newUrl) {
+      localStorage.setItem('ai_platform_custom_base_url', newUrl);
+    } else {
+      localStorage.removeItem('ai_platform_custom_base_url');
     }
   } catch (e) {
     // ignore
@@ -76,22 +89,32 @@ function applySuggestion(prompt: string) {
   });
 }
 
-function onModelQuickSelect(newModelId: string) {
+function onModelQuickSelect(newModelId: string, newBaseUrl?: string) {
   selectedModel.value = newModelId;
+  if (newBaseUrl !== undefined) {
+    customBaseUrl.value = newBaseUrl.trim();
+  }
   try {
     localStorage.setItem('ai_platform_selected_model', newModelId);
   } catch (e) {
     // ignore
   }
-  // 自動適配相符供應商的金鑰
-  const lower = newModelId.toLowerCase();
-  const provider =
-    lower.includes('gemini') || lower.includes('gemma') || lower === 'antigravity'
-      ? 'gemini'
-      : 'anthropic';
-  const matchingKey = keys.value.find(k => k.provider.toLowerCase() === provider);
-  if (matchingKey) {
-    selectedKeyId.value = matchingKey.id;
+  // 若非自架端點，自動適配相符供應商的金鑰
+  if (!customBaseUrl.value) {
+    const lower = newModelId.toLowerCase();
+    const provider =
+      lower.includes('gemini') || lower.includes('gemma') || lower === 'antigravity'
+        ? 'gemini'
+        : 'anthropic';
+    const matchingKey = keys.value.find(k => k.provider.toLowerCase() === provider);
+    if (matchingKey) {
+      selectedKeyId.value = matchingKey.id;
+    }
+  } else {
+    const customKey = keys.value.find(k => ['custom', 'openai'].includes(k.provider.toLowerCase()));
+    if (customKey) {
+      selectedKeyId.value = customKey.id;
+    }
   }
 }
 
@@ -255,8 +278,8 @@ async function sendMessage() {
   if (!activeConvId.value) {
     await createNewConversation();
   }
-  if (!selectedKeyId.value) {
-    errorBanner.value = '請先在上方選擇可用的 API Key (若無請至金鑰管理頁建立)';
+  if (!selectedKeyId.value && !customBaseUrl.value.trim()) {
+    errorBanner.value = '請先在上方選擇可用的 API Key，或於右下角「自架 API」設定自架端點位置';
     return;
   }
 
@@ -286,6 +309,7 @@ async function sendMessage() {
         content_blocks: [{ type: 'text', text }],
         api_key_id: selectedKeyId.value,
         model: selectedModel.value,
+        base_url: customBaseUrl.value.trim() || undefined,
       },
       {
         onDelta: (data) => {
@@ -334,6 +358,10 @@ onMounted(() => {
     if (saved) {
       selectedModel.value = saved;
     }
+    const savedBaseUrl = localStorage.getItem('ai_platform_custom_base_url');
+    if (savedBaseUrl) {
+      customBaseUrl.value = savedBaseUrl;
+    }
   } catch (e) {
     // ignore
   }
@@ -363,6 +391,9 @@ onMounted(() => {
           <h2>{{ activeConvTitle }}</h2>
           <span class="model-chip" :title="'目前模型：' + selectedModel">
             <span class="model-dot"></span>{{ selectedModel }}
+          </span>
+          <span v-if="customBaseUrl" class="model-chip custom-url-chip" :title="'自架 API 位置：' + customBaseUrl">
+            🖥️ {{ customBaseUrl }}
           </span>
         </div>
 
@@ -487,9 +518,10 @@ onMounted(() => {
       </footer>
     </section>
 
-    <!-- 右下角現代化 AI 模型快速選擇器 (每 ROW 2 個，上限 6 個) -->
+    <!-- 右下角現代化 AI 模型快速選擇器 (每 ROW 2 個，上限 6 個，含自架 API 位置設定) -->
     <ModelSelectorWidget
       v-model="selectedModel"
+      v-model:base-url="customBaseUrl"
       @change="onModelQuickSelect"
     />
   </div>

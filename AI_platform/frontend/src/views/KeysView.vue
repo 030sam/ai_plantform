@@ -6,6 +6,7 @@ interface APIKeyItem {
   alias: string;
   provider: string;
   key_last4: string;
+  base_url?: string | null;
   billing_mode: string;
   is_deleted: boolean;
   data_policy_notice?: string;
@@ -21,6 +22,7 @@ const testResult = ref<{ id: number; message: string; ok: boolean } | null>(null
 const newAlias = ref('');
 const newProvider = ref('gemini');
 const newKey = ref('');
+const newBaseUrl = ref('');
 const newBillingMode = ref('free');
 const formError = ref('');
 
@@ -56,6 +58,7 @@ async function addKey() {
         alias: newAlias.value.trim(),
         provider: newProvider.value,
         api_key: newKey.value.trim(),
+        base_url: newBaseUrl.value.trim() || null,
         billing_mode: newBillingMode.value,
       }),
     });
@@ -64,6 +67,7 @@ async function addKey() {
       showAddModal.value = false;
       newAlias.value = '';
       newKey.value = ''; // 依規範即刻清除記憶體明文
+      newBaseUrl.value = '';
       await loadKeys();
     } else {
       let msg = '新增失敗';
@@ -158,6 +162,7 @@ onMounted(loadKeys);
 
           <div class="key-meta">
             <span>末 4 碼：<code>...{{ k.key_last4 }}</code></span>
+            <span v-if="k.base_url">自架位置：<code>{{ k.base_url }}</code></span>
             <span>建立時間：{{ new Date(k.created_at).toLocaleDateString() }}</span>
           </div>
 
@@ -196,7 +201,17 @@ onMounted(loadKeys);
           <select v-model="newProvider">
             <option value="gemini">Google Gemini</option>
             <option value="anthropic">Anthropic Claude</option>
+            <option value="custom">自架 / OpenAI 相容 API</option>
           </select>
+        </div>
+
+        <div class="form-group">
+          <label>自架 API 位置 (Base URL，選填)：</label>
+          <input
+            v-model="newBaseUrl"
+            type="url"
+            placeholder="例如：http://127.0.0.1:11434/v1（使用官方雲端請留空）"
+          />
         </div>
 
         <div class="form-group">

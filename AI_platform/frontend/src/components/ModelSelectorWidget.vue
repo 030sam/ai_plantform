@@ -11,22 +11,29 @@ interface ModelInfo {
   speed: string;
   isFreeEligible: boolean;
   freeQuota?: string;
-  provider: 'gemini' | 'anthropic';
+  provider: 'gemini' | 'anthropic' | 'custom';
 }
 
 const props = defineProps<{
   modelValue: string;
+  baseUrl?: string;
 }>();
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void;
-  (e: 'change', value: string): void;
+  (e: 'update:baseUrl', value: string): void;
+  (e: 'change', value: string, baseUrl?: string): void;
 }>();
 
 const isOpen = ref(false);
-const activeProviderTab = ref<'gemini' | 'anthropic'>('gemini');
+const activeProviderTab = ref<'gemini' | 'anthropic' | 'custom'>(
+  props.baseUrl ? 'custom' : 'gemini'
+);
 const searchQuery = ref('');
 const onlyFreeFilter = ref(false);
+const customModelInput = ref(props.baseUrl ? props.modelValue : '');
+const customBaseUrlInput = ref(props.baseUrl || '');
+const customFormError = ref('');
 
 // 供應商模型定義 (依官方發布時間由新到舊排序，依官方 AI Studio 配額表核實是否具備免費額度)
 const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
@@ -377,10 +384,12 @@ const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
 };
 
 const freeModelsCount = computed(() => {
+  if (activeProviderTab.value === 'custom') return 0;
   return ALL_MODELS[activeProviderTab.value].filter(m => m.isFreeEligible).length;
 });
 
 const currentModelList = computed(() => {
+  if (activeProviderTab.value === 'custom') return [];
   let list = ALL_MODELS[activeProviderTab.value];
   if (onlyFreeFilter.value) {
     list = list.filter(m => m.isFreeEligible);
@@ -398,6 +407,19 @@ const currentModelList = computed(() => {
 });
 
 const currentModelObj = computed(() => {
+  if (props.baseUrl) {
+    return {
+      id: props.modelValue,
+      name: props.modelValue,
+      tagline: `自架 API：${props.baseUrl}`,
+      context: '自訂端點',
+      badge: '自架',
+      badgeType: 'recommended' as const,
+      speed: '本機/自架',
+      isFreeEligible: true,
+      provider: 'custom' as const,
+    };
+  }
   for (const prov of ['gemini', 'anthropic'] as const) {
     const found = ALL_MODELS[prov].find(m => m.id === props.modelValue);
     if (found) return found;
@@ -417,15 +439,60 @@ const currentModelObj = computed(() => {
 });
 
 function selectModel(model: ModelInfo) {
+  customFormError.value = '';
+  emit('update:baseUrl', '');
   emit('update:modelValue', model.id);
-  emit('change', model.id);
+  emit('change', model.id, '');
   // 短暫延遲後關閉或保留由使用者決定
   setTimeout(() => {
     isOpen.value = false;
   }, 220);
 }
 
+function applyCustomPreset(presetUrl: string, sampleModel: string) {
+  customBaseUrlInput.value = presetUrl;
+  if (!customModelInput.value.trim()) {
+    customModelInput.value = sampleModel;
+  }
+  customFormError.value = '';
+}
+
+function applyCustomModel() {
+  const url = customBaseUrlInput.value.trim();
+  const model = customModelInput.value.trim();
+  if (!url) {
+    customFormError.value = '請輸入自架 API 位置（例如 http://127.0.0.1:11434/v1）';
+    return;
+  }
+  if (!model) {
+    customFormError.value = '請輸入模型名稱（例如 qwen2.5:14b 或 llama3.3）';
+    return;
+  }
+  customFormError.value = '';
+  emit('update:baseUrl', url);
+  emit('update:modelValue', model);
+  emit('change', model, url);
+  setTimeout(() => {
+    isOpen.value = false;
+  }, 180);
+}
+
+function clearCustomEndpoint() {
+  customBaseUrlInput.value = '';
+  customFormError.value = '';
+  emit('update:baseUrl', '');
+  const fallback = ALL_MODELS.gemini[0].id;
+  emit('update:modelValue', fallback);
+  emit('change', fallback, '');
+  activeProviderTab.value = 'gemini';
+}
+
 function toggleWidget() {
+  if (!isOpen.value && props.baseUrl) {
+    activeProviderTab.value = 'custom';
+    customBaseUrlInput.value = props.baseUrl;
+    customModelInput.value = props.modelValue;
+  }
   isOpen.value = !isOpen.value;
 }
 </script>
@@ -451,6 +518,7 @@ function toggleWidget() {
         <!-- 供應商切換 Tab -->
         <div class="provider-tabs">
           <button
+            type="button"
             :class="['tab-btn', { active: activeProviderTab === 'gemini' }]"
             @click="activeProviderTab = 'gemini'; searchQuery = ''"
           >
@@ -459,6 +527,7 @@ function toggleWidget() {
             <span class="count-pill">{{ ALL_MODELS.gemini.length }}</span>
           </button>
           <button
+            type="button"
             :class="['tab-btn', { active: activeProviderTab === 'anthropic' }]"
             @click="activeProviderTab = 'anthropic'; searchQuery = ''"
           >
@@ -466,79 +535,166 @@ function toggleWidget() {
             Anthropic Claude
             <span class="count-pill">{{ ALL_MODELS.anthropic.length }}</span>
           </button>
-        </div>
-
-        <!-- 快速搜尋與免費篩選 -->
-        <div class="search-and-filter-row">
-          <div class="search-box">
-            <input
-              v-model="searchQuery"
-              type="text"
-              class="model-search-input"
-              placeholder="🔍 搜尋模型名稱、特色..."
-            />
-            <button v-if="searchQuery" class="clear-search-btn" title="清除搜尋" @click="searchQuery = ''">✕</button>
-          </div>
           <button
-            :class="['filter-free-btn', { active: onlyFreeFilter }]"
-            :title="onlyFreeFilter ? '顯示全部模型' : '只顯示有免費配額的模型'"
-            @click="onlyFreeFilter = !onlyFreeFilter"
+            type="button"
+            :class="['tab-btn', { active: activeProviderTab === 'custom' }]"
+            data-tab="custom"
+            @click="activeProviderTab = 'custom'"
           >
-            🎁 僅看免費 ({{ freeModelsCount }})
+            <span class="tab-icon">🖥️</span>
+            自架 API
           </button>
         </div>
 
-        <!-- 現代化卡片網格 (依時間由新到舊排序) -->
-        <div class="models-grid">
-          <div v-if="currentModelList.length === 0" class="empty-models">
-            查無符合{{ onlyFreeFilter ? '免費' : '' }}條件的模型
+        <!-- 自架模型與 API 位置設定面板 -->
+        <div v-if="activeProviderTab === 'custom'" class="custom-endpoint-panel">
+          <div class="custom-presets">
+            <span class="preset-label">常用範本：</span>
+            <button
+              type="button"
+              class="preset-chip"
+              @click="applyCustomPreset('http://127.0.0.1:11434/v1', 'qwen2.5:14b')"
+            >
+              Ollama (11434)
+            </button>
+            <button
+              type="button"
+              class="preset-chip"
+              @click="applyCustomPreset('http://127.0.0.1:1234/v1', 'local-model')"
+            >
+              LM Studio (1234)
+            </button>
+            <button
+              type="button"
+              class="preset-chip"
+              @click="applyCustomPreset('http://127.0.0.1:8000/v1', 'meta-llama/Llama-3.3-70B-Instruct')"
+            >
+              vLLM / OpenAI相容
+            </button>
           </div>
-          <div
-            v-for="model in currentModelList"
-            :key="model.id"
-            :class="['model-card', { selected: model.id === modelValue }]"
-            @click="selectModel(model)"
-          >
-            <div class="card-top">
-              <div class="model-name-box">
-                <span class="name">{{ model.name }}</span>
-                <span :class="['badge', model.badgeType]">{{ model.badge }}</span>
-              </div>
-              <div v-if="model.id === modelValue" class="active-check">✓</div>
-            </div>
 
-            <p class="tagline">{{ model.tagline }}</p>
+          <div class="custom-field">
+            <label for="custom-api-base-url">自架 API 位置 (Base URL)</label>
+            <input
+              id="custom-api-base-url"
+              v-model="customBaseUrlInput"
+              type="url"
+              class="model-search-input custom-input"
+              placeholder="例如：http://127.0.0.1:11434/v1"
+            />
+          </div>
 
-            <div class="card-footer">
-              <span class="chip context-chip" title="上下文視窗大小">
-                📏 {{ model.context }}
-              </span>
-              <span class="chip speed-chip">
-                ⚡ {{ model.speed }}
-              </span>
-              <span
-                v-if="model.isFreeEligible"
-                class="chip free-chip"
-                :title="model.freeQuota ? '官方免費配額：' + model.freeQuota : 'Google AI Studio 支援免費額度'"
-              >
-                🎁 免費 {{ model.freeQuota ? `(${model.freeQuota})` : '' }}
-              </span>
-              <span
-                v-else
-                class="chip paid-chip"
-                title="官方後台顯示此模型無免費配額 (0/0/0)，需使用付費 Key"
-              >
-                💳 付費限定
-              </span>
-            </div>
+          <div class="custom-field">
+            <label for="custom-model-id">自架模型名稱 (Model ID)</label>
+            <input
+              id="custom-model-id"
+              v-model="customModelInput"
+              type="text"
+              class="model-search-input custom-input"
+              placeholder="例如：qwen2.5:14b、llama3.3 或 ollama/llama3.2"
+              @keydown.enter.prevent="applyCustomModel"
+            />
+            <p class="custom-hint">
+              💡 若輸入不帶斜線的模型名（如 <code>qwen2.5:14b</code>），系統會以 OpenAI 相容端點格式呼叫自架位置；也可手動指定 <code>ollama/...</code> 前綴。
+            </p>
+          </div>
+
+          <div v-if="customFormError" class="custom-form-error">{{ customFormError }}</div>
+
+          <div class="custom-actions">
+            <button
+              v-if="baseUrl"
+              type="button"
+              class="clear-custom-btn"
+              @click="clearCustomEndpoint"
+            >
+              清除自架位置
+            </button>
+            <button
+              type="button"
+              class="apply-custom-btn"
+              @click="applyCustomModel"
+            >
+              套用自架模型與 API 位置
+            </button>
           </div>
         </div>
+
+        <template v-else>
+          <!-- 快速搜尋與免費篩選 -->
+          <div class="search-and-filter-row">
+            <div class="search-box">
+              <input
+                v-model="searchQuery"
+                type="text"
+                class="model-search-input"
+                placeholder="🔍 搜尋模型名稱、特色..."
+              />
+              <button v-if="searchQuery" class="clear-search-btn" title="清除搜尋" @click="searchQuery = ''">✕</button>
+            </div>
+            <button
+              :class="['filter-free-btn', { active: onlyFreeFilter }]"
+              :title="onlyFreeFilter ? '顯示全部模型' : '只顯示有免費配額的模型'"
+              @click="onlyFreeFilter = !onlyFreeFilter"
+            >
+              🎁 僅看免費 ({{ freeModelsCount }})
+            </button>
+          </div>
+
+          <!-- 現代化卡片網格 (依時間由新到舊排序) -->
+          <div class="models-grid">
+            <div v-if="currentModelList.length === 0" class="empty-models">
+              查無符合{{ onlyFreeFilter ? '免費' : '' }}條件的模型
+            </div>
+            <div
+              v-for="model in currentModelList"
+              :key="model.id"
+              :class="['model-card', { selected: model.id === modelValue && !baseUrl }]"
+              @click="selectModel(model)"
+            >
+              <div class="card-top">
+                <div class="model-name-box">
+                  <span class="name">{{ model.name }}</span>
+                  <span :class="['badge', model.badgeType]">{{ model.badge }}</span>
+                </div>
+                <div v-if="model.id === modelValue && !baseUrl" class="active-check">✓</div>
+              </div>
+
+              <p class="tagline">{{ model.tagline }}</p>
+
+              <div class="card-footer">
+                <span class="chip context-chip" title="上下文視窗大小">
+                  📏 {{ model.context }}
+                </span>
+                <span class="chip speed-chip">
+                  ⚡ {{ model.speed }}
+                </span>
+                <span
+                  v-if="model.isFreeEligible"
+                  class="chip free-chip"
+                  :title="model.freeQuota ? '官方免費配額：' + model.freeQuota : 'Google AI Studio 支援免費額度'"
+                >
+                  🎁 免費 {{ model.freeQuota ? `(${model.freeQuota})` : '' }}
+                </span>
+                <span
+                  v-else
+                  class="chip paid-chip"
+                  title="官方後台顯示此模型無免費配額 (0/0/0)，需使用付費 Key"
+                >
+                  💳 付費限定
+                </span>
+              </div>
+            </div>
+          </div>
+        </template>
 
         <!-- 底部狀態列 -->
         <div class="panel-footer">
           <span class="current-label">目前使用：</span>
           <span class="current-model-tag">{{ currentModelObj.name }}</span>
-          <span class="hint-text">共 {{ currentModelList.length }} 款 ({{ onlyFreeFilter ? '僅顯示免費可用' : '依發布時間由新到舊' }})</span>
+          <span class="hint-text">
+            {{ baseUrl ? `自架：${baseUrl}` : `共 ${currentModelList.length} 款 (${onlyFreeFilter ? '僅顯示免費可用' : '依發布時間由新到舊'})` }}
+          </span>
         </div>
       </div>
     </transition>
@@ -837,6 +993,115 @@ function toggleWidget() {
   padding: 32px 16px;
   color: var(--t-text-muted);
   font-size: 0.85rem;
+}
+
+/* 自架 API 面板 */
+.custom-endpoint-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 6px 2px 4px;
+}
+
+.custom-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preset-label {
+  font-size: 0.75rem;
+  color: var(--t-text-muted);
+}
+
+.preset-chip {
+  padding: 4px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--t-border-strong);
+  background: var(--t-surface-2);
+  color: var(--t-text-muted);
+  font-size: 0.72rem;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.preset-chip:hover {
+  border-color: var(--t-border-accent);
+  color: var(--t-primary-text);
+  background: var(--t-primary-soft);
+}
+
+.custom-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.custom-field label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--t-text);
+}
+
+.custom-input {
+  padding: 9px 12px;
+}
+
+.custom-hint {
+  font-size: 0.72rem;
+  color: var(--t-text-subtle);
+  line-height: 1.45;
+  margin-top: 2px;
+}
+
+.custom-hint code {
+  font-family: var(--font-mono);
+  background: var(--t-inline-code-bg);
+  color: var(--t-inline-code-fg);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.custom-form-error {
+  font-size: 0.76rem;
+  color: var(--t-err-fg);
+  background: var(--t-err-bg);
+  border: 1px solid var(--t-err-border);
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+
+.custom-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.apply-custom-btn {
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: none;
+  background: var(--t-primary-grad);
+  color: var(--t-on-primary);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 14px -4px var(--t-primary-shadow);
+}
+
+.clear-custom-btn {
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--t-border-strong);
+  background: var(--t-surface-2);
+  color: var(--t-text-muted);
+  font-family: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
 }
 
 /* 核心卡片網格：每 ROW 最多 2 個 */

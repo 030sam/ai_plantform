@@ -233,23 +233,43 @@ class LLMService:
     def __init__(self, fake_provider: Optional[FakeProvider] = None):
         self.fake_provider = fake_provider or FakeProvider()
 
-    def get_model_info(self, model_name: str) -> Dict[str, Any]:
+    def get_model_info(self, model_name: str, base_url: Optional[str] = None) -> Dict[str, Any]:
         if model_name in MODEL_REGISTRY:
             return MODEL_REGISTRY[model_name]
-        
+
         # 智慧推斷供應商與前綴
-        if "gemini" in model_name.lower() or "gemma" in model_name.lower() or model_name in ("antigravity", "deep-research-pro-preview", "computer-use-preview"):
+        lower_name = model_name.lower()
+        if "gemini" in lower_name or "gemma" in lower_name or model_name in ("antigravity", "deep-research-pro-preview", "computer-use-preview"):
             return {
                 "litellm_model": f"gemini/{model_name}" if not model_name.startswith("gemini/") else model_name,
                 "provider": "gemini",
                 "context_window": 1048576,
                 "max_output_tokens": 8192,
             }
-        elif "claude" in model_name.lower():
+        elif "claude" in lower_name:
             return {
                 "litellm_model": f"anthropic/{model_name}" if not model_name.startswith("anthropic/") else model_name,
                 "provider": "anthropic",
                 "context_window": 200000,
+                "max_output_tokens": 8192,
+            }
+
+        # 已帶有明確 LiteLLM 供應商前綴 (例如 ollama/llama3、openai/qwen2.5、vllm/...)
+        if "/" in model_name:
+            prefix = model_name.split("/", 1)[0].lower()
+            return {
+                "litellm_model": model_name,
+                "provider": prefix,
+                "context_window": 131072,
+                "max_output_tokens": 8192,
+            }
+
+        # 若指定了自架 API 位置 (base_url)，預設採 OpenAI 相容協議 (openai/<model>)
+        if base_url:
+            return {
+                "litellm_model": f"openai/{model_name}",
+                "provider": "openai",
+                "context_window": 131072,
                 "max_output_tokens": 8192,
             }
 
@@ -286,7 +306,7 @@ class LLMService:
         """
         統一串流調度
         """
-        info = self.get_model_info(model_name)
+        info = self.get_model_info(model_name, base_url=base_url)
         target_model = info["litellm_model"]
 
         # 雙重防禦：確保傳入 litellm 的 model 一定包含供應商前綴 (避免拋出 LLM Provider NOT provided)
@@ -296,6 +316,8 @@ class LLMService:
                 target_model = f"gemini/{target_model}"
             elif "claude" in lower_target:
                 target_model = f"anthropic/{target_model}"
+            elif base_url:
+                target_model = f"openai/{target_model}"
 
         # 檢查當前執行模式
         if settings.LLM_MODE == "mock":
