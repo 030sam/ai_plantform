@@ -25,6 +25,7 @@ def to_key_response(key_obj) -> KeyResponse:
         key_last4=key_obj.key_last4,
         base_url=key_obj.base_url,
         billing_mode=key_obj.billing_mode,
+        allow_unknown_price=bool(getattr(key_obj, "allow_unknown_price", False)),
         limits=limits,
         is_deleted=key_obj.deleted_at is not None,
         deleted_at=key_obj.deleted_at,
@@ -66,7 +67,8 @@ async def create_key(
         soft_limit_tokens=req.soft_limit_tokens,
         hard_limit_tokens=req.hard_limit_tokens,
         soft_limit_usd=req.soft_limit_usd,
-        hard_limit_usd=req.hard_limit_usd
+        hard_limit_usd=req.hard_limit_usd,
+        allow_unknown_price=req.allow_unknown_price,
     )
     return to_key_response(new_key)
 
@@ -87,7 +89,8 @@ async def update_key(
         soft_limit_tokens=req.soft_limit_tokens,
         hard_limit_tokens=req.hard_limit_tokens,
         soft_limit_usd=req.soft_limit_usd,
-        hard_limit_usd=req.hard_limit_usd
+        hard_limit_usd=req.hard_limit_usd,
+        allow_unknown_price=req.allow_unknown_price,
     )
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該金鑰或金鑰已刪除")

@@ -22,7 +22,8 @@
 | `docs/guides/windows-launcher-spec.md` | `start.bat` 一鍵啟動規格 | 實作規格 |
 | `docs/guides/manual-verification.md` | 使用者選做的手動驗證清單 | 選做 |
 | `docs/guides/limits-reference-update.md` | 額度參考檔的結構、顯示規則與更新流程 | 實作規格 |
-| `config/provider_limits.reference.json` | 額度參考資料檔（RPM/TPM/RPD 與層級資訊） | 資料檔，定期更新 |
+| `config/provider_limits.reference.json`（主檔於 `AI_platform/config/`） | 額度參考資料檔（RPM/TPM/RPD 與層級資訊） | 資料檔，定期更新 |
+| `docs/07-remediation-tasks.md` | 第一階段驗收缺口修正任務單（P1-25 ~ P1-32） | 修正任務 |
 | `docs/DECISIONS.md` | 決策紀錄（由你在開發中持續追加） | 活文件 |
 
 > ⚠️ 使用者需先把原始規劃書放到 `docs/00-system-plan.md`。若檔案不存在，請先向使用者索取，**不要憑印象重建**。

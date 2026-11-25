@@ -4,15 +4,26 @@ from app.services.fake_provider import FakeProviderError
 
 
 def test_classify_fake_provider_error():
-    # 測試 FakeProviderError
+    # T-11 / P1-27: 無真實計數時不應回傳編造的 local_estimate 或 suspected_windows
     err = FakeProviderError("Resource exhausted", status_code=429, error_code="RATE_LIMITED", retry_after=30)
     result = classify_chat_error(err, model_name="gemini-2.5-flash", api_key_alias="MyKey")
     assert result["code"] == "RATE_LIMITED"
     assert result["http_status"] == 429
     assert result["retry_after_seconds"] == 30
     assert result["provider"] == "gemini"
-    assert result["suspected_windows"] == ["rpd"]
-    assert result["local_estimate"] is not None
+    assert result["suspected_windows"] == []
+    assert result["local_estimate"] is None
+
+    # 帶入 rate_limiter 真實本機計數時應如實呈現
+    result_real = classify_chat_error(
+        err,
+        model_name="gemini-2.5-flash",
+        api_key_alias="MyKey",
+        local_estimate={"rpm": 5, "tpm": 4200, "rpd": 19},
+        suspected_windows=["rpm"],
+    )
+    assert result_real["local_estimate"] == {"rpm": 5, "tpm": 4200, "rpd": 19}
+    assert result_real["suspected_windows"] == ["rpm"]
 
 
 def test_classify_auth_failed_and_secret_masking():
@@ -75,3 +86,16 @@ def test_classify_bad_request_error():
     result = classify_chat_error(bad_err, model_name="gemini-3.6-flash", api_key_alias="MyKey")
     assert result["code"] == "INVALID_REQUEST"
     assert result["http_status"] == 400
+
+
+def test_classify_masks_custom_base_url():
+    """P1-32: 錯誤訊息中若含自架 base_url，須遮罩不外洩。"""
+    err = Exception("Failed connecting to http://192.168.1.99:1235/v1/chat/completions")
+    result = classify_chat_error(
+        err,
+        model_name="google/gemma-4-e2b",
+        api_key_alias="自架 API",
+        base_url="http://192.168.1.99:1235/v1",
+    )
+    assert "http://192.168.1.99:1235/v1" not in result["upstream_message"]
+    assert "[MASKED_URL]" in result["upstream_message"]

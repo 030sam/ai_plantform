@@ -1,6 +1,10 @@
-import { describe, it, expect } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { mount, flushPromises } from '@vue/test-utils';
 import ModelSelectorWidget from '../ModelSelectorWidget.vue';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('ModelSelectorWidget.vue (自架 API 位置)', () => {
   it('可在「自架 API」分頁輸入自架 API 位置與模型名稱並套用回傳', async () => {
@@ -45,5 +49,49 @@ describe('ModelSelectorWidget.vue (自架 API 位置)', () => {
 
     expect(wrapper.find('.custom-form-error').text()).toContain('請輸入自架 API 位置');
     expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  });
+
+  it('可透過搜尋按鈕取得自架來源模型清單並點擊選填', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        base_url: 'http://localhost:1235/v1',
+        models: [
+          { id: 'google/gemma-4-e2b', status: 'running', model_type: 'llm' },
+          { id: 'google/gemma-4-12b-qat', status: 'available', model_type: 'llm' },
+        ],
+      }),
+    } as Response);
+
+    const wrapper = mount(ModelSelectorWidget, {
+      props: {
+        modelValue: 'gemini-2.5-flash',
+        baseUrl: '',
+      },
+    });
+
+    await wrapper.find('.floating-trigger-btn').trigger('click');
+    await wrapper.find('[data-tab="custom"]').trigger('click');
+    await wrapper.find('#custom-api-base-url').setValue('http://localhost:1235/v1');
+
+    await wrapper.find('[data-testid="discover-models-btn"]').trigger('click');
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/models/discover',
+      expect.objectContaining({ method: 'POST' })
+    );
+
+    const options = wrapper.findAll('.discovered-model-option');
+    expect(options).toHaveLength(2);
+    expect(options[0].text()).toContain('google/gemma-4-e2b');
+    expect(options[0].text()).toContain('運作中');
+
+    await options[1].trigger('click');
+    expect((wrapper.find('#custom-model-id').element as HTMLInputElement).value).toBe('google/gemma-4-12b-qat');
+
+    await wrapper.find('.apply-custom-btn').trigger('click');
+    expect(wrapper.emitted('update:baseUrl')).toEqual([['http://localhost:1235/v1']]);
+    expect(wrapper.emitted('update:modelValue')).toEqual([['google/gemma-4-12b-qat']]);
   });
 });

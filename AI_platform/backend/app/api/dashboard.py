@@ -131,21 +131,27 @@ async def get_dashboard_limits(
                 } for e in errors
             ]
 
-            # 針對付費 Key，計算使用量視圖 (T-20, §6.7)
+            # 針對付費 Key，計算使用量視圖 (T-20, §6.7, P1-26 支援 NULL 未知價格)
             usage_data = None
             if billing_mode == "paid":
-                # 累計 Token 與 USD
+                # 累計 Token 與 USD，並檢查是否有查無單價的請求 (estimated_cost IS NULL)
                 stmt_usage_sum = select(
                     func.coalesce(func.sum(UsageLog.total_tokens), 0),
-                    func.coalesce(func.sum(UsageLog.estimated_cost), 0.0)
+                    func.sum(UsageLog.estimated_cost),
+                    func.count(UsageLog.id).filter(
+                        UsageLog.estimated_cost.is_(None),
+                        UsageLog.total_tokens > 0,
+                    ),
                 ).where(
                     UsageLog.api_key_id == key_obj.id,
                     UsageLog.model == model
                 )
                 res_usage = await db.execute(stmt_usage_sum)
                 sum_row = res_usage.first()
-                tot_tokens = int(sum_row[0]) if sum_row else 0
-                tot_usd = float(sum_row[1]) if sum_row else 0.0
+                tot_tokens = int(sum_row[0]) if (sum_row and len(sum_row) > 0) else 0
+                tot_usd_raw = sum_row[1] if (sum_row and len(sum_row) > 1) else None
+                unknown_cost_count = int(sum_row[2]) if (sum_row and len(sum_row) > 2 and sum_row[2] is not None) else 0
+                tot_usd = float(tot_usd_raw) if tot_usd_raw is not None else None
 
                 # 最近 10 分鐘支出 (Gemini Tier 限額對照)
                 stmt_10m = select(
@@ -158,19 +164,20 @@ async def get_dashboard_limits(
                 res_10m = await db.execute(stmt_10m)
                 spend_10min = float(res_10m.scalar_one() or 0.0)
 
-                # 查詢該 tier 的 10 分鐘限制 (例如 Tier 1 為 $10)
+                # 查詢該 tier 的 10 分鐘限制
                 tier_info = p_facts.get("tiers", {}).get(current_tier, {})
                 spend_limit_10min = tier_info.get("spend_limit_per_10min_usd")
 
                 # 計算軟/硬上限進度
                 soft_usd = float(key_obj.soft_limit_usd) if key_obj.soft_limit_usd is not None else None
                 hard_usd = float(key_obj.hard_limit_usd) if key_obj.hard_limit_usd is not None else None
-                soft_progress = round(tot_usd / soft_usd, 4) if (soft_usd and soft_usd > 0) else None
-                hard_progress = round(tot_usd / hard_usd, 4) if (hard_usd and hard_usd > 0) else None
+                soft_progress = round((tot_usd or 0.0) / soft_usd, 4) if (soft_usd and soft_usd > 0) else None
+                hard_progress = round((tot_usd or 0.0) / hard_usd, 4) if (hard_usd and hard_usd > 0) else None
 
                 usage_data = {
                     "tokens": tot_tokens,
-                    "usd": round(tot_usd, 4),
+                    "usd": round(tot_usd, 4) if tot_usd is not None else None,
+                    "has_unknown_cost": unknown_cost_count > 0,
                     "is_estimated": True,
                     "spend_10min_usd": round(spend_10min, 4),
                     "spend_limit_10min_usd": spend_limit_10min,

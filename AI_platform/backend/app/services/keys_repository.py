@@ -51,6 +51,7 @@ class KeysRepository:
         hard_limit_tokens: Optional[int] = None,
         soft_limit_usd: Optional[float] = None,
         hard_limit_usd: Optional[float] = None,
+        allow_unknown_price: bool = False,
     ) -> APIKey:
         crypto = get_crypto_service()
         encrypted = crypto.encrypt(plain_key)
@@ -66,7 +67,8 @@ class KeysRepository:
             soft_limit_tokens=soft_limit_tokens,
             hard_limit_tokens=hard_limit_tokens,
             soft_limit_usd=soft_limit_usd,
-            hard_limit_usd=hard_limit_usd
+            hard_limit_usd=hard_limit_usd,
+            allow_unknown_price=allow_unknown_price,
         )
         self.db.add(key_obj)
         await self.db.commit()
@@ -84,6 +86,7 @@ class KeysRepository:
         hard_limit_tokens: Optional[int] = None,
         soft_limit_usd: Optional[float] = None,
         hard_limit_usd: Optional[float] = None,
+        allow_unknown_price: Optional[bool] = None,
     ) -> Optional[APIKey]:
         key_obj = await self.get_by_id(key_id, include_deleted=False)
         if not key_obj:
@@ -107,6 +110,8 @@ class KeysRepository:
             key_obj.soft_limit_usd = soft_limit_usd
         if hard_limit_usd is not None:
             key_obj.hard_limit_usd = hard_limit_usd
+        if allow_unknown_price is not None:
+            key_obj.allow_unknown_price = allow_unknown_price
 
         key_obj.updated_at = datetime.datetime.now(datetime.timezone.utc)
         await self.db.commit()

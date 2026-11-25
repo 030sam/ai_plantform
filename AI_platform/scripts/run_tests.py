@@ -109,7 +109,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return max(0.01, deadline - time.monotonic())
 
     if args.all:
-        print(f"[全量測試模式] 上限 {args.timeout:g}s (5 分鐘)")
+        print(f"[全量測試模式] 執行全部後端與前端測試（上限 {args.timeout:g}s / 5 分鐘）")
         rc_be = run_command_with_timeout(
             [python_exe, "-m", "pytest", "--all-tests", f"--test-timeout={args.timeout}"],
             cwd=BACKEND_DIR,
@@ -136,7 +136,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print("[相關測試模式] 未偵測到任何變更檔案，無需執行測試。")
         return 0
 
-    print(f"[相關測試模式] 變更來源={source_label}，共 {len(changed_files)} 個檔案：")
+    print(f"[局部相關測試模式（PO 已決定預設）] 變更來源={source_label}，共 {len(changed_files)} 個檔案：")
     for f in changed_files:
         print(f"  - {f}")
 

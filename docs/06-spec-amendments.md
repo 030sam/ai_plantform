@@ -15,6 +15,7 @@
 | D | 二 技術架構、五.2 備份策略 | 新增 Windows 一鍵啟動層；備份改為 Windows 做法 | Q10、Q11 | 待 PO 套用 |
 | E | 四.3 實測優先、七 測試與驗收 | 禁止真實呼叫 → 以 Mock 驗收，實測改為「使用者手動驗證」 | Q16 | 待 PO 套用 |
 | F | 三 第一階段、四.1 `chat_modes` | 指定模型：Gemini 3.5 Flash-Lite、Claude Sonnet 5.5 | Q1 | 待 PO 套用 |
+| G | 三 功能範圍、五.1 威脅模型、UI 介面 | 自架／LM Studio OpenAI 相容端點、模型探索 API、深淺色主題與側邊欄選單 | D-016 / P1-32 | 已核准（2026-11-25） |
 
 ---
 
@@ -203,3 +204,24 @@ LiteLLM 會用「公開定價」計算費用，即使該請求實際落在免費
 - 第一階段主力：Gemini 3.5 Flash-Lite（`gemini-3.5-flash-lite`）；第二供應商：Anthropic Claude Sonnet 5.5（`claude-sonnet-5-5`）。
 - 模型名稱放在 `chat_modes` 與設定中，不寫死於程式碼。
 - 規劃書第三節「先以 Gemini 為主力供應商」可補註具體模型。
+
+---
+
+## G. 自架端點與模型探索、介面增強（D-016 / P1-32，PO 2026-11-25 核准納入功能區）
+
+1. **自架 API 端點 (`base_url`) 與 OpenAI 相容路由**
+   - 支援使用者於「快速選擇 AI 模型 → 🖥️ 自架 API」或金鑰管理頁設定自訂 `base_url`（如 LM Studio `http://localhost:1235/v1`、Ollama `http://127.0.0.1:11434/v1`、vLLM `http://127.0.0.1:8000/v1`）。
+   - `LLMService.get_model_info(model_name, base_url=...)` 於指定非 Google / Anthropic 官方網域之 `base_url` 時，優先以 `openai/` 協議前綴派送（完整相容含組織斜線前綴之模型名稱如 `google/gemma-4-e2b`），除非明確指定其他 LiteLLM 供應商前綴（如 `ollama/`）。
+   - 對話送出自架端點請求時，前端僅附帶同為 `custom`/`openai`（或帶有 `base_url`）之金鑰；否則送出 `api_key_id: null`，避免誤扣或汙染雲端 API Key 配額紀錄。
+
+2. **運作模型探索 API (`POST /api/models/discover`)**
+   - 前端提供「🔍 搜尋模型」按鈕，透過後端代理查詢目標來源的 LM Studio (`/api/v0/models`)、Ollama (`/api/ps`、`/api/tags`) 與 OpenAI (`/v1/models`) 端點，顯示目前運作中（`running`）與可用（`available`）模型供點選填入。
+
+3. **安全與測試邊界（遵循規範 #6、#14）**
+   - `LLM_MODE=mock` 時，`POST /api/models/discover` 與 `LLMService.stream_chat` **不得**發出任何外部或本機端點真實網路連線；自動化測試全面使用 Mock 並維持外網封鎖。
+   - 前端偵測使用者輸入的 `base_url` 若非本機位址（`localhost`、`127.0.0.1`、`::1`），須於介面明確顯示警告，提醒資料與憑證將傳送至外部主機。
+   - 後端錯誤訊息與日誌一律對金鑰明文與自架 `base_url` 進行遮罩（`[MASKED_KEY]`、`[MASKED_URL]`）。
+
+4. **介面增強（已實作功能補登）**
+   - 深淺色雙主題切換（`useTheme.ts`、`theme.css`）。
+   - 側邊欄對話紀錄漢堡選單（釘選 `conversations.is_pinned`、重新命名標籤、刪除確認）與首頁引導排版。

@@ -378,10 +378,13 @@ mysql --version
 ```
 若 `mysql` 找不到指令，只要告訴我 MySQL 的安裝資料夾即可（引導文件會說明如何處理）。
 
-**目前狀態**：部分回覆。**MySQL：26.10**（2026-11-24 記錄）。這是 Oracle 新的「年.月」版本格式的 **Innovation 版**（非 LTS），`VERSION()` 仍為三段式如 `26.10.0`。Windows、Python、Node、npm 版本尚未回報。
-**更簡單的做法**：執行 `start.bat --check`，把畫面印出的版本資訊貼過來，不用手動輸入五個指令。
+**目前狀態（2026-11-25 依驗收紀錄補齊）**：已確認（`reports/acceptance-phase-1.md`）：
+- 作業系統：Windows 10 / 11 64-bit
+- Python：`3.10.11`
+- Node.js / npm：`v25.5.0` / `npm 11.8.0`
+- MySQL：`26.10.0`（Innovation 版）
 
-**PO 回覆**：MySQL 26.10；其餘 ＿＿＿＿＿＿＿＿
+**PO 回覆**：已確認上述版本（MySQL 26.10.0 / Python 3.10.11 / Node v25.5.0 / npm 11.8.0）
 
 ---
 

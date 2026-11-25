@@ -1,5 +1,5 @@
 import datetime
-from sqlalchemy import Integer, String, Text, Numeric, DateTime, Computed, Index
+from sqlalchemy import Boolean, Integer, String, Text, Numeric, DateTime, Computed, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
@@ -35,6 +35,7 @@ class APIKey(Base):
     hard_limit_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     soft_limit_usd: Mapped[float | None] = mapped_column(Numeric(10, 4), nullable=True)
     hard_limit_usd: Mapped[float | None] = mapped_column(Numeric(10, 4), nullable=True)
+    allow_unknown_price: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True),

@@ -20,7 +20,8 @@ interface LimitWindow {
 
 interface PaidUsage {
   tokens: number;
-  usd: number;
+  usd: number | null;
+  has_unknown_cost?: boolean;
   is_estimated: boolean;
   spend_10min_usd: number;
   spend_limit_10min_usd: number | null;
@@ -483,8 +484,15 @@ function getSourceLabel(w: LimitWindow): string {
             <!-- 累積估算費用 -->
             <div class="usage-metric-card">
               <span class="um-label">累計估算費用</span>
-              <span class="um-value cost">${{ card.usage?.usd ?? '0.00' }}</span>
-              <span class="um-sub">依公開定價估算</span>
+              <span class="um-value cost">
+                <template v-if="card.usage?.usd === null || card.usage?.usd === undefined">
+                  價格未知
+                </template>
+                <template v-else>
+                  ${{ card.usage.usd }}{{ card.usage.has_unknown_cost ? ' (部分未知)' : '' }}
+                </template>
+              </span>
+              <span class="um-sub">依單價表估算</span>
             </div>
 
             <!-- 10 分鐘支出 (Gemini Tier 限額) -->

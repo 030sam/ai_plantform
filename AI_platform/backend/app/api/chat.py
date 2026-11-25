@@ -16,6 +16,7 @@ from app.models.api_keys import APIKey
 from app.services.keys_repository import KeysRepository
 from app.services.llm import LLMService
 from app.services.usage import UsageService
+from app.services.quota import check_key_quota
 from app.services.fake_provider import FakeProviderError
 
 logger = logging.getLogger("app.api.chat")
@@ -27,18 +28,22 @@ def classify_chat_error(
     model_name: str,
     api_key_alias: str,
     decrypted_key: str = "",
-    base_url: Optional[str] = None
+    base_url: Optional[str] = None,
+    local_estimate: Optional[Dict[str, int]] = None,
+    suspected_windows: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     依 06-spec-amendments.md §B.4.1 與 04-api-contract.md 6.4:
     把上游或系統例外分類為：
     RATE_LIMITED, QUOTA_EXHAUSTED, AUTH_FAILED, MODEL_NOT_FOUND, TIMEOUT, NETWORK_ERROR, SERVER_ERROR, UNKNOWN
-    並遮罩金鑰與長度截斷，解析 retry_after_seconds。
+    並遮罩金鑰與自架位址、長度截斷、解析 retry_after_seconds。
     """
     raw_msg = str(e)
     masked_msg = raw_msg
     if decrypted_key and len(decrypted_key) >= 6:
         masked_msg = masked_msg.replace(decrypted_key, "[MASKED_KEY]")
+    if base_url and base_url.strip():
+        masked_msg = masked_msg.replace(base_url.strip(), "[MASKED_URL]")
     masked_msg = CryptoService.mask_secrets_in_text(masked_msg)
     # 截斷過長錯誤字串（上限 500 字）
     if len(masked_msg) > 500:
@@ -50,8 +55,8 @@ def classify_chat_error(
     retry_after_seconds: Optional[int] = None
     code: str = "UNKNOWN"
     user_message: str = "處理請求時發生未預期的錯誤"
-    suspected_windows: Optional[List[str]] = None
-    local_estimate: Optional[Dict[str, int]] = None
+    resolved_suspected: Optional[List[str]] = list(suspected_windows) if suspected_windows is not None else None
+    resolved_estimate: Optional[Dict[str, int]] = dict(local_estimate) if local_estimate is not None else None
 
     if isinstance(e, FakeProviderError):
         http_status = e.status_code
@@ -129,12 +134,12 @@ def classify_chat_error(
     # 給使用者看的簡短說明 (繁體中文)
     if code == "RATE_LIMITED":
         user_message = "請求過於頻繁（達到 Rate Limit），請稍後再試"
-        suspected_windows = ["rpd"]
-        local_estimate = {"rpm": 1, "tpm": 100, "rpd": 1}
+        if resolved_suspected is None:
+            resolved_suspected = []
     elif code == "QUOTA_EXHAUSTED":
         user_message = "額度已用罄（Quota Exhausted），請至供應商控制台確認額度"
-        suspected_windows = ["rpd"]
-        local_estimate = {"rpm": 1, "tpm": 100, "rpd": 1}
+        if resolved_suspected is None:
+            resolved_suspected = []
     elif code == "AUTH_FAILED":
         user_message = "金鑰無效或身分驗證失敗，請檢查 API Key 是否正確"
     elif code == "MODEL_NOT_FOUND":
@@ -159,8 +164,8 @@ def classify_chat_error(
         "message": user_message,
         "upstream_message": masked_msg,
         "retry_after_seconds": retry_after_seconds,
-        "suspected_windows": suspected_windows,
-        "local_estimate": local_estimate,
+        "suspected_windows": resolved_suspected,
+        "local_estimate": resolved_estimate,
         "details": {}
     }
 
@@ -216,7 +221,30 @@ async def chat_stream(
             detail={"error": {"code": "KEY_UNUSABLE", "message": "請先選擇可用 API Key，或設定自架 API 位置"}}
         )
 
-    # 3. 解密金鑰（若為無金鑰之本機自架服務，帶入預設佔位字串）
+    # 3. 送上游前檢查付費 Key 軟／硬上限與未知單價防呆 (P1-25)
+    quota_res = await check_key_quota(db, key_obj, req_body.model)
+    if quota_res["blocked"]:
+        err_provider = LLMService().get_model_info(req_body.model, base_url=effective_base_url).get("provider", "unknown")
+        raise HTTPException(
+            status_code=quota_res.get("http_status", 403),
+            detail={
+                "error": {
+                    "code": quota_res["code"],
+                    "http_status": quota_res.get("http_status", 403),
+                    "provider": err_provider,
+                    "model": req_body.model,
+                    "api_key_alias": key_obj.alias if key_obj else "自架 API",
+                    "message": quota_res["message"],
+                    "upstream_message": None,
+                    "retry_after_seconds": None,
+                    "suspected_windows": [],
+                    "local_estimate": None,
+                    "details": quota_res.get("details", {}),
+                }
+            },
+        )
+
+    # 4. 解密金鑰（若為無金鑰之本機自架服務，帶入預設佔位字串）
     if key_obj is not None:
         crypto = get_crypto_service()
         try:
@@ -288,6 +316,10 @@ async def chat_stream(
             "assistant_message_id": asst_msg_id
         })
 
+        # 若觸及付費軟上限，於 meta 之後發出 SSE warning 事件 (契約 §6.5, P1-25)
+        for warning_evt in quota_res.get("warnings", []):
+            yield sse_format("warning", warning_evt)
+
         llm_service = LLMService()
 
         try:
@@ -331,12 +363,47 @@ async def chat_stream(
 
         except Exception as e:
             is_failed = True
+            real_estimate: Optional[Dict[str, int]] = None
+            real_suspected: Optional[List[str]] = None
+            if api_key_id_val is not None:
+                try:
+                    from app.services.rate_limiter import RateLimiterService
+                    from app.services.limit_reference import LimitReferenceService
+                    async with AsyncSessionLocal() as err_session:
+                        err_provider = llm_service.get_model_info(model_name, base_url=effective_base_url).get("provider", "unknown")
+                        ref_svc = LimitReferenceService()
+                        default_tier = "free" if api_key_billing == "free" else "tier1"
+                        ref_info = ref_svc.get_model_limit(err_provider, model_name, tier=default_tier)
+                        limits_res = await RateLimiterService(err_session).calculate_limits(
+                            api_key_id=api_key_id_val,
+                            model=model_name,
+                            ref_model_info=ref_info,
+                        )
+                        real_estimate = {
+                            "rpm": limits_res["rpm"]["used"],
+                            "tpm": limits_res["tpm"]["used"],
+                            "rpd": limits_res["rpd"]["used"],
+                        }
+                        # 僅當本機計數已達使用者設定或 verified 參考值上限時才填入 suspected_windows (P1-27)
+                        real_suspected = [
+                            dim
+                            for dim in ("rpm", "tpm", "rpd")
+                            if limits_res[dim]["source"] in ("user", "reference_verified")
+                            and limits_res[dim]["limit"] is not None
+                            and limits_res[dim]["used"] >= limits_res[dim]["limit"]
+                        ]
+                except Exception:
+                    real_estimate = None
+                    real_suspected = None
+
             error_info = classify_chat_error(
                 e=e,
                 model_name=model_name,
                 api_key_alias=api_key_alias,
                 decrypted_key=decrypted_key,
-                base_url=effective_base_url
+                base_url=effective_base_url,
+                local_estimate=real_estimate,
+                suspected_windows=real_suspected,
             )
             failed_error_info = error_info
             yield sse_format("error", {"error": error_info})

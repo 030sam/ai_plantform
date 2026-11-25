@@ -2,6 +2,7 @@ import pytest
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from app.core.database import Base
 from app.models.api_keys import APIKey
+from app.models.model_pricing import ModelPricing
 from app.services.usage import UsageService
 
 
@@ -57,7 +58,7 @@ async def test_usage_logging_free_vs_paid(test_session: AsyncSession):
     assert log1.total_tokens == 800
     assert log1.is_estimated is False
 
-    # 2. 付費 Key
+    # 2. 付費 Key（先確認無單價時為 NULL，設定單價後正確計算）
     paid_key = APIKey(
         alias="付費測試",
         provider="anthropic",
@@ -68,6 +69,27 @@ async def test_usage_logging_free_vs_paid(test_session: AsyncSession):
     await test_session.commit()
     await test_session.refresh(paid_key)
 
+    log_no_price = await usage_svc.record_usage(
+        api_key=paid_key,
+        model="claude-sonnet-5-5",
+        input_tokens=1000,
+        output_tokens=1000,
+        is_estimated=True,
+        status="aborted"
+    )
+    assert log_no_price.estimated_cost is None
+    assert log_no_price.status == "aborted"
+    assert log_no_price.is_estimated is True
+
+    test_session.add(ModelPricing(
+        provider="anthropic",
+        model="claude-sonnet-5-5",
+        input_price_per_m=2.0,
+        output_price_per_m=8.0,
+        source_note="usage logging 測試單價",
+    ))
+    await test_session.commit()
+
     log2 = await usage_svc.record_usage(
         api_key=paid_key,
         model="claude-sonnet-5-5",
@@ -76,7 +98,5 @@ async def test_usage_logging_free_vs_paid(test_session: AsyncSession):
         is_estimated=True,
         status="aborted"
     )
-    # 預估費用應大於 0
-    assert log2.estimated_cost > 0.0
-    assert log2.status == "aborted"
-    assert log2.is_estimated is True
+    # 補齊單價後預估費用大於 0
+    assert float(log2.estimated_cost) > 0.0

@@ -6,7 +6,7 @@ from app.core.database import Base
 
 class ModelPricing(Base):
     """
-    模型價格表 (LiteLLM 查無價格時之本機備援)
+    模型價格表 (P1-26：使用者依官方定價表手動填入)
     """
     __tablename__ = "model_pricing"
 
@@ -15,6 +15,7 @@ class ModelPricing(Base):
     model: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     input_price_per_m: Mapped[float] = mapped_column(Numeric(10, 4), nullable=False)
     output_price_per_m: Mapped[float] = mapped_column(Numeric(10, 4), nullable=False)
+    source_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     updated_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True),

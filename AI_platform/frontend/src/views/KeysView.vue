@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 
 interface APIKeyItem {
   id: number;
@@ -8,12 +8,30 @@ interface APIKeyItem {
   key_last4: string;
   base_url?: string | null;
   billing_mode: string;
+  allow_unknown_price?: boolean;
+  limits?: {
+    soft_tokens?: number | null;
+    hard_tokens?: number | null;
+    soft_usd?: number | null;
+    hard_usd?: number | null;
+  };
   is_deleted: boolean;
   data_policy_notice?: string;
   created_at: string;
 }
 
+interface PricingItem {
+  id: number;
+  provider: string;
+  model: string;
+  input_price_per_m: number;
+  output_price_per_m: number;
+  source_note?: string | null;
+  updated_at: string;
+}
+
 const keys = ref<APIKeyItem[]>([]);
+const pricingList = ref<PricingItem[]>([]);
 const loading = ref(true);
 const showAddModal = ref(false);
 const testResult = ref<{ id: number; message: string; ok: boolean } | null>(null);
@@ -24,7 +42,32 @@ const newProvider = ref('gemini');
 const newKey = ref('');
 const newBaseUrl = ref('');
 const newBillingMode = ref('free');
+const newSoftLimitTokens = ref<string>('');
+const newHardLimitTokens = ref<string>('');
+const newSoftLimitUsd = ref<string>('');
+const newHardLimitUsd = ref<string>('');
+const newAllowUnknownPrice = ref(false);
 const formError = ref('');
+
+// 單價設定輸入 (P1-26)
+const priceProvider = ref('anthropic');
+const priceModel = ref('');
+const priceInputPerM = ref<string>('');
+const priceOutputPerM = ref<string>('');
+const priceSourceNote = ref('');
+const priceFormError = ref('');
+
+const isNonLocalNewBaseUrl = computed(() => {
+  const raw = newBaseUrl.value.trim();
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    return host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '[::1]';
+  } catch {
+    return false;
+  }
+});
 
 // 軟刪除確認
 const deletingKey = ref<APIKeyItem | null>(null);
@@ -32,15 +75,35 @@ const deletingKey = ref<APIKeyItem | null>(null);
 async function loadKeys() {
   loading.value = true;
   try {
-    const res = await fetch('/api/keys');
-    if (res.ok) {
-      keys.value = await res.json();
+    const [resKeys, resPricing] = await Promise.all([
+      fetch('/api/keys'),
+      fetch('/api/pricing'),
+    ]);
+    if (resKeys.ok) {
+      keys.value = await resKeys.json();
+    }
+    if (resPricing.ok) {
+      pricingList.value = await resPricing.json();
     }
   } catch (err) {
-    console.error('載入金鑰失敗:', err);
+    console.error('載入金鑰或單價表失敗:', err);
   } finally {
     loading.value = false;
   }
+}
+
+function parseOptionalInt(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
+}
+
+function parseOptionalFloat(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
 async function addKey() {
@@ -51,6 +114,7 @@ async function addKey() {
   }
 
   try {
+    const isPaid = newBillingMode.value === 'paid';
     const res = await fetch('/api/keys', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -60,6 +124,11 @@ async function addKey() {
         api_key: newKey.value.trim(),
         base_url: newBaseUrl.value.trim() || null,
         billing_mode: newBillingMode.value,
+        soft_limit_tokens: isPaid ? parseOptionalInt(newSoftLimitTokens.value) : null,
+        hard_limit_tokens: isPaid ? parseOptionalInt(newHardLimitTokens.value) : null,
+        soft_limit_usd: isPaid ? parseOptionalFloat(newSoftLimitUsd.value) : null,
+        hard_limit_usd: isPaid ? parseOptionalFloat(newHardLimitUsd.value) : null,
+        allow_unknown_price: isPaid ? newAllowUnknownPrice.value : false,
       }),
     });
 
@@ -68,6 +137,11 @@ async function addKey() {
       newAlias.value = '';
       newKey.value = ''; // 依規範即刻清除記憶體明文
       newBaseUrl.value = '';
+      newSoftLimitTokens.value = '';
+      newHardLimitTokens.value = '';
+      newSoftLimitUsd.value = '';
+      newHardLimitUsd.value = '';
+      newAllowUnknownPrice.value = false;
       await loadKeys();
     } else {
       let msg = '新增失敗';
@@ -82,6 +156,67 @@ async function addKey() {
     }
   } catch (err: any) {
     formError.value = err.message || '連線錯誤';
+  }
+}
+
+async function toggleAllowUnknownPrice(key: APIKeyItem) {
+  try {
+    const res = await fetch(`/api/keys/${key.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allow_unknown_price: !key.allow_unknown_price }),
+    });
+    if (res.ok) {
+      await loadKeys();
+    }
+  } catch (err) {
+    console.error('更新允許未知單價設定失敗:', err);
+  }
+}
+
+async function savePricing() {
+  priceFormError.value = '';
+  const modelId = priceModel.value.trim();
+  const inPrice = Number(priceInputPerM.value);
+  const outPrice = Number(priceOutputPerM.value);
+  if (!modelId || !Number.isFinite(inPrice) || inPrice < 0 || !Number.isFinite(outPrice) || outPrice < 0) {
+    priceFormError.value = '請填入有效的模型 ID 與非負輸入／輸出單價（USD / 1M Tokens）';
+    return;
+  }
+  try {
+    const res = await fetch(`/api/pricing/${encodeURIComponent(modelId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: priceProvider.value,
+        input_price_per_m: inPrice,
+        output_price_per_m: outPrice,
+        source_note: priceSourceNote.value.trim() || null,
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      priceFormError.value = err?.detail || '儲存模型單價失敗';
+      return;
+    }
+    priceModel.value = '';
+    priceInputPerM.value = '';
+    priceOutputPerM.value = '';
+    priceSourceNote.value = '';
+    await loadKeys();
+  } catch (err: any) {
+    priceFormError.value = err?.message || '儲存單價連線錯誤';
+  }
+}
+
+async function removePricing(id: number) {
+  try {
+    const res = await fetch(`/api/pricing/${id}`, { method: 'DELETE' });
+    if (res.ok) {
+      await loadKeys();
+    }
+  } catch (err) {
+    console.error('刪除模型單價失敗:', err);
   }
 }
 
@@ -163,7 +298,24 @@ onMounted(loadKeys);
           <div class="key-meta">
             <span>末 4 碼：<code>...{{ k.key_last4 }}</code></span>
             <span v-if="k.base_url">自架位置：<code>{{ k.base_url }}</code></span>
+            <span v-if="k.billing_mode === 'paid' && k.limits?.hard_usd !== null && k.limits?.hard_usd !== undefined">
+              月硬上限：<code>${{ k.limits.hard_usd }}</code>
+            </span>
+            <span v-if="k.billing_mode === 'paid' && k.limits?.hard_tokens !== null && k.limits?.hard_tokens !== undefined">
+              Token 硬上限：<code>{{ k.limits.hard_tokens.toLocaleString() }}</code>
+            </span>
             <span>建立時間：{{ new Date(k.created_at).toLocaleDateString() }}</span>
+          </div>
+
+          <div v-if="k.billing_mode === 'paid'" class="paid-key-options">
+            <label class="inline-check-label">
+              <input
+                type="checkbox"
+                :checked="Boolean(k.allow_unknown_price)"
+                @change="toggleAllowUnknownPrice(k)"
+              />
+              <span>允許未知單價模型照常送出（關閉時遇無單價將防呆阻擋）</span>
+            </label>
           </div>
 
           <!-- Q22 免費層條款提示 (僅限 Google / Gemini 之免費層適用) -->
@@ -212,6 +364,9 @@ onMounted(loadKeys);
             type="url"
             placeholder="例如：http://127.0.0.1:11434/v1（使用官方雲端請留空）"
           />
+          <small v-if="isNonLocalNewBaseUrl" style="color: #fbbf24; display: block; margin-top: 4px;">
+            ⚠️ 注意：此為非本機外部位址，對話與金鑰憑證將送往該遠端伺服器。
+          </small>
         </div>
 
         <div class="form-group">
@@ -223,6 +378,29 @@ onMounted(loadKeys);
           <small v-if="newProvider === 'gemini' && newBillingMode === 'free'" style="color: #d97706; display: block; margin-top: 4px;">
             💡 依 Google 官方條款，Gemini 免費層內容可能被用於改善 Google 產品與服務。
           </small>
+        </div>
+
+        <div v-if="newBillingMode === 'paid'" class="paid-limits-grid">
+          <div class="form-group">
+            <label>月軟上限 Token（選填）：</label>
+            <input v-model="newSoftLimitTokens" type="number" min="0" placeholder="留空不設限" />
+          </div>
+          <div class="form-group">
+            <label>月硬上限 Token（選填）：</label>
+            <input v-model="newHardLimitTokens" type="number" min="0" placeholder="留空不設限" />
+          </div>
+          <div class="form-group">
+            <label>月軟上限 USD（選填）：</label>
+            <input v-model="newSoftLimitUsd" type="number" min="0" step="0.01" placeholder="例如 3" />
+          </div>
+          <div class="form-group">
+            <label>月硬上限 USD（選填）：</label>
+            <input v-model="newHardLimitUsd" type="number" min="0" step="0.01" placeholder="例如 5" />
+          </div>
+          <label class="inline-check-label full-span">
+            <input v-model="newAllowUnknownPrice" type="checkbox" />
+            <span>允許未知單價模型照常送出（預設關閉，無單價時以 HTTP 403 PRICE_UNKNOWN 攔截）</span>
+          </label>
         </div>
 
         <div class="form-group">
@@ -252,6 +430,47 @@ onMounted(loadKeys);
         </div>
       </div>
     </div>
+
+    <!-- 模型單價設定區 (P1-26：使用者自行依官方定價頁輸入) -->
+    <section class="pricing-section">
+      <div class="pricing-header">
+        <div>
+          <h3>模型單價管理 (USD / 1M Tokens)</h3>
+          <p class="subtitle">
+            依官方定價頁由使用者手動維護；付費 Key 設有 USD 上限但模型查無單價時將啟動防呆阻擋。
+          </p>
+        </div>
+      </div>
+
+      <div v-if="priceFormError" class="form-error">{{ priceFormError }}</div>
+
+      <div class="pricing-form-row">
+        <select v-model="priceProvider">
+          <option value="anthropic">anthropic</option>
+          <option value="gemini">gemini</option>
+          <option value="openai">openai / custom</option>
+        </select>
+        <input v-model="priceModel" type="text" placeholder="模型 ID（例如 claude-sonnet-5-5）" />
+        <input v-model="priceInputPerM" type="number" min="0" step="0.001" placeholder="輸入 $/1M" />
+        <input v-model="priceOutputPerM" type="number" min="0" step="0.001" placeholder="輸出 $/1M" />
+        <input v-model="priceSourceNote" type="text" placeholder="來源備註（選填）" />
+        <button type="button" class="confirm-btn" @click="savePricing">儲存單價</button>
+      </div>
+
+      <div v-if="pricingList.length === 0" class="empty-pricing">
+        尚未設定自訂模型單價（查無單價的付費請求費用將記為 NULL / 價格未知）。
+      </div>
+      <div v-else class="pricing-table">
+        <div v-for="p in pricingList" :key="p.id" class="pricing-row">
+          <span class="provider-pill">{{ p.provider }}</span>
+          <code class="pricing-model">{{ p.model }}</code>
+          <span>In: ${{ p.input_price_per_m }}/1M</span>
+          <span>Out: ${{ p.output_price_per_m }}/1M</span>
+          <span class="pricing-note">{{ p.source_note || '未填來源' }}</span>
+          <button type="button" class="delete-btn" @click="removePricing(p.id)">刪除</button>
+        </div>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -575,5 +794,94 @@ onMounted(loadKeys);
   padding: 14px;
   border-radius: var(--radius-md);
   margin-bottom: 14px;
+}
+
+.paid-key-options {
+  margin-top: 8px;
+}
+
+.inline-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.paid-limits-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.paid-limits-grid .full-span {
+  grid-column: span 2;
+}
+
+.pricing-section {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pricing-header h3 {
+  font-size: 1.12rem;
+  font-weight: 700;
+  color: #f8fafc;
+  margin-bottom: 4px;
+}
+
+.pricing-form-row {
+  display: grid;
+  grid-template-columns: 120px 1.4fr 110px 110px 1.2fr auto;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.pricing-form-row input,
+.pricing-form-row select {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 23, 42, 0.7);
+  color: #f8fafc;
+  font-size: 0.82rem;
+}
+
+.empty-pricing {
+  font-size: 0.84rem;
+  color: var(--color-text-muted);
+  padding: 12px 0;
+}
+
+.pricing-table {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pricing-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.84rem;
+}
+
+.pricing-model {
+  font-weight: 600;
+  color: #93c5fd;
+}
+
+.pricing-note {
+  flex: 1;
+  color: var(--color-text-muted);
+  font-size: 0.78rem;
 }
 </style>

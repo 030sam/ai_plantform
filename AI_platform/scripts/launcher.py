@@ -105,10 +105,11 @@ def main():
     print("  [3] 資料庫連線檢查 (scripts\\check_db.py)")
     if not args.check:
         print("  [4] Python 虛擬環境檢查 (.venv)")
-        print("  [5] 後端依賴安裝 (pip install -r backend\\requirements.txt)")
-        print("  [6] 前端依賴安裝 (npm.cmd install)")
-        print("  [7] 啟動後端 API (http://127.0.0.1:8000)")
-        print("  [8] 啟動前端介面 (http://127.0.0.1:5173)")
+        print("  [5] 後端依賴安裝與檢查 (pip install & pip check)")
+        print("  [6] 資料庫結構遷移 (alembic upgrade head)")
+        print("  [7] 前端依賴安裝 (npm.cmd install)")
+        print("  [8] 啟動後端 API (http://127.0.0.1:8000)")
+        print("  [9] 啟動前端介面 (http://127.0.0.1:5173)")
     print("-" * 62)
 
     # 步驟 1: 環境檢查
@@ -164,8 +165,15 @@ def main():
     else:
         print("   [OK] 後端依賴無變更，跳過安裝。")
 
-    # 步驟 6: 前端依賴
-    print("\n[步驟 6] 檢查前端依賴")
+    # 步驟 6: Alembic 資料庫遷移 (P1-30)
+    print("\n[步驟 6] 執行資料庫遷移 (alembic upgrade head)")
+    ret_mig = subprocess.call([target_python, "scripts\\migrate_db.py"])
+    if ret_mig != 0:
+        print("[FAIL] 資料庫遷移未完成，啟動已停止。")
+        return ret_mig
+
+    # 步驟 7: 前端依賴
+    print("\n[步驟 7] 檢查前端依賴")
     pkg_file = BASE_DIR / "frontend" / "package.json"
     current_pkg_hash = get_file_hash(pkg_file)
     old_pkg_hash = FE_LOCK_HASH_FILE.read_text().strip() if FE_LOCK_HASH_FILE.exists() else ""

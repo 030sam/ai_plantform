@@ -133,14 +133,14 @@ class LimitReferenceService:
         依 (provider, model, tier) 查詢模型額度設定
         回傳格式例如:
         {
-            "model": "gemini-3.5-flash-lite",
+            "model": "<model-id>",
             "tier": "free",
-            "rpm": 15,
-            "tpm": 1000000,
-            "rpd": 1500,
+            "rpm": "<int | null>",
+            "tpm": "<int | null>",
+            "rpd": "<int | null>",
             "confidence": "verified" | "unverified" | "unknown",
             "source": "使用者於 AI Studio 查得",
-            "verified_at": "2026-11-24"
+            "verified_at": "YYYY-MM-DD"
         }
         """
         if not self.raw_data:

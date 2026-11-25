@@ -29,13 +29,25 @@ export async function fetchSSE(
   });
 
   if (!response.ok) {
-    let errorJson = null;
+    let errorJson: any = null;
     try {
       errorJson = await response.json();
     } catch {
       // ignore
     }
-    throw new Error(errorJson?.detail?.error?.message || errorJson?.detail || `HTTP ${response.status}`);
+    const structuredErr = errorJson?.detail?.error;
+    const msg = structuredErr
+      ? `[${structuredErr.code || `HTTP_${response.status}`}] ${structuredErr.message || '請求被拒絕'}`
+      : (errorJson?.detail || `HTTP ${response.status}`);
+    const err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg)) as Error & {
+      status?: number;
+      errorCode?: string;
+      errorDetail?: any;
+    };
+    err.status = response.status;
+    err.errorCode = structuredErr?.code;
+    err.errorDetail = structuredErr;
+    throw err;
   }
 
   const reader = response.body?.getReader();

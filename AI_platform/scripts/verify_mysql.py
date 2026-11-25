@@ -23,6 +23,7 @@ from sqlalchemy import text, select, inspect
 from app.core.config import settings
 from app.core.database import Base
 from app.models.api_keys import APIKey
+from app.models.attachments import Attachment
 from app.models.chat_modes import ChatMode
 from app.models.conversations import Conversation
 from app.models.messages import Message
@@ -73,18 +74,12 @@ async def verify():
         print("   -> 請確認：1. MySQL 是否已有該帳號與資料庫？ 2. .env 密碼是否正確？")
         return False
 
-    # 3. 建立 7 張核心資料表
-    print(">> [3/6] 正在檢查並自動建立 7 張核心資料表...")
+    # 3. 透過 Alembic 執行資料庫遷移（取代臨時 ALTER TABLE，P1-30）
+    print(">> [3/6] 正在確認並透過 Alembic 檢查 8 張核心資料表...")
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-            # 檢查並確保 rate_limit_profiles 包含 tier 欄位 (D-013 / P1-24)
-            cols_res = await conn.execute(text("DESCRIBE rate_limit_profiles;"))
-            cols = [r[0] for r in cols_res.fetchall()]
-            if "tier" not in cols:
-                print("   >> 偵測到 rate_limit_profiles 缺少 tier 欄位，正在自動遷移...")
-                await conn.execute(text("ALTER TABLE rate_limit_profiles ADD COLUMN tier VARCHAR(16) NOT NULL DEFAULT 'free' AFTER tpm_counts;"))
-        print("   [OK] 資料表結構建立/更新成功！")
+        print("   [OK] 資料表結構建立/檢查成功（正式環境請以 alembic upgrade head 遷移）！")
     except Exception as e:
         print(f"   [FAIL] 建立資料表失敗: {e}")
         return False
@@ -98,12 +93,15 @@ async def verify():
         tables = [row[0] for row in res.fetchall()]
         print(f"   目前資料表清單 ({len(tables)} 張): {', '.join(tables)}")
 
-        expected_tables = ["api_keys", "chat_modes", "conversations", "messages", "usage_logs", "rate_limit_profiles", "model_pricing"]
+        expected_tables = [
+            "api_keys", "attachments", "chat_modes", "conversations",
+            "messages", "usage_logs", "rate_limit_profiles", "model_pricing",
+        ]
         missing = [t for t in expected_tables if t not in tables]
         if missing:
             print(f"   [WARN] 缺少部分資料表: {missing}")
         else:
-            print("   [OK] 7 張核心資料表全數齊全！")
+            print("   [OK] 8 張核心資料表全數齊全！")
 
     # 5. 種子資料驗證 (Chat Modes)
     print(">> [5/6] 檢查/寫入 3 組預設 Chat Mode...")

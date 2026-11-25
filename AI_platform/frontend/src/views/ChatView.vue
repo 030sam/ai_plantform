@@ -122,10 +122,20 @@ function onModelQuickSelect(newModelId: string, newBaseUrl?: string) {
 const inputText = ref('');
 const isStreaming = ref(false);
 const errorBanner = ref('');
+const warningBanner = ref('');
 let abortController: AbortController | null = null;
 
 const { displayedText, appendChunk, flush, reset } = useThrottledStream(50);
 const messagesContainer = ref<HTMLElement | null>(null);
+
+const customEndpointKeyId = computed(() => {
+  const selectedKeyObj = keys.value.find(k => k.id === selectedKeyId.value);
+  if (!selectedKeyObj) return null;
+  if (['custom', 'openai'].includes(selectedKeyObj.provider.toLowerCase()) || Boolean(selectedKeyObj.base_url)) {
+    return selectedKeyObj.id;
+  }
+  return null;
+});
 
 const showEmptyState = computed(() => messages.value.length === 0 && !isStreaming.value);
 
@@ -285,6 +295,7 @@ async function sendMessage() {
   }
 
   errorBanner.value = '';
+  warningBanner.value = '';
   inputText.value = '';
   isStreaming.value = true;
   reset();
@@ -324,6 +335,9 @@ async function sendMessage() {
         onDelta: (data) => {
           appendChunk(data.text);
           scrollToBottom();
+        },
+        onWarning: (warnData) => {
+          warningBanner.value = warnData?.message || `[${warnData?.code || 'WARNING'}] 額度警示`;
         },
         onError: (errData) => {
           const err = errData?.error;
@@ -441,11 +455,20 @@ onMounted(() => {
         </div>
       </header>
 
-      <!-- 錯誤橫幅 -->
-      <div v-if="errorBanner" class="error-banner">
+      <!-- 錯誤橫幅 (含 HTTP 403 QUOTA_HARD_LIMIT / PRICE_UNKNOWN 提示) -->
+      <div v-if="errorBanner" class="error-banner" role="alert">
         <CircleAlert :size="16" />
         <span>{{ errorBanner }}</span>
         <button class="banner-close" type="button" title="關閉" @click="errorBanner = ''">
+          <X :size="15" />
+        </button>
+      </div>
+
+      <!-- 軟上限 / 限流警告橫幅 (SSE warning 事件) -->
+      <div v-if="warningBanner" class="warning-banner" role="status">
+        <CircleAlert :size="16" />
+        <span>{{ warningBanner }}</span>
+        <button class="banner-close" type="button" title="關閉" @click="warningBanner = ''">
           <X :size="15" />
         </button>
       </div>
@@ -531,6 +554,7 @@ onMounted(() => {
     <ModelSelectorWidget
       v-model="selectedModel"
       v-model:base-url="customBaseUrl"
+      :api-key-id="customEndpointKeyId"
       @change="onModelQuickSelect"
     />
   </div>
@@ -739,8 +763,22 @@ onMounted(() => {
   font-size: 0.86rem;
 }
 
-.error-banner span {
+.error-banner span,
+.warning-banner span {
   flex: 1;
+}
+
+.warning-banner {
+  margin: 12px 24px 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--t-warn-bg);
+  border: 1px solid var(--t-warn-border);
+  color: var(--t-warn-fg);
+  font-size: 0.84rem;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .banner-close {

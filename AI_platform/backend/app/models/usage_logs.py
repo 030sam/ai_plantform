@@ -22,7 +22,7 @@ class UsageLog(Base):
     total_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     
     is_estimated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    estimated_cost: Mapped[float] = mapped_column(Numeric(10, 6), default=0.0, nullable=False)
+    estimated_cost: Mapped[float | None] = mapped_column(Numeric(10, 6), default=None, nullable=True)
     
     status: Mapped[str] = mapped_column(String(16), default="success", nullable=False)  # success | aborted | failed
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)

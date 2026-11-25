@@ -82,3 +82,37 @@ async def test_rate_limiter_rpm_tpm_rpd_and_warning(test_session: AsyncSession):
     assert limits_after["tpm"]["used"] == 880
     assert limits_after["tpm"]["status"] == "warning"
     assert limits_after["rpd"]["used"] == 8
+
+
+def test_no_hardcoded_rate_limits_or_pricing_constants_t13():
+    """
+    T-13 / P1-26 / P1-27 靜態檢查：
+    1. backend/app 與 frontend/src 原始碼不得出現寫死的 rpm / tpm / rpd 數值常數或舊版編造計數。
+    2. backend/app/services/usage.py 不得出現舊版寫死的 3.0 / 15.0 單價常數。
+    """
+    import re
+    from pathlib import Path
+
+    platform_dir = Path(__file__).resolve().parents[2]
+    usage_src = (platform_dir / "backend" / "app" / "services" / "usage.py").read_text(encoding="utf-8")
+    assert "3.0" not in usage_src
+    assert "15.0" not in usage_src
+    assert "Sonnet 5.5" not in usage_src
+
+    chat_src = (platform_dir / "backend" / "app" / "api" / "chat.py").read_text(encoding="utf-8")
+    assert '{"rpm": 1, "tpm": 100, "rpd": 1}' not in chat_src
+
+    scan_roots = [
+        platform_dir / "backend" / "app",
+        platform_dir / "frontend" / "src",
+    ]
+    hardcoded_rate_pattern = re.compile(r'["\'](?:rpm|tpm|rpd)["\']\s*:\s*\d+')
+    for root in scan_roots:
+        for path in root.rglob("*"):
+            if path.suffix not in {".py", ".ts", ".vue"}:
+                continue
+            if "__tests__" in path.parts or path.name.endswith(".spec.ts"):
+                continue
+            content = path.read_text(encoding="utf-8", errors="replace")
+            matches = hardcoded_rate_pattern.findall(content)
+            assert not matches, f"Found hardcoded rate limit constant in {path}: {matches}"

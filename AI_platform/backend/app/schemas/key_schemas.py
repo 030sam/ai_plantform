@@ -13,6 +13,7 @@ class KeyCreateRequest(BaseModel):
     hard_limit_tokens: Optional[int] = Field(None, ge=0)
     soft_limit_usd: Optional[float] = Field(None, ge=0)
     hard_limit_usd: Optional[float] = Field(None, ge=0)
+    allow_unknown_price: bool = Field(False, description="是否允許未知單價模型照常送出（付費 USD 上限時預設為 False）")
 
 
 class KeyUpdateRequest(BaseModel):
@@ -24,6 +25,7 @@ class KeyUpdateRequest(BaseModel):
     hard_limit_tokens: Optional[int] = Field(None, ge=0)
     soft_limit_usd: Optional[float] = Field(None, ge=0)
     hard_limit_usd: Optional[float] = Field(None, ge=0)
+    allow_unknown_price: Optional[bool] = None
 
 
 class KeyResponse(BaseModel):
@@ -33,6 +35,7 @@ class KeyResponse(BaseModel):
     key_last4: str
     base_url: Optional[str]
     billing_mode: str
+    allow_unknown_price: bool = False
     limits: dict
     is_deleted: bool
     deleted_at: Optional[datetime.datetime]

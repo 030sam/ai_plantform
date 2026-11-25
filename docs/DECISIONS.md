@@ -18,6 +18,48 @@
 
 ## 紀錄
 
+### D-019　額度強制執行（HTTP 403）、`allow_unknown_price` 與單價表改版（P1-25、P1-26）
+- 日期：2026-11-25
+- 角色：【BE 小料】、【FE 小管】、【PM 小專】
+- 關聯：P1-25、P1-26、Q19、Q20、`06-spec-amendments.md` §B.5
+- 決定：
+  1. 付費 Key 的軟／硬上限於 `api/chat.py` 送往上游前強制檢查（週期：`Asia/Taipei` 當月日曆月，計入 `aborted` 估算值）。達硬上限回傳 **HTTP `403` `QUOTA_HARD_LIMIT` JSON 錯誤並於前端明確提示**，不進入 SSE、不呼叫上游；達軟上限於 SSE `meta` 之後發送 `warning`（`QUOTA_SOFT_LIMIT`）。
+  2. 付費 Key 若設有 USD 上限且模型於 `model_pricing` 與本機 LiteLLM 字典皆查無單價，預設拒絕送出（HTTP `403` `PRICE_UNKNOWN`），並於 `api_keys` 新增 `allow_unknown_price`（BOOLEAN，預設 `False`）供使用者明確切換放行。
+  3. 實作 P1-26：移除 `services/usage.py` 中寫死的 `$3 / $15` 單價，改為「`model_pricing`（使用者填入）→ LiteLLM 內建字典 → `NULL`」，並開放 `/api/pricing` CRUD 與 `KeysView` 單價設定介面；`usage_logs.estimated_cost` 改為允許 `NULL`，儀表板顯示「價格未知」。
+- 理由：落實 Q20 不編造單價、防止付費金鑰無預警超支，並依 PO 拍板採用 HTTP 403 與明確提示及 `allow_unknown_price` 開關。
+- 替代方案：僅顯示用量不阻擋或寫死預設價格（皆已否決）。
+- PO 狀態：已確認（PO 2026-11-25 拍板：併同完成 P1-26、HTTP 403 提示、新增 `allow_unknown_price`）
+
+### D-018　第一階段驗收缺口修正、錯誤實值與維持局部測試預設（P1-27、P1-28、P1-29、P1-30）
+- 日期：2026-11-25
+- 角色：【QA 小測】、【BE 小核】、【BE 小料】、【PM 小專】
+- 關聯：P1-16、P1-18、P1-27 ~ P1-30、`reports/acceptance-phase-1.md`
+- 決定：
+  1. **P1-27**：移除 `chat.py` 錯誤分類中寫死的 `{"rpm": 1, "tpm": 100, "rpd": 1}` 與預設 `["rpd"]`，改從 `RateLimiterService` 讀取真實計數，無法判斷時 `suspected_windows` 為 `[]`；清除 `limit_reference.py` 文件註解殘留數字，並將靜態檢查寫入 T-13。
+  2. **P1-28**：於 `requirements.txt` 補上 `aiosqlite`；依 PO 指示因實機全量測試可能耗時過久，**維持預設局部相關測試（`--only-related`）**並於 `pytest.ini` 與 `run_tests.py` 明文註釋（全量請加 `--all-tests` / `--all`）。日後涉及需本機終端驗證之測試，由 AI 先向使用者確認測試內容並請使用者回報測試結果（2026-11-25 後端全量實測 `62 passed in 8.60s`）。
+  3. **P1-29**：建立 `docs/`（含 `guides/`、`notes/`、`reports/`）集中存放最新修訂版文件與 `07-remediation-tasks.md`，剩餘舊副本保留於最上層根目錄；刪除空的 `backend/ai_platform.db`；更新 `acceptance-phase-1.md` 與 `02-open-questions.md` Q23。
+  4. **P1-30**：啟用 Alembic（`0001_initial` + `0002_p1_remediation`），補建 `attachments` 資料表與新欄位，移除 `main.py` 與 `verify_mysql.py` 之臨時 `ALTER TABLE`，並於 `scripts/launcher.py` 加入 `scripts/migrate_db.py` 遷移步驟與既有資料庫 `alembic stamp` 安全指引。
+- 理由：修正審計揭露之實作與報告落差、兼顧測試運作時間與結構化資料庫遷移安全。
+- PO 狀態：已確認（PO 2026-11-25 拍板）
+
+### D-017　LiteLLM 版本與執行時期修補（P1-31 延後運作）
+- 日期：2026-11-25
+- 角色：【BE 小核】
+- 關聯：P1-31、`services/llm_patches.py`、`notes/expected-issues.md` E1
+- 決定：維持現狀——LiteLLM 鎖定 `>=1.52,<1.56`（實際 `1.55.12`），保留 `llm_patches.py` 修補程式。LiteLLM 升級評估作業（P1-31）依 PO 決定**延後運作**。
+- 理由：目前修補已穩定通過模擬與解析測試，暫無立即升級迫切性，依 PO 排程延後評估。
+- 替代方案：立即於獨立分支進行升級評估。
+- PO 狀態：已確認（PO 2026-11-25 指示 P1-31 延後運作）
+
+### D-016　自架／LM Studio 端點與模型探索（P1-32，已納入功能區）
+- 日期：2026-11-25
+- 角色：【BE 小核】、【FE 小管】、【PM 小專】
+- 關聯：P1-32、提交 `9808f7d`、`7b92fed`、`api/models.py`、`06-spec-amendments.md` §G
+- 決定：保留並正式將「自架／LM Studio OpenAI 相容端點」、「模型探索 API（`POST /api/models/discover`）」、「深淺色主題」與「側邊欄選單」納入功能規格（`06-spec-amendments.md` §G）；補強 `LLM_MODE=mock` 不連線防護、非本機位址介面警告及 `base_url` 錯誤訊息遮罩。
+- 理由：符合單人本機混合雲端與本地模型（Ollama / LM Studio / vLLM）需求，且所有安全邊界均符合規範 #6 與 #14。
+- 替代方案：移除該功能回到原規格範圍。
+- PO 狀態：已確認（PO 2026-11-25 指示直接新增至功能區）
+
 ### D-015　新增真實數據啟動腳本 `start-live.bat`
 - 日期：2026-11-24
 - 角色：【BE 小核】、【PM 小專】

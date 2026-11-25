@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 
 interface ModelInfo {
   id: string;
@@ -14,9 +14,18 @@ interface ModelInfo {
   provider: 'gemini' | 'anthropic' | 'custom';
 }
 
+interface DiscoveredModel {
+  id: string;
+  status: 'running' | 'available' | string;
+  model_type?: string;
+  owned_by?: string | null;
+  source?: string;
+}
+
 const props = defineProps<{
   modelValue: string;
   baseUrl?: string;
+  apiKeyId?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -34,6 +43,30 @@ const onlyFreeFilter = ref(false);
 const customModelInput = ref(props.baseUrl ? props.modelValue : '');
 const customBaseUrlInput = ref(props.baseUrl || '');
 const customFormError = ref('');
+const discoveredModels = ref<DiscoveredModel[]>([]);
+const isDiscovering = ref(false);
+const hasDiscovered = ref(false);
+const discoverError = ref('');
+
+const isNonLocalCustomUrl = computed(() => {
+  const raw = customBaseUrlInput.value.trim();
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    return host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '[::1]';
+  } catch {
+    return false;
+  }
+});
+
+watch(customBaseUrlInput, (newVal, oldVal) => {
+  if (newVal.trim() !== oldVal.trim()) {
+    discoveredModels.value = [];
+    hasDiscovered.value = false;
+    discoverError.value = '';
+  }
+});
 
 // 供應商模型定義 (依官方發布時間由新到舊排序，依官方 AI Studio 配額表核實是否具備免費額度)
 const ALL_MODELS: Record<'gemini' | 'anthropic', ModelInfo[]> = {
@@ -457,6 +490,66 @@ function applyCustomPreset(presetUrl: string, sampleModel: string) {
   customFormError.value = '';
 }
 
+async function discoverCustomModels() {
+  const url = customBaseUrlInput.value.trim();
+  if (!url) {
+    discoverError.value = '請先輸入或從上方選擇自架 API 位置';
+    hasDiscovered.value = false;
+    discoveredModels.value = [];
+    return;
+  }
+
+  isDiscovering.value = true;
+  discoverError.value = '';
+  hasDiscovered.value = false;
+
+  try {
+    const res = await fetch('/api/models/discover', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        base_url: url,
+        api_key_id: props.apiKeyId ?? null,
+      }),
+    });
+
+    if (!res.ok) {
+      let errMsg = `搜尋失敗（HTTP ${res.status}）`;
+      try {
+        const errData = await res.json();
+        if (errData?.detail) errMsg = String(errData.detail);
+      } catch {
+        // ignore JSON parse failure
+      }
+      discoverError.value = errMsg;
+      discoveredModels.value = [];
+      return;
+    }
+
+    const data = await res.json();
+    const list: DiscoveredModel[] = Array.isArray(data?.models) ? data.models : [];
+    discoveredModels.value = list;
+    hasDiscovered.value = true;
+
+    if (!customModelInput.value.trim() && list.length > 0) {
+      const running = list.find(m => m.status === 'running' && m.model_type !== 'embeddings');
+      if (running) {
+        customModelInput.value = running.id;
+      }
+    }
+  } catch (err: any) {
+    discoverError.value = err?.message || '搜尋模型時發生連線錯誤';
+    discoveredModels.value = [];
+  } finally {
+    isDiscovering.value = false;
+  }
+}
+
+function selectDiscoveredModel(modelId: string) {
+  customModelInput.value = modelId;
+  customFormError.value = '';
+}
+
 function applyCustomModel() {
   const url = customBaseUrlInput.value.trim();
   const model = customModelInput.value.trim();
@@ -575,13 +668,73 @@ function toggleWidget() {
 
           <div class="custom-field">
             <label for="custom-api-base-url">自架 API 位置 (Base URL)</label>
-            <input
-              id="custom-api-base-url"
-              v-model="customBaseUrlInput"
-              type="url"
-              class="model-search-input custom-input"
-              placeholder="例如：http://127.0.0.1:11434/v1"
-            />
+            <div class="custom-url-row">
+              <input
+                id="custom-api-base-url"
+                v-model="customBaseUrlInput"
+                type="url"
+                class="model-search-input custom-input"
+                placeholder="例如：http://127.0.0.1:11434/v1"
+              />
+              <button
+                type="button"
+                class="discover-models-btn"
+                data-testid="discover-models-btn"
+                :disabled="isDiscovering"
+                @click="discoverCustomModels"
+              >
+                {{ isDiscovering ? '搜尋中...' : '🔍 搜尋模型' }}
+              </button>
+            </div>
+            <div v-if="isNonLocalCustomUrl" class="custom-remote-warning" role="alert">
+              ⚠️ 注意：此為非本機外部位址，對話內容與相關憑證將傳送至該遠端伺服器。
+            </div>
+          </div>
+
+          <!-- 探測到的運作中 / 可用模型選擇區 -->
+          <div
+            v-if="isDiscovering || discoverError || hasDiscovered"
+            class="discovered-models-box"
+          >
+            <div v-if="isDiscovering" class="discovered-status-msg">
+              ⏳ 正在向來源查詢目前運作與可用的模型...
+            </div>
+            <div v-else-if="discoverError" class="discovered-error-msg">
+              {{ discoverError }}
+            </div>
+            <div v-else-if="discoveredModels.length === 0" class="discovered-status-msg">
+              已連線至此來源，但目前未回傳任何運行或可用模型（請確認服務端是否已載入模型）。
+            </div>
+            <template v-else>
+              <div class="discovered-header">
+                <span>偵測到 {{ discoveredModels.length }} 個模型（點擊填入下方欄位）</span>
+              </div>
+              <div class="discovered-models-list">
+                <button
+                  v-for="item in discoveredModels"
+                  :key="item.id"
+                  type="button"
+                  :class="['discovered-model-option', { selected: customModelInput.trim() === item.id }]"
+                  @click="selectDiscoveredModel(item.id)"
+                >
+                  <span class="discovered-model-id">{{ item.id }}</span>
+                  <span class="discovered-model-badges">
+                    <span v-if="item.model_type === 'embeddings'" class="discovered-type-pill">
+                      Embedding
+                    </span>
+                    <span
+                      :class="[
+                        'discovered-state-pill',
+                        item.status === 'running' ? 'running' : 'available',
+                      ]"
+                    >
+                      {{ item.status === 'running' ? '運作中' : '可用' }}
+                    </span>
+                    <span v-if="customModelInput.trim() === item.id" class="discovered-check">✓</span>
+                  </span>
+                </button>
+              </div>
+            </template>
           </div>
 
           <div class="custom-field">
@@ -1047,6 +1200,167 @@ function toggleWidget() {
 
 .custom-input {
   padding: 9px 12px;
+}
+
+.custom-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.custom-url-row .custom-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.custom-remote-warning {
+  font-size: 0.72rem;
+  line-height: 1.4;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--t-warn-bg);
+  color: var(--t-warn-fg);
+  border: 1px solid var(--t-warn-border);
+}
+
+.discover-models-btn {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--t-border-accent);
+  background: var(--t-primary-soft);
+  color: var(--t-primary-text);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.discover-models-btn:hover:not(:disabled) {
+  background: var(--t-primary-grad);
+  color: var(--t-on-primary);
+  border-color: transparent;
+}
+
+.discover-models-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.discovered-models-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--t-surface-2);
+  border: 1px solid var(--t-border-strong);
+}
+
+.discovered-header {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--t-text-muted);
+}
+
+.discovered-status-msg {
+  font-size: 0.74rem;
+  color: var(--t-text-muted);
+  line-height: 1.4;
+}
+
+.discovered-error-msg {
+  font-size: 0.74rem;
+  color: var(--t-err-fg);
+  line-height: 1.4;
+}
+
+.discovered-models-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 148px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.discovered-model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--t-border);
+  background: var(--t-card-bg);
+  color: var(--t-text);
+  font-family: inherit;
+  font-size: 0.76rem;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.discovered-model-option:hover {
+  border-color: var(--t-border-accent);
+  background: var(--t-card-hover);
+}
+
+.discovered-model-option.selected {
+  border-color: var(--t-primary);
+  background: var(--t-card-selected-bg);
+}
+
+.discovered-model-id {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discovered-model-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.discovered-state-pill {
+  font-size: 0.66rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 9999px;
+}
+
+.discovered-state-pill.running {
+  background: var(--t-ok-bg);
+  color: var(--t-ok-fg);
+  border: 1px solid var(--t-ok-border);
+}
+
+.discovered-state-pill.available {
+  background: var(--t-chip-bg);
+  color: var(--t-chip-fg);
+  border: 1px solid var(--t-border);
+}
+
+.discovered-type-pill {
+  font-size: 0.64rem;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--t-warn-bg);
+  color: var(--t-warn-fg);
+  border: 1px solid var(--t-warn-border);
+}
+
+.discovered-check {
+  color: var(--t-primary-text);
+  font-weight: 700;
+  font-size: 0.76rem;
 }
 
 .custom-hint {

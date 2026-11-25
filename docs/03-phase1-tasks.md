@@ -143,7 +143,7 @@
 - **DoD**：按停止後 UI 立即停止，重新整理後仍顯示為 aborted。
 - **確認**：設計 小視
 
-### [x] P1-16　Rate Limit 管控與額度（2026-11-24 依 D-013 完成）
+### [x] P1-16　Rate Limit 管控與額度（2026-11-25 補完 P1-25 ~ P1-27 後完成）
 - **負責**：BE 小料（後端）、FE 小管（設定 UI）
 - **相依**：P1-07、Q4 ✅、Q17（數值，待回覆）、Q18、Q19
 - **內容**：
@@ -163,7 +163,7 @@
 - **DoD**：Mock 版連續 10 輪無 400；每則訊息記錄正確的 `api_key_id` 與模型。
 - **確認**：PO（Q21）
 
-### [x] P1-18　第一階段驗收（2026-11-24 重驗 T-13、T-17 ~ T-22、F-12 通過）
+### [x] P1-18　第一階段驗收（2026-11-25 完成修正任務並更新驗收報告）
 - **負責**：QA 小測、PM 小專
 - **相依**：P1-01 ~ P1-17
 - **內容**：依 `docs/05-test-plan.md` 逐項執行並產出 `docs/reports/acceptance-phase-1.md`。
@@ -223,6 +223,30 @@
   8. `check_db.py` 的版本檢查需接受 `8.4`、`9.7`、`26.10.0` 等格式，無法解析時警告而非崩潰。
 - **DoD**：T-13（含靜態檢查）、T-17 ~ T-22、F-12 通過；以 Mock 與測試資料驗證，不做真實呼叫。
 - **確認**：**PO**（D-013 第 2 點）
+
+### [x] P1-25　軟／硬上限強制執行與未知價格防呆（2026-11-25 完成）
+- **內容**：送往上游前依 `Asia/Taipei` 當月累計檢查 `paid` Key 軟／硬上限與未知單價防呆；硬上限與 `PRICE_UNKNOWN` 回傳 HTTP 403 與明確提示；`api_keys` 新增 `allow_unknown_price` 開關；軟上限於 `meta` 後發送 SSE `warning`。見 `docs/07-remediation-tasks.md`。
+
+### [x] P1-26　費用計算改讀單價表，移除寫死單價（2026-11-25 完成）
+- **內容**：移除 `usage.py` 寫死單價；查詢順序 `model_pricing` → LiteLLM 本機字典 → `NULL`；開放 `/api/pricing` CRUD 與 `KeysView` 單價維護介面；付費未知費用於儀表板顯示「價格未知」。
+
+### [x] P1-27　移除錯誤區塊中的編造數值（2026-11-25 完成）
+- **內容**：`chat.py` 改讀取 `RateLimiterService` 真實計數，無法判斷時 `suspected_windows` 為 `[]`；清除 `limit_reference.py` 殘留範例數字；強化 T-13 靜態檢查。
+
+### [x] P1-28　依賴與測試設定修正（2026-11-25 完成；依 PO 決定維持局部測試預設）
+- **內容**：`requirements.txt` 補上 `aiosqlite`；依 PO 決定避免全量耗時過久，維持預設局部相關測試（`--only-related`）並於 `pytest.ini` / `run_tests.py` 明確註釋。
+
+### [x] P1-29　文件整理、決策補登與驗收報告更正（2026-11-25 完成）
+- **內容**：建立 `docs/` 收納最新文件、保留剩餘舊副本於最上層、清除空的 `backend/ai_platform.db`、補登 `D-016 ~ D-019`、更正 `acceptance-phase-1.md` 與 `Q23`。
+
+### [x] P1-30　Alembic 遷移機制與 `attachments` 表（2026-11-25 完成）
+- **內容**：建立 Alembic 基準遷移 (`0001_initial`, `0002_p1_remediation`) 與 `attachments` 表；移除啟動與驗證腳本中之臨時 `ALTER TABLE`；提供 `scripts/migrate_db.py` 供 `launcher.py` 呼叫與既有資料庫 `--stamp-baseline` 安全升級指引。
+
+### [~] P1-31　LiteLLM 版本升級評估（PO 決定延後運作）
+- **內容**：維持 `litellm>=1.52,<1.56`（`1.55.12`）與 `llm_patches.py`，升級評估依 PO 指示延後執行。
+
+### [x] P1-32　自架端點與模型探索等規格外新功能補登（2026-11-25 完成）
+- **內容**：正式新增至 `docs/06-spec-amendments.md` §G；補齊 `LLM_MODE=mock` 不連線防護與測試、非本機位址介面警告與 `base_url` 錯誤遮罩。
 
 ## 建議執行順序
 
