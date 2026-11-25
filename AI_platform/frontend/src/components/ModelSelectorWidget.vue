@@ -572,28 +572,26 @@ function toggleWidget() {
   display: flex;
   align-items: center;
   gap: 12px;
-  background: rgba(30, 41, 59, 0.95);
+  background: var(--t-pop-bg-alt);
   backdrop-filter: blur(12px);
-  color: #f8fafc;
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: var(--t-text);
+  border: 1px solid var(--t-border-strong);
   border-radius: 9999px;
   padding: 8px 18px 8px 14px;
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--t-shadow-pop);
   cursor: pointer;
+  font-family: inherit;
   transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .floating-trigger-btn:hover {
-  background: rgba(15, 23, 42, 0.98);
-  border-color: #3b82f6;
+  border-color: var(--t-border-accent);
   transform: translateY(-2px);
-  box-shadow: 0 14px 28px -5px rgba(59, 130, 246, 0.3);
 }
 
 .floating-trigger-btn.active {
-  border-color: #3b82f6;
-  background: #1e293b;
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3);
+  border-color: var(--t-border-accent);
+  box-shadow: 0 0 0 4px var(--t-ring), var(--t-shadow-pop);
 }
 
 .trigger-icon {
@@ -612,22 +610,22 @@ function toggleWidget() {
 
 .trigger-sub {
   font-size: 0.65rem;
-  color: #94a3b8;
+  color: var(--t-text-subtle);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   line-height: 1;
 }
 
 .trigger-main {
   font-size: 0.88rem;
   font-weight: 600;
-  color: #ffffff;
-  line-height: 1.2;
+  color: var(--t-text);
+  line-height: 1.3;
 }
 
 .chevron {
   font-size: 0.75rem;
-  color: #94a3b8;
+  color: var(--t-text-subtle);
   margin-left: 4px;
 }
 
@@ -637,13 +635,14 @@ function toggleWidget() {
   bottom: 60px;
   right: 0;
   width: 540px;
-  background: #0f172a;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 20px;
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  background: var(--t-pop-bg);
+  border: 1px solid var(--t-border-strong);
+  border-radius: 22px;
+  box-shadow: var(--t-shadow-pop);
   padding: 20px;
   backdrop-filter: blur(16px);
   overflow: hidden;
+  color: var(--t-text);
 }
 
 /* 頂部標題 */
@@ -672,38 +671,38 @@ function toggleWidget() {
 .panel-title {
   font-size: 1rem;
   font-weight: 700;
-  color: #f8fafc;
+  color: var(--t-text);
 }
 
 .panel-sub {
   font-size: 0.75rem;
-  color: #94a3b8;
+  color: var(--t-text-muted);
 }
 
 .close-btn {
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: var(--t-text-subtle);
   font-size: 1rem;
   cursor: pointer;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: 8px;
   transition: all 0.15s;
 }
 
 .close-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+  background: var(--t-hover-fill);
+  color: var(--t-text);
 }
 
 /* 供應商切換 Tab */
 .provider-tabs {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   margin-bottom: 14px;
-  background: rgba(30, 41, 59, 0.6);
+  background: var(--t-seg-bg);
   padding: 4px;
-  border-radius: 12px;
+  border-radius: 14px;
 }
 
 .tab-btn {
@@ -714,31 +713,36 @@ function toggleWidget() {
   gap: 6px;
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: var(--t-text-muted);
+  font-family: inherit;
   font-size: 0.82rem;
   font-weight: 500;
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: 10px;
   cursor: pointer;
   transition: all 0.2s;
 }
 
 .tab-btn:hover {
-  color: #f1f5f9;
+  color: var(--t-text);
 }
 
 .tab-btn.active {
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--t-primary-grad);
+  color: var(--t-on-primary);
   font-weight: 600;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+  box-shadow: 0 6px 14px -4px var(--t-primary-shadow);
 }
 
 .count-pill {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.25);
   padding: 1px 6px;
   border-radius: 9999px;
   font-size: 0.7rem;
+}
+
+.tab-btn:not(.active) .count-pill {
+  background: var(--t-hover-fill);
 }
 
 /* 搜尋與篩選列 */
@@ -757,11 +761,12 @@ function toggleWidget() {
 
 .model-search-input {
   width: 100%;
-  padding: 8px 30px 8px 12px;
-  background: rgba(30, 41, 59, 0.7);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 10px;
-  color: #f8fafc;
+  padding: 9px 30px 9px 12px;
+  background: var(--t-surface-2);
+  border: 1px solid var(--t-border-strong);
+  border-radius: 12px;
+  color: var(--t-text);
+  font-family: inherit;
   font-size: 0.8rem;
   outline: none;
   box-sizing: border-box;
@@ -769,13 +774,13 @@ function toggleWidget() {
 }
 
 .model-search-input:focus {
-  border-color: #3b82f6;
-  background: rgba(30, 41, 59, 0.95);
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+  border-color: var(--t-border-accent);
+  background: var(--t-surface);
+  box-shadow: 0 0 0 3px var(--t-ring);
 }
 
 .model-search-input::placeholder {
-  color: #64748b;
+  color: var(--t-text-subtle);
 }
 
 .clear-search-btn {
@@ -785,7 +790,7 @@ function toggleWidget() {
   transform: translateY(-50%);
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: var(--t-text-subtle);
   cursor: pointer;
   font-size: 0.8rem;
   padding: 2px 6px;
@@ -793,18 +798,19 @@ function toggleWidget() {
 }
 
 .clear-search-btn:hover {
-  color: #ffffff;
+  color: var(--t-text);
 }
 
 .filter-free-btn {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 8px 12px;
-  background: rgba(30, 41, 59, 0.7);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 10px;
-  color: #94a3b8;
+  padding: 9px 12px;
+  background: var(--t-surface-2);
+  border: 1px solid var(--t-border-strong);
+  border-radius: 12px;
+  color: var(--t-text-muted);
+  font-family: inherit;
   font-size: 0.76rem;
   font-weight: 500;
   cursor: pointer;
@@ -813,27 +819,27 @@ function toggleWidget() {
 }
 
 .filter-free-btn:hover {
-  color: #ffffff;
-  border-color: #10b981;
+  color: var(--t-text);
+  border-color: var(--t-ok-dot);
 }
 
 .filter-free-btn.active {
-  background: rgba(16, 185, 129, 0.2);
-  color: #34d399;
-  border-color: #10b981;
+  background: var(--t-ok-bg);
+  color: var(--t-ok-fg);
+  border-color: var(--t-ok-dot);
   font-weight: 600;
-  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
+  box-shadow: 0 0 0 3px var(--t-ok-bg);
 }
 
 .empty-models {
   grid-column: span 2;
   text-align: center;
   padding: 32px 16px;
-  color: #94a3b8;
+  color: var(--t-text-muted);
   font-size: 0.85rem;
 }
 
-/* 核心卡片網格：每 ROW 最多 2 個，最多 6 個 */
+/* 核心卡片網格：每 ROW 最多 2 個 */
 .models-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -847,15 +853,15 @@ function toggleWidget() {
   width: 5px;
 }
 .models-grid::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: var(--t-scroll);
   border-radius: 4px;
 }
 
 /* 個別模型卡片 */
 .model-card {
-  background: #1e293b;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
+  background: var(--t-card-bg);
+  border: 1px solid var(--t-border);
+  border-radius: 16px;
   padding: 12px 14px;
   cursor: pointer;
   display: flex;
@@ -866,16 +872,16 @@ function toggleWidget() {
 }
 
 .model-card:hover {
-  background: #243247;
-  border-color: rgba(59, 130, 246, 0.5);
+  background: var(--t-card-hover);
+  border-color: var(--t-border-accent);
   transform: translateY(-2px);
-  box-shadow: 0 8px 20px -4px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 14px 26px -14px var(--t-primary-shadow);
 }
 
 .model-card.selected {
-  background: linear-gradient(145deg, #1e3a5f, #1e293b);
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.4), 0 8px 20px -4px rgba(37, 99, 235, 0.3);
+  background: var(--t-card-selected-bg);
+  border-color: var(--t-primary);
+  box-shadow: 0 0 0 3px var(--t-ring), 0 14px 26px -14px var(--t-primary-shadow);
 }
 
 .card-top {
@@ -895,13 +901,13 @@ function toggleWidget() {
 .name {
   font-size: 0.88rem;
   font-weight: 700;
-  color: #f8fafc;
+  color: var(--t-text);
 }
 
 .badge {
   font-size: 0.65rem;
-  padding: 1px 6px;
-  border-radius: 4px;
+  padding: 1px 7px;
+  border-radius: 5px;
   font-weight: 600;
 }
 
@@ -921,17 +927,17 @@ function toggleWidget() {
 }
 
 .badge.light {
-  background: #475569;
-  color: #e2e8f0;
+  background: var(--t-badge-light-bg);
+  color: var(--t-badge-light-fg);
 }
 
 .badge.stable {
-  background: #334155;
-  color: #93c5fd;
+  background: var(--t-badge-stable-bg);
+  color: var(--t-badge-stable-fg);
 }
 
 .active-check {
-  background: #3b82f6;
+  background: var(--t-primary);
   color: #ffffff;
   width: 18px;
   height: 18px;
@@ -945,9 +951,9 @@ function toggleWidget() {
 
 .tagline {
   font-size: 0.74rem;
-  color: #94a3b8;
+  color: var(--t-text-muted);
   margin: 0 0 10px 0;
-  line-height: 1.35;
+  line-height: 1.4;
 }
 
 .card-footer {
@@ -959,32 +965,32 @@ function toggleWidget() {
 
 .chip {
   font-size: 0.65rem;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 6px;
-  background: rgba(15, 23, 42, 0.6);
-  color: #cbd5e1;
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  background: var(--t-chip-bg);
+  color: var(--t-chip-fg);
+  border: 1px solid var(--t-border);
 }
 
 .context-chip {
-  color: #93c5fd;
+  color: var(--t-chip-ctx);
 }
 
 .speed-chip {
-  color: #fde047;
+  color: var(--t-chip-speed);
 }
 
 .free-chip {
-  background: rgba(16, 185, 129, 0.15);
-  color: #34d399;
-  border-color: rgba(16, 185, 129, 0.3);
+  background: var(--t-ok-bg);
+  color: var(--t-ok-fg);
+  border-color: var(--t-ok-border);
   font-weight: 600;
 }
 
 .paid-chip {
-  background: rgba(245, 158, 11, 0.12);
-  color: #f59e0b;
-  border-color: rgba(245, 158, 11, 0.25);
+  background: var(--t-warn-bg);
+  color: var(--t-warn-fg);
+  border-color: var(--t-warn-border);
   font-weight: 500;
 }
 
@@ -995,21 +1001,22 @@ function toggleWidget() {
   justify-content: space-between;
   margin-top: 14px;
   padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--t-border);
   font-size: 0.75rem;
 }
 
 .current-label {
-  color: #94a3b8;
+  color: var(--t-text-muted);
 }
 
 .current-model-tag {
-  color: #38bdf8;
+  font-family: var(--font-mono);
+  color: var(--t-primary-text);
   font-weight: 600;
 }
 
 .hint-text {
-  color: #64748b;
+  color: var(--t-text-subtle);
   font-size: 0.7rem;
 }
 

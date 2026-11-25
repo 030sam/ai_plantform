@@ -11,6 +11,8 @@ import {
   Languages,
   FileText,
   Lightbulb,
+  Sun,
+  Moon,
 } from 'lucide-vue-next';
 import MessageHistory, { ChatMessage } from '../components/MessageHistory.vue';
 import StreamingMessage from '../components/StreamingMessage.vue';
@@ -18,6 +20,7 @@ import ModelSelectorWidget from '../components/ModelSelectorWidget.vue';
 import ConversationSidebar, { SidebarConversationItem } from '../components/ConversationSidebar.vue';
 import { useThrottledStream } from '../composables/useThrottledStream';
 import { fetchSSE } from '../api/sse';
+import { useTheme } from '../composables/useTheme';
 
 type ConversationItem = SidebarConversationItem;
 
@@ -47,14 +50,15 @@ watch(selectedKeyId, (newVal) => {
   }
 });
 
-// ---- 介面狀態 (新版首頁互動) ----
+// ---- 介面狀態 (雙主題 + 新版首頁互動) ----
+const { theme, setTheme } = useTheme();
 const textareaEl = ref<HTMLTextAreaElement | null>(null);
 
 const suggestions = [
-  { icon: Code, title: '協助除錯', desc: '貼上錯誤訊息，一起找出原因', prompt: '我遇到一個錯誤，請幫我分析可能的原因與修正方式：\n\n' },
-  { icon: Languages, title: '翻譯與潤飾', desc: '中英互譯，讓語氣更自然', prompt: '請幫我把下面這段文字翻譯並潤飾成自然流暢的英文：\n\n' },
-  { icon: FileText, title: '整理摘要', desc: '把長文濃縮成重點', prompt: '請幫我把以下內容整理成條列式重點摘要：\n\n' },
-  { icon: Lightbulb, title: '激發靈感', desc: '腦力激盪與方案比較', prompt: '我想做一個新專案，請給我 5 個不同方向的點子並比較優缺點。' },
+  { icon: Code, hue: 'blue', title: '協助除錯', desc: '貼上錯誤訊息，一起找出原因', prompt: '我遇到一個錯誤，請幫我分析可能的原因與修正方式：\n\n' },
+  { icon: Languages, hue: 'violet', title: '翻譯與潤飾', desc: '中英互譯，讓語氣更自然', prompt: '請幫我把下面這段文字翻譯並潤飾成自然流暢的英文：\n\n' },
+  { icon: FileText, hue: 'green', title: '整理摘要', desc: '把長文濃縮成重點', prompt: '請幫我把以下內容整理成條列式重點摘要：\n\n' },
+  { icon: Lightbulb, hue: 'amber', title: '激發靈感', desc: '腦力激盪與方案比較', prompt: '我想做一個新專案，請給我 5 個不同方向的點子並比較優缺點。' },
 ];
 
 function autoResize() {
@@ -339,8 +343,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="chat-container">
-    <!-- 左側現代化對話清單側邊欄 (保留漢堡選單：置頂 / 修改標籤 / 刪除) -->
+  <div class="chat-container" :data-theme="theme">
+    <!-- 左側現代化對話清單側邊欄 (含漢堡選單：置頂 / 修改標籤 / 刪除，並支援雙主題) -->
     <ConversationSidebar
       :conversations="conversations"
       :active-conv-id="activeConvId"
@@ -351,12 +355,15 @@ onMounted(() => {
       @delete="deleteConversation"
     />
 
-    <!-- 右側對話區域 (套用 homepage-redesign 現代化版面) -->
+    <!-- 右側對話區域 -->
     <section class="chat-main">
-      <!-- 頂部標題與 Key 控制列 -->
+      <!-- 頂部標題、模型、Key 與主題切換 -->
       <header class="chat-header">
         <div class="conv-heading">
           <h2>{{ activeConvTitle }}</h2>
+          <span class="model-chip" :title="'目前模型：' + selectedModel">
+            <span class="model-dot"></span>{{ selectedModel }}
+          </span>
         </div>
 
         <div class="controls">
@@ -369,6 +376,28 @@ onMounted(() => {
               </option>
             </select>
           </label>
+
+          <!-- 淺色 / 深色切換 -->
+          <div class="theme-switch" role="group" aria-label="切換淺色或深色模式">
+            <button
+              type="button"
+              :class="['theme-btn', { active: theme === 'light' }]"
+              :aria-pressed="theme === 'light'"
+              title="淺色模式"
+              @click="setTheme('light')"
+            >
+              <Sun :size="15" />
+            </button>
+            <button
+              type="button"
+              :class="['theme-btn', { active: theme === 'dark' }]"
+              :aria-pressed="theme === 'dark'"
+              title="深色模式"
+              @click="setTheme('dark')"
+            >
+              <Moon :size="15" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -386,8 +415,10 @@ onMounted(() => {
         <div class="thread">
           <!-- 空狀態：歡迎畫面 + 快速開始 -->
           <div v-if="showEmptyState" class="empty-state">
-            <div class="hero-icon">
-              <Sparkles :size="28" />
+            <span class="eyebrow"><span class="eyebrow-dot"></span>AI PLATFORM · BYOK</span>
+
+            <div class="hero-orb">
+              <Sparkles :size="30" :stroke-width="2" />
             </div>
             <h3>今天想聊些什麼？</h3>
             <p>選擇一個起點，或直接在下方輸入你的問題</p>
@@ -397,10 +428,10 @@ onMounted(() => {
                 v-for="s in suggestions"
                 :key="s.title"
                 type="button"
-                class="suggestion-card"
+                :class="['suggestion-card', 'hue-' + s.hue]"
                 @click="applySuggestion(s.prompt)"
               >
-                <span class="s-icon"><component :is="s.icon" :size="18" /></span>
+                <span class="s-icon"><component :is="s.icon" :size="19" /></span>
                 <span class="s-text">
                   <span class="s-title">{{ s.title }}</span>
                   <span class="s-desc">{{ s.desc }}</span>
@@ -468,8 +499,10 @@ onMounted(() => {
 .chat-container {
   display: flex;
   height: calc(100vh - 64px);
-  background-color: var(--color-bg-base);
+  background-color: var(--t-bg);
+  color: var(--t-text);
   position: relative;
+  transition: background-color 0.25s ease;
 }
 
 /* ───────── 主對話區 ───────── */
@@ -478,41 +511,90 @@ onMounted(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background:
-    radial-gradient(900px 380px at 50% -120px, rgba(59, 130, 246, 0.08), transparent 70%),
-    var(--color-bg-base);
+  background: var(--t-bg);
   position: relative;
+  transition: background-color 0.25s ease;
+}
+
+/* 科技感背景：頂部彩色光暈 + 點陣格線，往下淡出 */
+.chat-main::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(720px 340px at 18% -90px, var(--t-glow-a), transparent 70%),
+    radial-gradient(620px 320px at 88% -70px, var(--t-glow-b), transparent 70%),
+    radial-gradient(var(--t-dot) 1px, transparent 1.2px);
+  background-size: auto, auto, 24px 24px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 30%, transparent 80%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 30%, transparent 80%);
+}
+
+.chat-header,
+.error-banner,
+.messages-container,
+.chat-input-area {
+  position: relative;
+  z-index: 1;
 }
 
 .chat-header {
   height: 60px;
   flex-shrink: 0;
   padding: 0 28px;
-  background: rgba(9, 13, 22, 0.6);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--color-border);
+  background: var(--t-glass);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--t-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  transition: background-color 0.25s ease, border-color 0.25s ease;
 }
 
 .conv-heading {
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .conv-heading h2 {
   font-size: 1rem;
   font-weight: 650;
-  color: var(--color-text-main);
+  color: var(--t-text);
   letter-spacing: -0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--t-border);
+  background: var(--t-surface-2);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--t-text-muted);
+}
+
+.model-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--t-ok-dot);
+  box-shadow: 0 0 8px var(--t-ok-dot);
+}
+
 .controls {
   display: flex;
+  align-items: center;
   gap: 12px;
   flex-shrink: 0;
 }
@@ -523,22 +605,26 @@ onMounted(() => {
   gap: 7px;
   padding: 0 6px 0 12px;
   height: 36px;
-  border-radius: var(--radius-full);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.04);
+  border-radius: 9999px;
+  border: 1px solid var(--t-border-strong);
+  background: var(--t-surface);
+  box-shadow: var(--t-shadow-card);
   font-size: 0.8rem;
-  color: var(--color-text-muted);
-  transition: border-color 0.2s, background 0.2s;
+  color: var(--t-text-muted);
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
 
-.key-select:focus-within,
 .key-select:hover {
-  border-color: var(--color-border-hover);
-  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--t-border-accent);
+}
+
+.key-select:focus-within {
+  border-color: var(--t-border-accent);
+  box-shadow: 0 0 0 3px var(--t-ring);
 }
 
 .key-icon {
-  color: var(--color-primary-hover);
+  color: var(--t-primary);
 }
 
 .key-select select {
@@ -547,7 +633,7 @@ onMounted(() => {
   padding: 0 8px 0 2px;
   border: none;
   background: transparent;
-  color: var(--color-text-main);
+  color: var(--t-text);
   font-family: inherit;
   font-size: 0.84rem;
   font-weight: 500;
@@ -556,13 +642,47 @@ onMounted(() => {
 }
 
 .key-select select option {
-  background: var(--color-bg-card);
-  color: var(--color-text-main);
+  background: var(--t-surface);
+  color: var(--t-text);
 }
 
 .key-select select:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* 淺色 / 深色 切換開關 */
+.theme-switch {
+  display: flex;
+  padding: 3px;
+  gap: 2px;
+  height: 36px;
+  border-radius: 9999px;
+  border: 1px solid var(--t-border-strong);
+  background: var(--t-seg-bg);
+}
+
+.theme-btn {
+  width: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--t-text-subtle);
+  cursor: pointer;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.theme-btn:hover {
+  color: var(--t-text);
+}
+
+.theme-btn.active {
+  background: var(--t-surface);
+  color: var(--t-primary);
+  box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.3);
 }
 
 .error-banner {
@@ -571,10 +691,10 @@ onMounted(() => {
   gap: 10px;
   margin: 12px 28px 0;
   padding: 10px 14px;
-  border-radius: var(--radius-md);
-  background: rgba(239, 68, 68, 0.12);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  color: #fca5a5;
+  border-radius: 12px;
+  background: var(--t-err-bg);
+  border: 1px solid var(--t-err-border);
+  color: var(--t-err-fg);
   font-size: 0.86rem;
 }
 
@@ -595,7 +715,7 @@ onMounted(() => {
 
 .banner-close:hover {
   opacity: 1;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--t-hover-fill);
 }
 
 .messages-container {
@@ -620,102 +740,150 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 40px 0 24px;
-  animation: rise 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+  padding: 32px 0 24px;
+  animation: rise 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.hero-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 20px;
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  margin-bottom: 26px;
+  border-radius: 9999px;
+  border: 1px solid var(--t-border-accent);
+  background: var(--t-primary-soft);
+  color: var(--t-primary-text);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+.eyebrow-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--t-primary);
+  box-shadow: 0 0 10px var(--t-primary);
+}
+
+.hero-orb {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  border-radius: 24px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #bfdbfe;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.28), rgba(139, 92, 246, 0.28));
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 10px 40px -8px rgba(59, 130, 246, 0.5);
-  margin-bottom: 22px;
+  color: #ffffff;
+  background: var(--t-primary-grad);
+  box-shadow: 0 18px 44px -10px var(--t-primary-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  margin-bottom: 24px;
+}
+
+.hero-orb::before,
+.hero-orb::after {
+  content: '';
+  position: absolute;
+  border-radius: 30px;
+  border: 1px solid var(--t-border-accent);
+  pointer-events: none;
+}
+
+.hero-orb::before {
+  inset: -9px;
+  opacity: 0.55;
+}
+
+.hero-orb::after {
+  inset: -19px;
+  border-radius: 36px;
+  opacity: 0.25;
 }
 
 .empty-state h3 {
-  font-size: 1.7rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  background: linear-gradient(135deg, #f8fafc 30%, #93c5fd);
+  font-size: 1.9rem;
+  font-weight: 750;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  background: var(--t-title-grad);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 
 .empty-state p {
-  margin-top: 8px;
-  font-size: 0.95rem;
-  color: var(--color-text-muted);
+  margin-top: 10px;
+  font-size: 0.96rem;
+  color: var(--t-text-muted);
 }
 
 .suggestion-grid {
-  margin-top: 34px;
+  margin-top: 36px;
   width: 100%;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
 }
 
 .suggestion-card {
   display: flex;
   align-items: flex-start;
-  gap: 13px;
-  padding: 16px;
+  gap: 14px;
+  padding: 16px 18px;
   text-align: left;
   font-family: inherit;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border);
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--color-text-main);
+  border-radius: 18px;
+  border: 1px solid var(--t-border);
+  background: var(--t-surface);
+  box-shadow: var(--t-shadow-card);
+  color: var(--t-text);
   cursor: pointer;
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s, background 0.2s, box-shadow 0.2s;
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s, box-shadow 0.2s;
 }
 
 .suggestion-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--color-border-hover);
-  background: rgba(59, 130, 246, 0.07);
-  box-shadow: 0 10px 28px -12px rgba(59, 130, 246, 0.45);
+  transform: translateY(-3px);
+  border-color: var(--t-border-accent);
+  box-shadow: 0 18px 36px -16px var(--t-primary-shadow);
 }
 
 .s-icon {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
-  color: var(--color-primary-hover);
-  background: var(--color-primary-subtle);
+  border-radius: 12px;
 }
+
+.hue-blue .s-icon { background: var(--t-hue-blue-bg); color: var(--t-hue-blue-fg); }
+.hue-violet .s-icon { background: var(--t-hue-violet-bg); color: var(--t-hue-violet-fg); }
+.hue-green .s-icon { background: var(--t-hue-green-bg); color: var(--t-hue-green-fg); }
+.hue-amber .s-icon { background: var(--t-hue-amber-bg); color: var(--t-hue-amber-fg); }
 
 .s-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
 }
 
 .s-title {
-  font-size: 0.92rem;
-  font-weight: 600;
+  font-size: 0.93rem;
+  font-weight: 650;
 }
 
 .s-desc {
   font-size: 0.8rem;
-  color: var(--color-text-muted);
+  color: var(--t-text-muted);
   line-height: 1.45;
 }
 
 @keyframes rise {
-  from { opacity: 0; transform: translateY(12px); }
+  from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
@@ -724,7 +892,7 @@ onMounted(() => {
 .chat-input-area {
   flex-shrink: 0;
   padding: 8px 28px 76px;
-  background: linear-gradient(to top, var(--color-bg-base) 70%, transparent);
+  background: linear-gradient(to top, var(--t-bg) 68%, transparent);
 }
 
 .input-wrapper {
@@ -732,15 +900,15 @@ onMounted(() => {
   margin: 0 auto;
   padding: 12px 12px 10px 18px;
   border-radius: 22px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: var(--color-bg-input);
-  box-shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.6);
-  transition: border-color 0.2s, box-shadow 0.2s;
+  border: 1px solid var(--t-border-strong);
+  background: var(--t-input-bg);
+  box-shadow: var(--t-shadow-card);
+  transition: border-color 0.2s, box-shadow 0.2s, background-color 0.25s;
 }
 
 .input-wrapper:focus-within {
-  border-color: var(--color-border-active);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2), 0 16px 40px -16px rgba(0, 0, 0, 0.6);
+  border-color: var(--t-border-accent);
+  box-shadow: 0 0 0 4px var(--t-ring), var(--t-shadow-card);
 }
 
 .input-wrapper textarea {
@@ -751,7 +919,7 @@ onMounted(() => {
   padding: 4px 0;
   border: none;
   background: transparent;
-  color: var(--color-text-main);
+  color: var(--t-text);
   font-family: inherit;
   font-size: 0.97rem;
   line-height: 1.6;
@@ -760,7 +928,7 @@ onMounted(() => {
 }
 
 .input-wrapper textarea::placeholder {
-  color: var(--color-text-subtle);
+  color: var(--t-text-subtle);
 }
 
 .input-bar {
@@ -773,17 +941,17 @@ onMounted(() => {
 
 .input-hint {
   font-size: 0.72rem;
-  color: var(--color-text-subtle);
+  color: var(--t-text-subtle);
 }
 
 .input-hint kbd {
   font-family: var(--font-mono);
   font-size: 0.68rem;
-  padding: 1px 5px;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--color-text-muted);
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--t-border-strong);
+  background: var(--t-surface-2);
+  color: var(--t-text-muted);
 }
 
 .send-btn,
@@ -798,17 +966,16 @@ onMounted(() => {
 }
 
 .send-btn {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
-  background: var(--color-primary-gradient);
-  color: #ffffff;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.4);
+  background: var(--t-primary-grad);
+  color: var(--t-on-primary);
+  box-shadow: 0 8px 18px -6px var(--t-primary-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 .send-btn:hover:not(:disabled) {
-  transform: translateY(-1px) scale(1.04);
-  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.5);
+  transform: translateY(-1px) scale(1.05);
 }
 
 .send-btn:disabled {
@@ -819,23 +986,26 @@ onMounted(() => {
 
 .stop-btn {
   gap: 7px;
-  height: 36px;
+  height: 38px;
   padding: 0 16px;
-  border-radius: var(--radius-full);
+  border-radius: 9999px;
   font-size: 0.84rem;
   font-weight: 600;
-  color: #fde68a;
-  background: rgba(245, 158, 11, 0.15);
-  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: var(--t-warn-fg);
+  background: var(--t-warn-bg);
+  border: 1px solid var(--t-warn-border);
 }
 
 .stop-btn:hover {
-  background: rgba(245, 158, 11, 0.25);
+  transform: translateY(-1px);
 }
 
 @media (max-width: 900px) {
   .suggestion-grid {
     grid-template-columns: 1fr;
+  }
+  .model-chip {
+    display: none;
   }
 }
 </style>

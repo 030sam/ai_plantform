@@ -52,17 +52,17 @@ defineProps<{
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: #bfdbfe;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.25), rgba(139, 92, 246, 0.25));
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 0 18px rgba(56, 189, 248, 0.25);
+  color: var(--t-avatar-fg);
+  background: var(--t-avatar-bg);
+  border: 1px solid var(--t-avatar-border);
+  box-shadow: 0 0 20px -2px var(--t-stream);
 }
 
 .message-bubble {
   flex: 1;
   min-width: 0;
   padding-top: 2px;
-  color: #e2e8f0;
+  color: var(--t-text);
 }
 
 .message-header {
@@ -70,32 +70,34 @@ defineProps<{
   align-items: center;
   gap: 8px;
   font-size: 0.76rem;
-  color: #94a3b8;
+  color: var(--t-text-subtle);
   margin-bottom: 6px;
 }
 
 .role-name {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
   font-weight: 600;
-  color: #7dd3fc;
+  color: var(--t-primary-text);
 }
 
 .status-tag.streaming {
-  color: #38bdf8;
+  color: var(--t-stream);
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 0.7rem;
   padding: 1px 9px;
   border-radius: 9999px;
-  background: rgba(56, 189, 248, 0.1);
+  background: var(--t-stream-bg);
 }
 
 .pulse-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #38bdf8;
-  box-shadow: 0 0 8px #38bdf8;
+  background: var(--t-stream);
+  box-shadow: 0 0 8px var(--t-stream);
   animation: pulse 1.2s infinite;
 }
 
@@ -116,31 +118,34 @@ defineProps<{
 }
 
 .message-body :deep(a) {
-  color: #60a5fa;
+  color: var(--t-link);
 }
 
 .message-body :deep(pre) {
-  background: #0b0f19;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
+  background: var(--t-code-bg);
+  border: 1px solid var(--t-code-border);
+  border-radius: 14px;
   padding: 14px 16px;
   overflow-x: auto;
   margin: 12px 0;
   font-family: var(--font-mono);
   font-size: 0.86rem;
   line-height: 1.6;
+  box-shadow: var(--t-shadow-card);
 }
 
 .message-body :deep(pre code) {
   background: transparent;
+  color: var(--t-code-fg);
   padding: 0;
 }
 
 .message-body :deep(code) {
   font-family: var(--font-mono);
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--t-inline-code-bg);
+  color: var(--t-inline-code-fg);
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: 6px;
   font-size: 0.87em;
 }
 
@@ -162,8 +167,8 @@ defineProps<{
   margin-left: 3px;
   vertical-align: text-bottom;
   border-radius: 2px;
-  background: #38bdf8;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+  background: var(--t-stream);
+  box-shadow: 0 0 10px var(--t-stream);
   animation: blink 0.9s infinite;
 }
 

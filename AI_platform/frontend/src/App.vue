@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
+import { Orbit, MessageSquare, ChartColumn, KeyRound, Settings2, Lightbulb } from 'lucide-vue-next';
 import ChatView from './views/ChatView.vue';
 import DashboardView from './views/DashboardView.vue';
 import KeysView from './views/KeysView.vue';
 import ModesView from './views/ModesView.vue';
 import OnboardingModal from './components/OnboardingModal.vue';
+import { useTheme } from './composables/useTheme';
 
 interface HealthData {
   status: string;
@@ -16,6 +18,10 @@ interface HealthData {
 const currentTab = ref<'chat' | 'dashboard' | 'keys' | 'modes'>('chat');
 const health = ref<HealthData | null>(null);
 const showOnboarding = ref(false);
+
+// 目前只有首頁(對話室)支援淺色/深色；其他頁面維持原本的深色
+const { theme } = useTheme();
+const layoutTheme = computed(() => (currentTab.value === 'chat' ? theme.value : 'dark'));
 
 function handleNavigateTab(tab: 'chat' | 'dashboard' | 'keys' | 'modes') {
   currentTab.value = tab;
@@ -44,12 +50,12 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="layout">
+  <div class="layout" :data-theme="layoutTheme">
     <!-- 頂部全域現代化導航列 -->
     <header class="header">
       <div class="header-left">
         <div class="brand-logo">
-          <span class="logo-icon">🪐</span>
+          <Orbit :size="20" :stroke-width="2.2" />
         </div>
         <div class="brand-info">
           <h1 class="app-title">AI Platform <span class="byok-tag">BYOK</span></h1>
@@ -67,25 +73,25 @@ onMounted(async () => {
             :class="['nav-btn', { active: currentTab === 'chat' }]"
             @click="currentTab = 'chat'"
           >
-            <span class="btn-icon">💬</span> 對話室
+            <MessageSquare :size="16" class="btn-icon" /> 對話室
           </button>
           <button
             :class="['nav-btn', { active: currentTab === 'dashboard' }]"
             @click="currentTab = 'dashboard'"
           >
-            <span class="btn-icon">📊</span> 限流儀表板
+            <ChartColumn :size="16" class="btn-icon" /> 限流儀表板
           </button>
           <button
             :class="['nav-btn', { active: currentTab === 'keys' }]"
             @click="currentTab = 'keys'"
           >
-            <span class="btn-icon">🔑</span> 金鑰管理
+            <KeyRound :size="16" class="btn-icon" /> 金鑰管理
           </button>
           <button
             :class="['nav-btn', { active: currentTab === 'modes' }]"
             @click="currentTab = 'modes'"
           >
-            <span class="btn-icon">⚙️</span> 模式設定
+            <Settings2 :size="16" class="btn-icon" /> 模式設定
           </button>
         </nav>
 
@@ -94,7 +100,7 @@ onMounted(async () => {
           @click="showOnboarding = true"
           title="開啟新手指引教學"
         >
-          <span class="guide-icon">💡</span> 新手指引
+          <Lightbulb :size="15" class="guide-icon" /> 新手指引
         </button>
       </div>
     </header>
@@ -121,14 +127,15 @@ onMounted(async () => {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background-color: var(--color-bg-base);
+  background-color: var(--t-bg, var(--color-bg-base));
+  transition: background-color 0.25s ease;
 }
 
 .header {
   height: 64px;
-  background: rgba(15, 23, 42, 0.85);
+  background: var(--t-glass);
   backdrop-filter: blur(16px);
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--t-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -136,6 +143,7 @@ onMounted(async () => {
   position: sticky;
   top: 0;
   z-index: 50;
+  transition: background-color 0.25s ease, border-color 0.25s ease;
 }
 
 .header-left {
@@ -147,17 +155,13 @@ onMounted(async () => {
 .brand-logo {
   width: 38px;
   height: 38px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.2), rgba(139, 92, 246, 0.2));
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  background: var(--t-primary-grad);
+  color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.15);
-}
-
-.logo-icon {
-  font-size: 1.25rem;
+  box-shadow: 0 6px 16px -4px var(--t-primary-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 .brand-info {
@@ -169,7 +173,7 @@ onMounted(async () => {
   font-size: 1.05rem;
   font-weight: 700;
   letter-spacing: -0.01em;
-  color: #f8fafc;
+  color: var(--t-text);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -177,18 +181,20 @@ onMounted(async () => {
 }
 
 .byok-tag {
-  font-size: 0.65rem;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
   padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(59, 130, 246, 0.2);
-  color: #60a5fa;
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  border-radius: 5px;
+  background: var(--t-primary-soft);
+  color: var(--t-primary-text);
+  border: 1px solid var(--t-border-accent);
   font-weight: 700;
+  letter-spacing: 0.04em;
 }
 
 .app-sub {
   font-size: 0.7rem;
-  color: #64748b;
+  color: var(--t-text-subtle);
   line-height: 1.2;
 }
 
@@ -206,15 +212,15 @@ onMounted(async () => {
 }
 
 .mode-indicator.mock {
-  background: rgba(245, 158, 11, 0.12);
-  color: #fbbf24;
-  border-color: rgba(245, 158, 11, 0.25);
+  background: var(--t-warn-bg);
+  color: var(--t-warn-fg);
+  border-color: var(--t-warn-border);
 }
 
 .mode-indicator.live {
-  background: rgba(16, 185, 129, 0.12);
-  color: #34d399;
-  border-color: rgba(16, 185, 129, 0.25);
+  background: var(--t-ok-bg);
+  color: var(--t-ok-fg);
+  border-color: var(--t-ok-border);
 }
 
 .status-dot {
@@ -224,13 +230,13 @@ onMounted(async () => {
 }
 
 .mode-indicator.mock .status-dot {
-  background: #f59e0b;
-  box-shadow: 0 0 8px #f59e0b;
+  background: var(--t-warn-dot);
+  box-shadow: 0 0 8px var(--t-warn-dot);
 }
 
 .mode-indicator.live .status-dot {
-  background: #10b981;
-  box-shadow: 0 0 8px #10b981;
+  background: var(--t-ok-dot);
+  box-shadow: 0 0 8px var(--t-ok-dot);
 }
 
 .header-right {
@@ -243,11 +249,12 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
-  background: rgba(59, 130, 246, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  border-radius: 8px;
-  color: #60a5fa;
+  padding: 7px 14px;
+  background: var(--t-primary-soft);
+  border: 1px solid var(--t-border-accent);
+  border-radius: 10px;
+  color: var(--t-primary-text);
+  font-family: inherit;
   font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
@@ -255,51 +262,45 @@ onMounted(async () => {
 }
 
 .guide-btn:hover {
-  background: rgba(59, 130, 246, 0.22);
-  color: #93c5fd;
-  border-color: rgba(59, 130, 246, 0.5);
-  box-shadow: 0 0 14px rgba(59, 130, 246, 0.25);
+  box-shadow: 0 6px 16px -6px var(--t-primary-shadow);
   transform: translateY(-1px);
-}
-
-.guide-icon {
-  font-size: 0.92rem;
 }
 
 .nav-tabs {
   display: flex;
-  gap: 6px;
-  background: rgba(15, 23, 42, 0.6);
+  gap: 4px;
+  background: var(--t-seg-bg);
   padding: 4px;
   border-radius: 12px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--t-border);
 }
 
 .nav-btn {
   padding: 7px 16px;
-  border-radius: 8px;
+  border-radius: 9px;
   border: 1px solid transparent;
   background: transparent;
-  color: #94a3b8;
+  color: var(--t-text-muted);
   cursor: pointer;
+  font-family: inherit;
   font-size: 0.86rem;
   font-weight: 500;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .nav-btn:hover {
-  color: #f8fafc;
-  background: rgba(255, 255, 255, 0.05);
+  color: var(--t-text);
+  background: var(--t-hover-fill);
 }
 
 .nav-btn.active {
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--t-primary-grad);
+  color: var(--t-on-primary);
   font-weight: 600;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+  box-shadow: 0 6px 14px -4px var(--t-primary-shadow);
 }
 
 .main-body {

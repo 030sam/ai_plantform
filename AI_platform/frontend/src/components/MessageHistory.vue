@@ -75,7 +75,7 @@ function getMessageText(msg: ChatMessage): string {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* 使用者：靠右的淡色氣泡 */
+/* 使用者：靠右的漸層氣泡 */
 .message-row.user {
   align-self: flex-end;
   flex-direction: row-reverse;
@@ -96,29 +96,29 @@ function getMessageText(msg: ChatMessage): string {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: #bfdbfe;
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.25), rgba(139, 92, 246, 0.25));
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--t-avatar-fg);
+  background: var(--t-avatar-bg);
+  border: 1px solid var(--t-avatar-border);
 }
 
 .message-row.user .message-avatar {
-  color: #e2e8f0;
-  background: #1e293b;
-  border-color: rgba(255, 255, 255, 0.1);
+  color: var(--t-user-avatar-fg);
+  background: var(--t-user-avatar-bg);
+  border-color: var(--t-border);
 }
 
 .message-bubble {
   min-width: 0;
-  color: #e2e8f0;
+  color: var(--t-text);
 }
 
 .message-row.user .message-bubble {
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: var(--t-primary-grad);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 18px 18px 4px 18px;
   padding: 12px 18px;
   color: #ffffff;
-  box-shadow: 0 8px 20px -6px rgba(37, 99, 235, 0.45);
+  box-shadow: 0 12px 24px -8px var(--t-primary-shadow);
 }
 
 .message-row.assistant .message-bubble,
@@ -127,13 +127,13 @@ function getMessageText(msg: ChatMessage): string {
   padding-top: 2px;
 }
 
-.message-row.aborted .message-bubble,
-.message-row.failed .message-bubble {
+.message-row.aborted.assistant .message-bubble,
+.message-row.failed.assistant .message-bubble {
   padding-left: 14px;
 }
 
 .message-row.aborted.assistant .message-bubble {
-  border-left: 3px solid #f59e0b;
+  border-left: 3px solid var(--t-warn-dot);
 }
 
 .message-row.failed.assistant .message-bubble {
@@ -145,12 +145,12 @@ function getMessageText(msg: ChatMessage): string {
   align-items: center;
   gap: 8px;
   font-size: 0.76rem;
-  color: #94a3b8;
+  color: var(--t-text-subtle);
   margin-bottom: 6px;
 }
 
 .message-row.user .message-header {
-  color: rgba(255, 255, 255, 0.75);
+  color: rgba(255, 255, 255, 0.78);
   justify-content: flex-end;
 }
 
@@ -159,7 +159,9 @@ function getMessageText(msg: ChatMessage): string {
 }
 
 .message-row.assistant .role-name {
-  color: #7dd3fc;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--t-primary-text);
 }
 
 .status-tag {
@@ -172,13 +174,13 @@ function getMessageText(msg: ChatMessage): string {
 }
 
 .status-tag.aborted {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
+  background: var(--t-warn-bg);
+  color: var(--t-warn-fg);
 }
 
 .status-tag.failed {
-  background: rgba(239, 68, 68, 0.15);
-  color: #f87171;
+  background: var(--t-err-bg);
+  color: var(--t-err-fg);
 }
 
 .message-body {
@@ -206,48 +208,55 @@ function getMessageText(msg: ChatMessage): string {
 }
 
 .message-body :deep(a) {
-  color: #60a5fa;
+  color: var(--t-link);
   text-underline-offset: 3px;
+}
+
+.message-row.user .message-body :deep(a) {
+  color: #ffffff;
 }
 
 .message-body :deep(blockquote) {
   margin: 10px 0;
   padding: 2px 14px;
-  border-left: 3px solid rgba(59, 130, 246, 0.5);
-  color: #94a3b8;
+  border-left: 3px solid var(--t-quote);
+  color: var(--t-text-muted);
 }
 
+/* 程式碼區塊：兩種主題都維持深色，對比最清楚 */
 .message-body :deep(pre) {
-  background: #0b0f19;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
+  background: var(--t-code-bg);
+  border: 1px solid var(--t-code-border);
+  border-radius: 14px;
   padding: 14px 16px;
   overflow-x: auto;
   margin: 12px 0;
   font-family: var(--font-mono);
   font-size: 0.86rem;
   line-height: 1.6;
+  box-shadow: var(--t-shadow-card);
 }
 
 .message-body :deep(pre code) {
   background: transparent;
+  color: var(--t-code-fg);
   padding: 0;
-  color: #e2e8f0;
 }
 
 .message-body :deep(code) {
   font-family: var(--font-mono);
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--t-inline-code-bg);
+  color: var(--t-inline-code-fg);
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: 6px;
   font-size: 0.87em;
 }
 
 .message-row.user .message-body :deep(code) {
-  background: rgba(0, 0, 0, 0.25);
+  background: rgba(0, 0, 0, 0.22);
+  color: #ffffff;
 }
 
-/* 程式碼語法高亮配色 */
 .message-body :deep(.hljs-keyword),
 .message-body :deep(.hljs-selector-tag),
 .message-body :deep(.hljs-built_in) { color: #c4b5fd; }
@@ -262,21 +271,21 @@ function getMessageText(msg: ChatMessage): string {
 .message-footer {
   margin-top: 10px;
   font-size: 0.72rem;
-  color: #64748b;
   display: flex;
   justify-content: flex-start;
 }
 
 .token-usage {
-  background: rgba(255, 255, 255, 0.04);
+  font-family: var(--font-mono);
+  background: var(--t-surface-2);
   padding: 2px 10px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  color: #93c5fd;
+  border: 1px solid var(--t-border);
+  color: var(--t-text-muted);
 }
 
 .estimate-badge {
-  color: #f59e0b;
+  color: var(--t-warn-fg);
   margin-left: 4px;
 }
 </style>

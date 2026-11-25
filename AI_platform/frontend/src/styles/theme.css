@@ -1,0 +1,194 @@
+/* ============================================================
+   首頁雙主題 (Light 為主 / Dark)
+   只在帶有 data-theme 的容器內生效，不影響其他頁面的全域 token
+   ============================================================ */
+
+/* ───────── 淺色：清爽科技感 (預設) ───────── */
+[data-theme='light'] {
+  color-scheme: light;
+
+  --t-bg: #f3f5fb;
+  --t-glow-a: rgba(99, 102, 241, 0.16);
+  --t-glow-b: rgba(14, 165, 233, 0.13);
+  --t-dot: rgba(79, 70, 229, 0.17);
+
+  --t-surface: #ffffff;
+  --t-surface-2: #f1f4fa;
+  --t-surface-hover: #eef2ff;
+  --t-sidebar: #fbfcff;
+  --t-glass: rgba(255, 255, 255, 0.78);
+  --t-input-bg: #ffffff;
+  --t-seg-bg: #e9edf6;
+  --t-hover-fill: rgba(15, 23, 42, 0.05);
+
+  --t-border: rgba(15, 23, 42, 0.09);
+  --t-border-strong: rgba(15, 23, 42, 0.16);
+  --t-border-accent: rgba(79, 70, 229, 0.45);
+
+  --t-text: #0f172a;
+  --t-text-muted: #475569;
+  --t-text-subtle: #8492a6;
+
+  --t-primary: #4f46e5;
+  --t-primary-grad: linear-gradient(135deg, #6366f1 0%, #2563eb 100%);
+  --t-primary-soft: rgba(79, 70, 229, 0.09);
+  --t-primary-text: #4338ca;
+  --t-ring: rgba(99, 102, 241, 0.28);
+  --t-primary-shadow: rgba(79, 70, 229, 0.34);
+  --t-on-primary: #ffffff;
+
+  --t-avatar-bg: linear-gradient(135deg, #e0e7ff, #dbeafe);
+  --t-avatar-fg: #4338ca;
+  --t-avatar-border: rgba(79, 70, 229, 0.2);
+  --t-user-avatar-bg: #e2e8f0;
+  --t-user-avatar-fg: #334155;
+
+  --t-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 28px -14px rgba(15, 23, 42, 0.16);
+  --t-shadow-pop: 0 28px 64px -16px rgba(15, 23, 42, 0.3);
+
+  --t-code-bg: #0f172a;
+  --t-code-fg: #e2e8f0;
+  --t-code-border: rgba(15, 23, 42, 0.12);
+  --t-inline-code-bg: #eef2ff;
+  --t-inline-code-fg: #4338ca;
+  --t-link: #2563eb;
+  --t-quote: rgba(79, 70, 229, 0.5);
+
+  --t-ok-bg: rgba(16, 185, 129, 0.12);
+  --t-ok-fg: #047857;
+  --t-ok-border: rgba(16, 185, 129, 0.32);
+  --t-ok-dot: #10b981;
+  --t-warn-bg: rgba(245, 158, 11, 0.14);
+  --t-warn-fg: #b45309;
+  --t-warn-border: rgba(245, 158, 11, 0.38);
+  --t-warn-dot: #f59e0b;
+  --t-err-bg: rgba(239, 68, 68, 0.08);
+  --t-err-fg: #b91c1c;
+  --t-err-border: rgba(239, 68, 68, 0.3);
+
+  --t-stream: #0284c7;
+  --t-stream-bg: rgba(2, 132, 199, 0.1);
+  --t-scroll: #cbd5e1;
+  --t-title-grad: linear-gradient(135deg, #0f172a 15%, #4f46e5 85%);
+
+  --t-hue-blue-bg: rgba(37, 99, 235, 0.1);
+  --t-hue-blue-fg: #2563eb;
+  --t-hue-violet-bg: rgba(124, 58, 237, 0.1);
+  --t-hue-violet-fg: #7c3aed;
+  --t-hue-green-bg: rgba(5, 150, 105, 0.1);
+  --t-hue-green-fg: #059669;
+  --t-hue-amber-bg: rgba(217, 119, 6, 0.12);
+  --t-hue-amber-fg: #d97706;
+
+  /* 模型選擇器 */
+  --t-pop-bg: #ffffff;
+  --t-pop-bg-alt: rgba(255, 255, 255, 0.92);
+  --t-card-bg: #f8fafc;
+  --t-card-hover: #f1f5ff;
+  --t-card-selected-bg: linear-gradient(145deg, #eef2ff, #ffffff);
+  --t-badge-light-bg: #e2e8f0;
+  --t-badge-light-fg: #475569;
+  --t-badge-stable-bg: #e0e7ff;
+  --t-badge-stable-fg: #4338ca;
+  --t-chip-bg: #f1f5f9;
+  --t-chip-fg: #475569;
+  --t-chip-ctx: #2563eb;
+  --t-chip-speed: #b45309;
+}
+
+/* ───────── 深色：沿用原本的科技暗色 ───────── */
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --t-bg: #090d16;
+  --t-glow-a: rgba(59, 130, 246, 0.12);
+  --t-glow-b: rgba(139, 92, 246, 0.1);
+  --t-dot: rgba(148, 163, 184, 0.14);
+
+  --t-surface: #131c30;
+  --t-surface-2: rgba(255, 255, 255, 0.04);
+  --t-surface-hover: rgba(59, 130, 246, 0.09);
+  --t-sidebar: #0b1120;
+  --t-glass: rgba(15, 23, 42, 0.8);
+  --t-input-bg: #0f1829;
+  --t-seg-bg: rgba(15, 23, 42, 0.6);
+  --t-hover-fill: rgba(255, 255, 255, 0.06);
+
+  --t-border: rgba(255, 255, 255, 0.08);
+  --t-border-strong: rgba(255, 255, 255, 0.14);
+  --t-border-accent: rgba(96, 165, 250, 0.5);
+
+  --t-text: #f8fafc;
+  --t-text-muted: #94a3b8;
+  --t-text-subtle: #64748b;
+
+  --t-primary: #3b82f6;
+  --t-primary-grad: linear-gradient(135deg, #3b82f6, #1d4ed8);
+  --t-primary-soft: rgba(59, 130, 246, 0.15);
+  --t-primary-text: #93c5fd;
+  --t-ring: rgba(59, 130, 246, 0.3);
+  --t-primary-shadow: rgba(37, 99, 235, 0.42);
+  --t-on-primary: #ffffff;
+
+  --t-avatar-bg: linear-gradient(135deg, rgba(59, 130, 246, 0.25), rgba(139, 92, 246, 0.25));
+  --t-avatar-fg: #bfdbfe;
+  --t-avatar-border: rgba(255, 255, 255, 0.12);
+  --t-user-avatar-bg: #1e293b;
+  --t-user-avatar-fg: #e2e8f0;
+
+  --t-shadow-card: 0 12px 32px -16px rgba(0, 0, 0, 0.6);
+  --t-shadow-pop: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
+
+  --t-code-bg: #0b0f19;
+  --t-code-fg: #e2e8f0;
+  --t-code-border: rgba(255, 255, 255, 0.08);
+  --t-inline-code-bg: rgba(255, 255, 255, 0.08);
+  --t-inline-code-fg: #e2e8f0;
+  --t-link: #60a5fa;
+  --t-quote: rgba(59, 130, 246, 0.5);
+
+  --t-ok-bg: rgba(16, 185, 129, 0.12);
+  --t-ok-fg: #34d399;
+  --t-ok-border: rgba(16, 185, 129, 0.25);
+  --t-ok-dot: #10b981;
+  --t-warn-bg: rgba(245, 158, 11, 0.12);
+  --t-warn-fg: #fbbf24;
+  --t-warn-border: rgba(245, 158, 11, 0.25);
+  --t-warn-dot: #f59e0b;
+  --t-err-bg: rgba(239, 68, 68, 0.12);
+  --t-err-fg: #fca5a5;
+  --t-err-border: rgba(239, 68, 68, 0.3);
+
+  --t-stream: #38bdf8;
+  --t-stream-bg: rgba(56, 189, 248, 0.1);
+  --t-scroll: #334155;
+  --t-title-grad: linear-gradient(135deg, #f8fafc 30%, #93c5fd);
+
+  --t-hue-blue-bg: rgba(59, 130, 246, 0.16);
+  --t-hue-blue-fg: #60a5fa;
+  --t-hue-violet-bg: rgba(139, 92, 246, 0.17);
+  --t-hue-violet-fg: #a78bfa;
+  --t-hue-green-bg: rgba(16, 185, 129, 0.15);
+  --t-hue-green-fg: #34d399;
+  --t-hue-amber-bg: rgba(245, 158, 11, 0.15);
+  --t-hue-amber-fg: #fbbf24;
+
+  --t-pop-bg: #0f172a;
+  --t-pop-bg-alt: rgba(30, 41, 59, 0.95);
+  --t-card-bg: #1e293b;
+  --t-card-hover: #243247;
+  --t-card-selected-bg: linear-gradient(145deg, #1e3a5f, #1e293b);
+  --t-badge-light-bg: #475569;
+  --t-badge-light-fg: #e2e8f0;
+  --t-badge-stable-bg: #334155;
+  --t-badge-stable-fg: #93c5fd;
+  --t-chip-bg: rgba(15, 23, 42, 0.6);
+  --t-chip-fg: #cbd5e1;
+  --t-chip-ctx: #93c5fd;
+  --t-chip-speed: #fde047;
+}
+
+/* 兩種主題共用 */
+[data-theme] ::-webkit-scrollbar-thumb {
+  background: var(--t-scroll);
+}
