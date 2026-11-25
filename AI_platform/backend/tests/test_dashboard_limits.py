@@ -146,3 +146,34 @@ async def test_get_dashboard_limits_active_model_and_card_structure():
     assert flash_card["windows"]["rpm"]["limit"] == 5
     assert flash_card["windows"]["tpm"]["limit"] == 250000
     assert flash_card["windows"]["rpd"]["limit"] == 20
+
+
+@pytest.mark.asyncio
+async def test_clear_dashboard_errors_endpoints():
+    """驗證清除單筆與批次清除儀表板錯誤紀錄端點 (保留 UsageLog 用量統計)"""
+    from app.api.dashboard import clear_single_dashboard_error, clear_dashboard_errors
+    from app.models.usage_logs import UsageLog
+
+    mock_db = AsyncMock()
+    log_row = UsageLog(
+        api_key_id=1,
+        model="gemini-2.5-flash",
+        status="failed",
+        http_status=429,
+        error_code="RATE_LIMITED",
+        error_message="429 Resource exhausted",
+    )
+    log_row.id = 42
+    mock_db.get.return_value = log_row
+
+    res_single = await clear_single_dashboard_error(42, db=mock_db)
+    assert res_single == {"cleared": 1, "id": 42}
+    assert log_row.error_code is None
+    assert log_row.error_message is None
+    mock_db.commit.assert_awaited()
+
+    mock_exec_res = MagicMock()
+    mock_exec_res.rowcount = 3
+    mock_db.execute.return_value = mock_exec_res
+    res_batch = await clear_dashboard_errors(api_key_id=1, model="gemini-2.5-flash", db=mock_db)
+    assert res_batch == {"cleared": 3}

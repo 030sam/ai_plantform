@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 
 interface ReferenceMeta {
   last_reviewed: string | null;
@@ -52,6 +52,7 @@ interface DashboardCard {
   usage?: PaidUsage | null;
   suspected_exhausted: string[];
   recent_errors: Array<{
+    id?: number;
     at: string;
     http_status: number;
     error_code: string;
@@ -71,18 +72,40 @@ function getInitialActiveModel(): string {
   return 'gemini-2.5-flash';
 }
 
+function getInitialActiveKeyId(): number | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.getItem === 'function') {
+      const raw = window.localStorage.getItem('ai_platform_selected_key_id');
+      if (raw) {
+        const parsed = Number(raw);
+        if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+      }
+    }
+  } catch (e) {
+    // fallback
+  }
+  return null;
+}
+
 const cards = ref<DashboardCard[]>([]);
 const referenceMeta = ref<ReferenceMeta | null>(null);
 const loading = ref(true);
 const activeModel = ref(getInitialActiveModel());
+const activeKeyId = ref<number | null>(getInitialActiveKeyId());
+const selectedKeyFilter = ref<string>('current');
+const includeDeletedKeys = ref(false);
 const selectedFilterModel = ref<string>('all');
 let pollTimer: any = null;
 
 async function fetchDashboard() {
   try {
+    activeKeyId.value = getInitialActiveKeyId();
     const query = new URLSearchParams({
       active_model: activeModel.value,
     });
+    if (includeDeletedKeys.value) {
+      query.set('include_deleted', 'true');
+    }
     const res = await fetch(`/api/dashboard/limits?${query.toString()}`);
     if (res.ok) {
       const data = await res.json();
@@ -96,20 +119,101 @@ async function fetchDashboard() {
   }
 }
 
+// 供畫面切換檢視的 API Key 清單
+const availableKeys = computed(() => {
+  const map = new Map<number, { api_key_id: number; alias: string; provider: string; is_deleted: boolean }>();
+  for (const c of cards.value) {
+    if (!map.has(c.api_key_id)) {
+      map.set(c.api_key_id, {
+        api_key_id: c.api_key_id,
+        alias: c.alias,
+        provider: c.provider,
+        is_deleted: c.is_deleted,
+      });
+    }
+  }
+  return Array.from(map.values());
+});
+
+// 判定目前正在使用的 API Key ID（優先取對話室選擇，否則取最近使用或第一把）
+const effectiveActiveKeyId = computed<number | null>(() => {
+  if (activeKeyId.value !== null && availableKeys.value.some(k => k.api_key_id === activeKeyId.value)) {
+    return activeKeyId.value;
+  }
+  const activeCard = cards.value.find(c => c.is_recent_used) || cards.value.find(c => c.is_current_active);
+  if (activeCard) return activeCard.api_key_id;
+  return availableKeys.value[0]?.api_key_id ?? null;
+});
+
+const currentActiveKeyAlias = computed(() => {
+  if (effectiveActiveKeyId.value === null) return '';
+  return availableKeys.value.find(k => k.api_key_id === effectiveActiveKeyId.value)?.alias ?? '';
+});
+
+// 先依 API Key 選項過濾卡片（預設僅顯示目前使用的 API Key）
+const keyFilteredCards = computed(() => {
+  if (selectedKeyFilter.value === 'all') {
+    return cards.value;
+  }
+  if (selectedKeyFilter.value.startsWith('key:')) {
+    const targetId = Number(selectedKeyFilter.value.slice(4));
+    return cards.value.filter(c => c.api_key_id === targetId);
+  }
+  if (effectiveActiveKeyId.value !== null) {
+    return cards.value.filter(c => c.api_key_id === effectiveActiveKeyId.value);
+  }
+  return cards.value;
+});
+
+watch(selectedKeyFilter, () => {
+  selectedFilterModel.value = 'all';
+});
+
 // 供前端快速切換檢視的模型清單
 const availableModels = computed(() => {
   const models = new Set<string>();
-  cards.value.forEach(c => models.add(c.model));
+  keyFilteredCards.value.forEach(c => models.add(c.model));
   return Array.from(models);
 });
 
-// 根據過濾器篩選展示卡片
+// 根據模型過濾器篩選展示卡片
 const filteredCards = computed(() => {
   if (selectedFilterModel.value === 'all') {
-    return cards.value;
+    return keyFilteredCards.value;
   }
-  return cards.value.filter(c => c.model === selectedFilterModel.value);
+  return keyFilteredCards.value.filter(c => c.model === selectedFilterModel.value);
 });
+
+async function deleteSingleError(card: DashboardCard, err: DashboardCard['recent_errors'][number], idx: number) {
+  if (err.id !== undefined && err.id !== null) {
+    try {
+      await fetch(`/api/dashboard/errors/${err.id}`, { method: 'DELETE' });
+    } catch (e) {
+      console.error('刪除錯誤紀錄失敗:', e);
+    }
+  }
+  card.recent_errors.splice(idx, 1);
+}
+
+async function clearCardErrors(card: DashboardCard) {
+  try {
+    const query = new URLSearchParams({
+      api_key_id: String(card.api_key_id),
+      model: card.model,
+    });
+    await fetch(`/api/dashboard/errors?${query.toString()}`, { method: 'DELETE' });
+  } catch (e) {
+    console.error('清除錯誤紀錄失敗:', e);
+  }
+  card.recent_errors = [];
+}
+
+function formatErrorTime(isoStr?: string): string {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
 
 onMounted(() => {
   fetchDashboard();
@@ -164,23 +268,59 @@ function getSourceLabel(w: LimitWindow): string {
         </p>
       </div>
 
-      <!-- 模型快速篩選切換標籤 -->
-      <div v-if="availableModels.length > 1" class="model-filter-tabs">
-        <button
-          :class="['filter-btn', { active: selectedFilterModel === 'all' }]"
-          @click="selectedFilterModel = 'all'"
-        >
-          全部卡片 ({{ cards.length }})
-        </button>
-        <button
-          v-for="m in availableModels"
-          :key="m"
-          :class="['filter-btn', { active: selectedFilterModel === m }]"
-          @click="selectedFilterModel = m"
-        >
-          <span v-if="m === activeModel" class="filter-star">⭐</span>
-          {{ m }}
-        </button>
+      <!-- 右側畫面選項：API Key 與模型篩選 -->
+      <div class="dash-controls">
+        <div v-if="availableKeys.length > 0" class="key-filter-box">
+          <label for="dashboard-key-select" class="key-filter-label">顯示 API Key：</label>
+          <select
+            id="dashboard-key-select"
+            v-model="selectedKeyFilter"
+            class="key-filter-select"
+            aria-label="選擇顯示的 API Key"
+          >
+            <option value="current">
+              ⭐ 目前 API Key{{ currentActiveKeyAlias ? ` (${currentActiveKeyAlias})` : '' }}
+            </option>
+            <option
+              v-for="k in availableKeys"
+              :key="k.api_key_id"
+              :value="`key:${k.api_key_id}`"
+            >
+              🔑 {{ k.alias }} ({{ k.provider }}){{ k.is_deleted ? ' [已刪除]' : '' }}
+            </option>
+            <option value="all">
+              📋 顯示全部可用金鑰 ({{ availableKeys.length }})
+            </option>
+          </select>
+
+          <label class="deleted-toggle-label" title="是否於選項中載入已刪除的歷史金鑰">
+            <input
+              v-model="includeDeletedKeys"
+              type="checkbox"
+              @change="fetchDashboard"
+            />
+            <span>顯示已刪除</span>
+          </label>
+        </div>
+
+        <!-- 模型快速篩選切換標籤 -->
+        <div v-if="availableModels.length > 1" class="model-filter-tabs">
+          <button
+            :class="['filter-btn', { active: selectedFilterModel === 'all' }]"
+            @click="selectedFilterModel = 'all'"
+          >
+            全部模型 ({{ keyFilteredCards.length }})
+          </button>
+          <button
+            v-for="m in availableModels"
+            :key="m"
+            :class="['filter-btn', { active: selectedFilterModel === m }]"
+            @click="selectedFilterModel = m"
+          >
+            <span v-if="m === activeModel" class="filter-star">⭐</span>
+            {{ m }}
+          </button>
+        </div>
       </div>
     </header>
 
@@ -400,10 +540,40 @@ function getSourceLabel(w: LimitWindow): string {
 
         <!-- 最近錯誤列表 -->
         <div v-if="card.recent_errors.length > 0" class="recent-errors-section">
-          <h4>最近錯誤紀錄</h4>
-          <div class="error-item" v-for="err in card.recent_errors.slice(0, 3)" :key="err.at">
-            <span class="error-badge">{{ err.http_status }} {{ err.error_code }}</span>
-            <span class="error-msg">{{ err.message }}</span>
+          <div class="errors-header">
+            <h4>最近錯誤紀錄 ({{ card.recent_errors.length }})</h4>
+            <button
+              type="button"
+              class="clear-errors-btn"
+              title="清除此卡片的所有錯誤紀錄"
+              @click="clearCardErrors(card)"
+            >
+              🗑️ 清除錯誤
+            </button>
+          </div>
+          <div class="errors-scroll-box">
+            <div
+              class="error-item"
+              v-for="(err, idx) in card.recent_errors"
+              :key="err.id ?? `${err.at}-${idx}`"
+            >
+              <div class="error-item-top">
+                <span class="error-badge">{{ err.error_code || err.http_status || 'ERROR' }}</span>
+                <div class="error-item-actions">
+                  <span v-if="err.at" class="error-time">{{ formatErrorTime(err.at) }}</span>
+                  <button
+                    type="button"
+                    class="delete-error-btn"
+                    title="刪除此筆錯誤"
+                    aria-label="刪除此筆錯誤"
+                    @click="deleteSingleError(card, err, idx)"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+              <div v-if="err.message" class="error-msg">{{ err.message }}</div>
+            </div>
           </div>
         </div>
       </div>
@@ -486,9 +656,60 @@ function getSourceLabel(w: LimitWindow): string {
   font-weight: 600;
 }
 
+.dash-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.key-filter-box {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.key-filter-label {
+  font-size: 0.78rem;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.key-filter-select {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  border-radius: 7px;
+  color: #f8fafc;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.key-filter-select:focus {
+  border-color: #60a5fa;
+}
+
+.deleted-toggle-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  color: #94a3b8;
+  cursor: pointer;
+  user-select: none;
+}
+
 .model-filter-tabs {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   background: rgba(15, 23, 42, 0.7);
   padding: 4px;
@@ -537,6 +758,8 @@ function getSourceLabel(w: LimitWindow): string {
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 18px;
   padding: 24px;
+  min-width: 0;
+  overflow: hidden;
   box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.35);
   transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -861,28 +1084,114 @@ function getSourceLabel(w: LimitWindow): string {
   margin-top: 18px;
   padding-top: 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.errors-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  gap: 8px;
 }
 
 .recent-errors-section h4 {
   font-size: 0.8rem;
-  margin-bottom: 8px;
+  margin: 0;
   color: #94a3b8;
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
 
+.clear-errors-btn {
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.clear-errors-btn:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #ffffff;
+}
+
+.errors-scroll-box {
+  width: 100%;
+  max-width: 100%;
+  max-height: 120px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+  box-sizing: border-box;
+}
+
 .error-item {
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(239, 68, 68, 0.2);
+  border-radius: 8px;
+  padding: 7px 10px;
+  margin-bottom: 6px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.error-item:last-child {
+  margin-bottom: 0;
+}
+
+.error-item-top {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  font-size: 0.78rem;
-  margin-bottom: 6px;
+}
+
+.error-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.error-time {
+  font-size: 0.7rem;
+  color: #64748b;
+  font-family: var(--font-mono);
+}
+
+.delete-error-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: #94a3b8;
+  font-size: 0.72rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.delete-error-btn:hover {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
 }
 
 .error-badge {
   background: rgba(239, 68, 68, 0.2);
   color: #f87171;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 4px;
   font-family: var(--font-mono);
   font-size: 0.72rem;
@@ -890,10 +1199,16 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .error-msg {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin-top: 5px;
+  font-size: 0.76rem;
+  line-height: 1.45;
   color: #cbd5e1;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  max-height: 68px;
+  overflow-y: auto;
 }
 
 .loading-state, .empty-state {

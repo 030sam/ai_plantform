@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, nextTick } from 'vue';
+import { ref, watch, onMounted, nextTick } from 'vue';
 import MessageHistory, { ChatMessage } from '../components/MessageHistory.vue';
 import StreamingMessage from '../components/StreamingMessage.vue';
 import ModelSelectorWidget from '../components/ModelSelectorWidget.vue';
@@ -24,6 +24,16 @@ const messages = ref<ChatMessage[]>([]);
 const keys = ref<APIKeyItem[]>([]);
 const selectedKeyId = ref<number | null>(null);
 const selectedModel = ref('gemini-2.5-flash');
+
+watch(selectedKeyId, (newVal) => {
+  try {
+    if (newVal !== null) {
+      localStorage.setItem('ai_platform_selected_key_id', String(newVal));
+    }
+  } catch (e) {
+    // ignore
+  }
+});
 
 function onModelQuickSelect(newModelId: string) {
   selectedModel.value = newModelId;
@@ -76,7 +86,19 @@ async function loadKeys() {
     if (res.ok) {
       keys.value = await res.json();
       if (keys.value.length > 0 && !selectedKeyId.value) {
-        selectedKeyId.value = keys.value[0].id;
+        let savedKeyId: number | null = null;
+        try {
+          const raw = localStorage.getItem('ai_platform_selected_key_id');
+          if (raw) {
+            const parsed = Number(raw);
+            if (keys.value.some(k => k.id === parsed)) {
+              savedKeyId = parsed;
+            }
+          }
+        } catch (e) {
+          // ignore
+        }
+        selectedKeyId.value = savedKeyId ?? keys.value[0].id;
       }
     }
   } catch (err) {

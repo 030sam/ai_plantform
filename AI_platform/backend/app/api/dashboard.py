@@ -1,7 +1,7 @@
 import datetime
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select, func
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select, func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.models.api_keys import APIKey
@@ -108,16 +108,21 @@ async def get_dashboard_limits(
                 ref_model_info=ref_model_info
             )
 
-            # 抓取最近 20 筆錯誤
+            # 抓取最近 20 筆錯誤（僅保留未清除之錯誤代號或訊息）
             stmt_err = select(UsageLog).where(
                 UsageLog.api_key_id == key_obj.id,
                 UsageLog.model == model,
-                UsageLog.status == "failed"
+                UsageLog.status == "failed",
+                or_(
+                    UsageLog.error_code.is_not(None),
+                    UsageLog.error_message.is_not(None),
+                ),
             ).order_by(UsageLog.created_at.desc()).limit(20)
             err_res = await db.execute(stmt_err)
             errors = err_res.scalars().all()
             err_list = [
                 {
+                    "id": e.id,
                     "at": e.created_at.isoformat(),
                     "http_status": e.http_status,
                     "error_code": e.error_code,
@@ -201,3 +206,46 @@ async def get_dashboard_limits(
         "reference_meta": ref_meta,
         "cards": cards
     }
+
+
+@router.delete("/errors/{log_id}")
+async def clear_single_dashboard_error(
+    log_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    """清除單筆失敗紀錄的錯誤訊息與代號（保留用量計數）。"""
+    log_obj = await db.get(UsageLog, log_id)
+    if not log_obj:
+        raise HTTPException(status_code=404, detail="找不到該筆錯誤紀錄")
+    log_obj.error_code = None
+    log_obj.error_message = None
+    await db.commit()
+    return {"cleared": 1, "id": log_id}
+
+
+@router.delete("/errors")
+async def clear_dashboard_errors(
+    api_key_id: Optional[int] = Query(None, description="指定清除哪把 API Key 的錯誤"),
+    model: Optional[str] = Query(None, description="指定清除哪個模型的錯誤"),
+    db: AsyncSession = Depends(get_db),
+):
+    """批次清除儀表板上的錯誤顯示內容（保留用量計數）。"""
+    stmt = (
+        update(UsageLog)
+        .where(
+            UsageLog.status == "failed",
+            or_(
+                UsageLog.error_code.is_not(None),
+                UsageLog.error_message.is_not(None),
+            ),
+        )
+        .values(error_code=None, error_message=None)
+    )
+    if api_key_id is not None:
+        stmt = stmt.where(UsageLog.api_key_id == api_key_id)
+    if model is not None:
+        stmt = stmt.where(UsageLog.model == model)
+
+    res = await db.execute(stmt)
+    await db.commit()
+    return {"cleared": int(getattr(res, "rowcount", 0) or 0)}

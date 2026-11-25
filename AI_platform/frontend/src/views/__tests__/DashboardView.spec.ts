@@ -131,8 +131,15 @@ describe('DashboardView.vue (D-013 / F-12)', () => {
     const wrapper = mount(DashboardView);
     await flushPromises();
 
+    // 預設只顯示目前 API Key (api_key_id: 1)
+    expect(wrapper.findAll('.limit-card')).toHaveLength(1);
+
+    // 透過畫面選項切換顯示全部金鑰
+    await wrapper.find('#dashboard-key-select').setValue('all');
+
     // 檢查付費卡片
     const cards = wrapper.findAll('.limit-card');
+    expect(cards).toHaveLength(2);
     const paidCard = cards[1];
     expect(paidCard.text()).toContain('累計使用 Token');
     expect(paidCard.text()).toContain('35,000');
@@ -142,5 +149,91 @@ describe('DashboardView.vue (D-013 / F-12)', () => {
 
     // 檢查配置衝突警告
     expect(paidCard.find('.alert-box.mismatch').exists()).toBe(true);
+  });
+
+  it('預設僅顯示目前選擇的 API Key，並可透過畫面選單切換其他 API Key', async () => {
+    window.localStorage.setItem('ai_platform_selected_key_id', '2');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        cards: mockCards,
+        reference_meta: { stale: false },
+      }),
+    }));
+
+    const wrapper = mount(DashboardView);
+    await flushPromises();
+
+    // 目前選中 Key 2，預設畫面只出現 Key 2 的卡片
+    const cards = wrapper.findAll('.limit-card');
+    expect(cards).toHaveLength(1);
+    expect(cards[0].text()).toContain('Anthropic 付費金鑰');
+
+    // 切換選單至 Key 1
+    await wrapper.find('#dashboard-key-select').setValue('key:1');
+    const switchedCards = wrapper.findAll('.limit-card');
+    expect(switchedCards).toHaveLength(1);
+    expect(switchedCards[0].text()).toContain('Gemini 官方免費金鑰');
+  });
+
+  it('錯誤區塊僅顯示錯誤代號、支援多行錯誤內容且提供單筆刪除與全部清除按鈕', async () => {
+    const cardsWithErrors = [
+      {
+        ...mockCards[0],
+        recent_errors: [
+          {
+            id: 101,
+            at: '2026-11-25T03:00:00Z',
+            http_status: 429,
+            error_code: 'RATE_LIMITED',
+            message: 'Line 1: High demand\nLine 2: Retry later',
+          },
+          {
+            id: 102,
+            at: '2026-11-25T03:01:00Z',
+            http_status: 503,
+            error_code: 'NETWORK_ERROR',
+            message: 'Upstream temporary unavailable',
+          },
+        ],
+      },
+    ];
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        cards: cardsWithErrors,
+        reference_meta: { stale: false },
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const wrapper = mount(DashboardView);
+    await flushPromises();
+
+    // 錯誤徽章只顯示錯誤代號（不含 http_status 429）
+    const badges = wrapper.findAll('.error-badge');
+    expect(badges).toHaveLength(2);
+    expect(badges[0].text()).toBe('RATE_LIMITED');
+    expect(badges[1].text()).toBe('NETWORK_ERROR');
+
+    // 報錯內容存在於多行容器內
+    expect(wrapper.find('.errors-scroll-box').exists()).toBe(true);
+    expect(wrapper.findAll('.error-msg')[0].text()).toContain('Line 1: High demand');
+
+    // 單筆刪除第一筆錯誤
+    await wrapper.findAll('.delete-error-btn')[0].trigger('click');
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledWith('/api/dashboard/errors/101', { method: 'DELETE' });
+    expect(wrapper.findAll('.error-item')).toHaveLength(1);
+
+    // 點擊清除錯誤按鈕清空剩餘錯誤
+    await wrapper.find('.clear-errors-btn').trigger('click');
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/dashboard/errors?api_key_id=1&model=gemini-2.5-flash',
+      { method: 'DELETE' },
+    );
+    expect(wrapper.find('.recent-errors-section').exists()).toBe(false);
   });
 });
