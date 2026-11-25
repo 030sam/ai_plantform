@@ -19,12 +19,14 @@ class ConversationCreate(BaseModel):
 class ConversationUpdate(BaseModel):
     title: Optional[str] = None
     mode_id: Optional[int] = None
+    is_pinned: Optional[bool] = None
 
 
 class ConversationResponse(BaseModel):
     id: int
     title: str
     mode_id: Optional[int]
+    is_pinned: bool = False
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
@@ -43,7 +45,10 @@ class MessageResponse(BaseModel):
 
 @router.get("", response_model=List[ConversationResponse])
 async def list_conversations(db: AsyncSession = Depends(get_db)):
-    stmt = select(Conversation).order_by(Conversation.updated_at.desc())
+    stmt = select(Conversation).order_by(
+        Conversation.is_pinned.desc(),
+        Conversation.updated_at.desc(),
+    )
     result = await db.execute(stmt)
     convs = result.scalars().all()
     return [
@@ -51,6 +56,7 @@ async def list_conversations(db: AsyncSession = Depends(get_db)):
             id=c.id,
             title=c.title,
             mode_id=c.mode_id,
+            is_pinned=bool(c.is_pinned),
             created_at=c.created_at,
             updated_at=c.updated_at
         ) for c in convs
@@ -61,7 +67,8 @@ async def list_conversations(db: AsyncSession = Depends(get_db)):
 async def create_conversation(req: ConversationCreate, db: AsyncSession = Depends(get_db)):
     conv = Conversation(
         title=req.title or "新對話",
-        mode_id=req.mode_id
+        mode_id=req.mode_id,
+        is_pinned=False,
     )
     db.add(conv)
     await db.commit()
@@ -70,6 +77,7 @@ async def create_conversation(req: ConversationCreate, db: AsyncSession = Depend
         id=conv.id,
         title=conv.title,
         mode_id=conv.mode_id,
+        is_pinned=bool(conv.is_pinned),
         created_at=conv.created_at,
         updated_at=conv.updated_at
     )
@@ -80,17 +88,27 @@ async def update_conversation(conv_id: int, req: ConversationUpdate, db: AsyncSe
     conv = await db.get(Conversation, conv_id)
     if not conv:
         raise HTTPException(status_code=404, detail="找不到該對話室")
+    changed_content = False
     if req.title is not None:
-        conv.title = req.title
+        cleaned = req.title.strip()
+        if not cleaned:
+            raise HTTPException(status_code=400, detail="對話標籤不可為空白")
+        conv.title = cleaned[:128]
+        changed_content = True
     if req.mode_id is not None:
         conv.mode_id = req.mode_id
-    conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
+        changed_content = True
+    if req.is_pinned is not None:
+        conv.is_pinned = bool(req.is_pinned)
+    if changed_content:
+        conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
     await db.commit()
     await db.refresh(conv)
     return ConversationResponse(
         id=conv.id,
         title=conv.title,
         mode_id=conv.mode_id,
+        is_pinned=bool(conv.is_pinned),
         created_at=conv.created_at,
         updated_at=conv.updated_at
     )

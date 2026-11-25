@@ -3,13 +3,11 @@ import { ref, onMounted, nextTick } from 'vue';
 import MessageHistory, { ChatMessage } from '../components/MessageHistory.vue';
 import StreamingMessage from '../components/StreamingMessage.vue';
 import ModelSelectorWidget from '../components/ModelSelectorWidget.vue';
+import ConversationSidebar, { SidebarConversationItem } from '../components/ConversationSidebar.vue';
 import { useThrottledStream } from '../composables/useThrottledStream';
 import { fetchSSE } from '../api/sse';
 
-interface ConversationItem {
-  id: number;
-  title: string;
-}
+type ConversationItem = SidebarConversationItem;
 
 interface APIKeyItem {
   id: number;
@@ -95,11 +93,71 @@ async function createNewConversation() {
     });
     if (res.ok) {
       const newConv = await res.json();
-      conversations.value.unshift(newConv);
+      await loadConversations();
       selectConversation(newConv.id);
     }
   } catch (err) {
     console.error('建立對話失敗:', err);
+  }
+}
+
+async function renameConversation(id: number, newTitle: string) {
+  try {
+    const res = await fetch(`/api/conversations/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: newTitle }),
+    });
+    if (res.ok) {
+      const updated: ConversationItem = await res.json();
+      const idx = conversations.value.findIndex(c => c.id === id);
+      if (idx !== -1) {
+        conversations.value[idx] = updated;
+      }
+      if (activeConvId.value === id) {
+        activeConvTitle.value = updated.title;
+      }
+      await loadConversations();
+    }
+  } catch (err) {
+    console.error('修改對話標籤失敗:', err);
+  }
+}
+
+async function togglePinConversation(id: number, isPinned: boolean) {
+  try {
+    const res = await fetch(`/api/conversations/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_pinned: isPinned }),
+    });
+    if (res.ok) {
+      await loadConversations();
+    }
+  } catch (err) {
+    console.error('置頂狀態更新失敗:', err);
+  }
+}
+
+async function deleteConversation(id: number) {
+  try {
+    const res = await fetch(`/api/conversations/${id}`, {
+      method: 'DELETE',
+    });
+    if (res.ok || res.status === 204) {
+      conversations.value = conversations.value.filter(c => c.id !== id);
+      if (activeConvId.value === id) {
+        if (conversations.value.length > 0) {
+          await selectConversation(conversations.value[0].id);
+        } else {
+          activeConvId.value = null;
+          activeConvTitle.value = '新對話';
+          messages.value = [];
+        }
+      }
+    }
+  } catch (err) {
+    console.error('刪除對話失敗:', err);
   }
 }
 
@@ -215,26 +273,16 @@ onMounted(() => {
 
 <template>
   <div class="chat-container">
-    <!-- 左側對話清單側邊欄 -->
-    <aside class="sidebar">
-      <div class="sidebar-header">
-        <button class="new-chat-btn" @click="createNewConversation">
-          <span>＋</span> 新增對話
-        </button>
-      </div>
-
-      <div class="conv-list">
-        <div
-          v-for="c in conversations"
-          :key="c.id"
-          :class="['conv-item', { active: c.id === activeConvId }]"
-          @click="selectConversation(c.id)"
-        >
-          <span class="chat-icon">💬</span>
-          <span class="conv-title">{{ c.title }}</span>
-        </div>
-      </div>
-    </aside>
+    <!-- 左側現代化對話清單側邊欄 -->
+    <ConversationSidebar
+      :conversations="conversations"
+      :active-conv-id="activeConvId"
+      @select="selectConversation"
+      @create="createNewConversation"
+      @rename="renameConversation"
+      @toggle-pin="togglePinConversation"
+      @delete="deleteConversation"
+    />
 
     <!-- 右側對話區域 -->
     <section class="chat-main">
@@ -316,83 +364,6 @@ onMounted(() => {
   height: calc(100vh - 64px);
   background-color: var(--color-bg-base);
   position: relative;
-}
-
-.sidebar {
-  width: 270px;
-  background-color: var(--color-bg-sidebar);
-  border-right: 1px solid var(--color-border);
-  display: flex;
-  flex-direction: column;
-}
-
-.sidebar-header {
-  padding: 18px 16px;
-}
-
-.new-chat-btn {
-  width: 100%;
-  padding: 11px 16px;
-  background: var(--color-primary-gradient);
-  color: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-weight: 600;
-  font-size: 0.9rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.new-chat-btn:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.45);
-}
-
-.conv-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px 12px;
-}
-
-.conv-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 11px 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid transparent;
-  cursor: pointer;
-  margin-bottom: 6px;
-  font-size: 0.88rem;
-  color: var(--color-text-muted);
-  transition: all 0.18s ease;
-}
-
-.conv-item:hover {
-  background-color: rgba(255, 255, 255, 0.04);
-  color: var(--color-text-main);
-}
-
-.conv-item.active {
-  background: rgba(59, 130, 246, 0.12);
-  border-color: rgba(59, 130, 246, 0.35);
-  color: #60a5fa;
-  font-weight: 600;
-}
-
-.chat-icon {
-  font-size: 1rem;
-}
-
-.conv-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .chat-main {

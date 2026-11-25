@@ -1,5 +1,5 @@
 import datetime
-from sqlalchemy import Integer, String, DateTime, ForeignKey
+from sqlalchemy import Boolean, Integer, String, DateTime, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
@@ -17,6 +17,7 @@ class Conversation(Base):
         ForeignKey("chat_modes.id", ondelete="SET NULL"),
         nullable=True
     )
+    is_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True),

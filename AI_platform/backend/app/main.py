@@ -45,6 +45,13 @@ async def startup_db_check():
                 cols = [r[0] for r in cols_res.fetchall()]
                 if "tier" not in cols:
                     await conn.execute(text("ALTER TABLE rate_limit_profiles ADD COLUMN tier VARCHAR(16) NOT NULL DEFAULT 'free' AFTER tpm_counts;"))
+
+            conv_res = await conn.execute(text("SHOW TABLES LIKE 'conversations';"))
+            if conv_res.scalar():
+                conv_cols_res = await conn.execute(text("DESCRIBE conversations;"))
+                conv_cols = [r[0] for r in conv_cols_res.fetchall()]
+                if "is_pinned" not in conv_cols:
+                    await conn.execute(text("ALTER TABLE conversations ADD COLUMN is_pinned TINYINT(1) NOT NULL DEFAULT 0 AFTER mode_id;"))
     except Exception:
         pass
 
