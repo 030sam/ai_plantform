@@ -721,12 +721,11 @@ onMounted(() => {
 .messages-container {
   flex: 1;
   overflow-y: auto;
-  padding: 8px 28px 24px;
+  padding: 20px 28px;
 }
 
 .thread {
-  max-width: 820px;
-  margin: 0 auto;
+  width: 100%;
   min-height: 100%;
   display: flex;
   flex-direction: column;
@@ -735,12 +734,15 @@ onMounted(() => {
 /* ───────── 空狀態 ───────── */
 .empty-state {
   flex: 1;
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 32px 0 24px;
+  padding: 20px 0 12px;
   animation: rise 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -888,15 +890,14 @@ onMounted(() => {
 }
 
 /* ───────── 輸入區 ───────── */
-/* 底部保留空間，讓右下角的模型選擇器不會蓋住輸入框 */
 .chat-input-area {
   flex-shrink: 0;
-  padding: 8px 28px 76px;
-  background: linear-gradient(to top, var(--t-bg) 68%, transparent);
+  padding: 10px 28px 18px;
+  background: linear-gradient(to top, var(--t-bg) 75%, transparent);
 }
 
 .input-wrapper {
-  max-width: 820px;
+  max-width: 960px;
   margin: 0 auto;
   padding: 12px 12px 10px 18px;
   border-radius: 22px;
@@ -1000,7 +1001,16 @@ onMounted(() => {
   transform: translateY(-1px);
 }
 
+@media (max-width: 1700px) {
+  .chat-input-area {
+    padding-right: 236px;
+  }
+}
+
 @media (max-width: 900px) {
+  .chat-input-area {
+    padding: 10px 18px 72px;
+  }
   .suggestion-grid {
     grid-template-columns: 1fr;
   }

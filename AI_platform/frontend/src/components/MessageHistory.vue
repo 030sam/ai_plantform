@@ -60,13 +60,14 @@ function getMessageText(msg: ChatMessage): string {
 .message-history {
   display: flex;
   flex-direction: column;
-  gap: 28px;
-  padding: 20px 0 8px;
+  gap: 20px;
+  padding: 12px 0;
 }
 
 .message-row {
   display: flex;
   gap: 14px;
+  max-width: 82%;
   animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -75,23 +76,22 @@ function getMessageText(msg: ChatMessage): string {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* 使用者：靠右的漸層氣泡 */
+/* 使用者：靠右氣泡 */
 .message-row.user {
   align-self: flex-end;
   flex-direction: row-reverse;
-  max-width: 80%;
 }
 
-/* AI：滿版無氣泡，閱讀更舒適 */
+/* AI：靠左氣泡 */
 .message-row.assistant,
 .message-row.system {
-  align-self: stretch;
+  align-self: flex-start;
 }
 
 .message-avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -99,6 +99,7 @@ function getMessageText(msg: ChatMessage): string {
   color: var(--t-avatar-fg);
   background: var(--t-avatar-bg);
   border: 1px solid var(--t-avatar-border);
+  box-shadow: var(--t-shadow-card);
 }
 
 .message-row.user .message-avatar {
@@ -109,6 +110,11 @@ function getMessageText(msg: ChatMessage): string {
 
 .message-bubble {
   min-width: 0;
+  background: var(--t-surface);
+  border: 1px solid var(--t-border);
+  border-radius: 18px 18px 18px 4px;
+  padding: 14px 18px;
+  box-shadow: var(--t-shadow-card);
   color: var(--t-text);
 }
 
@@ -121,23 +127,12 @@ function getMessageText(msg: ChatMessage): string {
   box-shadow: 0 12px 24px -8px var(--t-primary-shadow);
 }
 
-.message-row.assistant .message-bubble,
-.message-row.system .message-bubble {
-  flex: 1;
-  padding-top: 2px;
+.message-row.aborted .message-bubble {
+  border-left: 4px solid var(--t-warn-dot);
 }
 
-.message-row.aborted.assistant .message-bubble,
-.message-row.failed.assistant .message-bubble {
-  padding-left: 14px;
-}
-
-.message-row.aborted.assistant .message-bubble {
-  border-left: 3px solid var(--t-warn-dot);
-}
-
-.message-row.failed.assistant .message-bubble {
-  border-left: 3px solid #ef4444;
+.message-row.failed .message-bubble {
+  border-left: 4px solid #ef4444;
 }
 
 .message-header {

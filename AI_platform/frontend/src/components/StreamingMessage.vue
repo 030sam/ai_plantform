@@ -34,7 +34,8 @@ defineProps<{
 .message-row {
   display: flex;
   gap: 14px;
-  align-self: stretch;
+  max-width: 82%;
+  align-self: flex-start;
   margin-top: 8px;
   animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -45,9 +46,9 @@ defineProps<{
 }
 
 .message-avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -59,9 +60,13 @@ defineProps<{
 }
 
 .message-bubble {
-  flex: 1;
   min-width: 0;
-  padding-top: 2px;
+  background: var(--t-surface);
+  border: 1px solid var(--t-border);
+  border-left: 4px solid var(--t-stream);
+  border-radius: 18px 18px 18px 4px;
+  padding: 14px 18px;
+  box-shadow: var(--t-shadow-card);
   color: var(--t-text);
 }
 
