@@ -280,18 +280,13 @@ Q16:
 
 ---
 
-## Q17 — Gemini 免費額度的實際數值 〔待回覆，不阻擋開工〕
+## Q17 — Gemini 免費額度的實際數值 〔已採用參考檔 + 使用者設定（D-013 / D-014）〕
 
 **為什麼重要**：儀表板與 429 預判都需要各限制的上限值。官方文件說明這些數值要在 AI Studio 查看，AI 不應猜測。
 
-**請你這樣做**：登入 Google AI Studio，開啟 Rate limit 頁面（`https://aistudio.google.com/rate-limit`），找到 `gemini-3.5-flash-lite` 在你專案下的 **RPM、TPM、RPD**，回覆給我即可。
+**已採用方案（D-013 / D-014）**：於 2026-11-24 已依使用者自 Google AI Studio 後台查得之 47 組模型與 Grounding 工具配額寫入 `config/provider_limits.reference.json`（並標記 `confidence: "verified"`），未列出之舊模型或自訂模型亦可由使用者於介面直接編輯 `rate_limit_profiles` 覆寫。
 
-**注意**：你的專案顯示的數字才是準的，不同專案或帳號狀態可能不同。程式會把這組數字存成可編輯的設定（`rate_limit_profiles`），之後官方調整時你可以在介面改，不需要改程式。
-
-**目前狀態（2026-11-24 核對）**：尚未回覆，而且**無法由 AI 代查**——官方文件說明各模型額度要在 AI Studio 查看，文件本身沒有列出免費層的 RPM / TPM / RPD。
-**做法調整（D-013）**：不再要求你先回覆才能開發。程式改讀 `config/provider_limits.reference.json`，數字未知時顯示「未設定」。你有空時到 AI Studio 查到數字，**直接在介面的 Rate Limit 設定頁填入**（成為「使用者設定」），或把數字貼給 AI 請它更新參考檔（流程見 `docs/guides/limits-reference-update.md`）。數字會隨專案層級與時間變動，建議每月核對一次，系統超過 30 天會提醒。
-
-**PO 回覆**：RPM ＿＿　TPM ＿＿　RPD ＿＿（可日後再填）
+**PO 回覆**：已採用 D-013／D-014 參考檔＋使用者設定（2026-11-24 查得之 47 組配額已匯入，後續可於介面調整或每月核對）
 
 ---
 
@@ -364,7 +359,7 @@ Q16:
 
 ---
 
-## Q23 — Windows、Python、Node、MySQL 版本 〔待回覆〕
+## Q23 — Windows、Python、Node、MySQL 版本 〔已回覆〕
 
 **為什麼重要**：`start.bat` 的環境檢查與 MySQL 引導都依賴這些版本。
 

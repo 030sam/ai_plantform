@@ -1,16 +1,17 @@
 """
-MySQL 獨立驗證與資料表初始化腳本
+MySQL 獨立驗證與 Alembic 遷移檢查腳本
 用途：
 1. 讀取 .env 中的 DATABASE_URL 與 TEST_DATABASE_URL
 2. 連線至 MySQL 伺服器 (127.0.0.1:3306)
-3. 自動建立 7 張核心資料表 (Base.metadata.create_all)
-4. 寫入 3 組預設 Chat Mode (種子資料)
-5. 驗證金鑰軟刪除 (建立 -> 軟刪除 -> 再次建立同名 alias 驗證無衝突)
-6. 驗證連線池設定 (pool_pre_ping=True, pool_recycle=3600)
+3. 透過 Alembic 執行資料庫遷移 (alembic upgrade head)，不使用 Base.metadata.create_all
+4. 驗證 8 張核心資料表存在性
+5. 寫入 3 組預設 Chat Mode (種子資料)
+6. 驗證金鑰軟刪除 (建立 -> 軟刪除 -> 再次建立同名 alias 驗證無衝突) 與連線池設定 (pool_pre_ping=True, pool_recycle=3600)
 """
 import sys
 import os
 import asyncio
+import subprocess
 from pathlib import Path
 
 # 將 backend 加入模組搜尋路徑
@@ -19,9 +20,8 @@ BACKEND_DIR = BASE_DIR / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
-from sqlalchemy import text, select, inspect
+from sqlalchemy import text, select
 from app.core.config import settings
-from app.core.database import Base
 from app.models.api_keys import APIKey
 from app.models.attachments import Attachment
 from app.models.chat_modes import ChatMode
@@ -74,14 +74,33 @@ async def verify():
         print("   -> 請確認：1. MySQL 是否已有該帳號與資料庫？ 2. .env 密碼是否正確？")
         return False
 
-    # 3. 透過 Alembic 執行資料庫遷移（取代臨時 ALTER TABLE，P1-30）
-    print(">> [3/6] 正在確認並透過 Alembic 檢查 8 張核心資料表...")
+    # 3. 透過 Alembic 執行資料庫遷移（嚴格走 Alembic，不對正式庫呼叫 create_all）
+    print(">> [3/6] 正在透過 Alembic 檢查並遷移 8 張核心資料表...")
     try:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-        print("   [OK] 資料表結構建立/檢查成功（正式環境請以 alembic upgrade head 遷移）！")
+        async with engine.connect() as conn:
+            tbl_res = await conn.execute(text("SHOW TABLES;"))
+            existing_tables = {row[0] for row in tbl_res.fetchall()}
+
+        if "api_keys" in existing_tables and "alembic_version" not in existing_tables:
+            print("   [WARN] 偵測到未納入 Alembic 版控之既有資料庫，為保護正式資料不呼叫 create_all 或直接建表！")
+            print("   -> 請先執行 scripts\\backup_db.bat 備份後，再執行：")
+            print("      .venv\\Scripts\\python.exe scripts\\migrate_db.py --stamp-baseline")
+            return False
+
+        mig_res = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=str(BACKEND_DIR),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if mig_res.returncode != 0:
+            print(f"   [FAIL] alembic upgrade head 失敗：{mig_res.stderr or mig_res.stdout}")
+            return False
+        print("   [OK] Alembic 資料表遷移檢查完成 (head)！")
     except Exception as e:
-        print(f"   [FAIL] 建立資料表失敗: {e}")
+        print(f"   [FAIL] 資料庫遷移失敗: {e}")
         return False
 
     session_maker = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)

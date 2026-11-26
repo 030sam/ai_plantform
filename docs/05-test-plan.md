@@ -186,3 +186,33 @@
 | ID | 內容 |
 |---|---|
 | A-8（新增） | 以 Mock 與測試用參考檔，依序製造：全無設定、僅參考值、使用者覆寫、參考檔損壞、參考檔過期五種情境，儀表板顯示皆符合 T-17 ~ T-21 |
+
+---
+
+## 9. 測試自主執行授權與異步環境除錯 SOP（2026-11-25 PO 指示）
+
+> **PO 授權（2026-11-25）**：日後完成程式修改或新增功能時，AI **無須再額外請示指令，可直接自行執行自動化測試**（仍嚴格遵守硬性規範 #14：全數使用 Mock / 本機環境，禁止對外網路與真實雲端 API 呼叫；日常依 P1-28 採局部相關測試 `--only-related`，**驗收結案與 Git 提交前固定加上 `--all-tests` 執行全量回歸**）。
+
+### 異步測試卡死快速除錯 SOP
+
+當 `@pytest.mark.asyncio` 測試（例如 `test_quota.py`、`test_conversations_crud.py`）疑似無回應或卡住時，依序以以下 3 步驟在 10 秒內判斷屬於「沙盒環境限制（`socketpair`）」或「程式碼本身阻塞」：
+
+1. **1 秒環境快篩：確認是否為 Windows 沙盒阻擋 `socket.socketpair()`**
+   ```powershell
+   AI_platform\.venv\Scripts\python.exe -c "import socket, asyncio; s1, s2 = socket.socketpair(); s1.close(); s2.close(); print('socketpair OK'); asyncio.run(asyncio.sleep(0)); print('asyncio OK')"
+   ```
+   - 若無法印出 `asyncio OK`，表示受限沙盒環境阻擋了 `asyncio` 事件迴圈啟動所需的 `socket.socketpair()`；此時僅同步測試／靜態檢查／前端 Vitest 可於沙盒內執行，完整 `@pytest.mark.asyncio` 測試須改於本機無沙盒終端機執行 `..\.venv\Scripts\python.exe -m pytest --all-tests -v`。
+
+2. **階段分界：以 `--setup-show` 區分卡在 `SETUP` 或 `CALL`**
+   ```powershell
+   ..\.venv\Scripts\python.exe -m pytest <目標測試檔> --all-tests -vv -s --setup-show
+   ```
+   - 若停在 `SETUP F event_loop`，代表尚未進入測試函式本體即卡在事件迴圈或夾具初始化（注意：`tests/conftest.py` 目前的超時守護 `threading.Timer` 掛載於 `pytest_runtest_call`，因此 `SETUP` 階段阻塞不會觸發該計時器）。
+   - 若已顯示 `CALL` 後才停住，則屬被測程式碼或 Mock 互動問題。
+
+3. **強制輸出堆疊：使用 Python `faulthandler` 定位死鎖行數**
+   ```powershell
+   ..\.venv\Scripts\python.exe -X faulthandler -c "import faulthandler, pytest; faulthandler.dump_traceback_later(5, repeat=True); raise SystemExit(pytest.main(['tests/<目標測試檔>.py', '--all-tests', '-vv', '-s']))"
+   ```
+   - 若每 5 秒印出的堆疊停在 `asyncio/windows_events.py`、`proactor_events.py` 或 `socketpair` → 屬事件迴圈底層環境阻塞。
+   - 若堆疊停在 `sqlalchemy`、`await` 或 `queue` → 屬程式碼本身之資料庫鎖定、未關閉串流或 Mock 協程未收尾問題。
