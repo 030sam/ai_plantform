@@ -2,7 +2,7 @@
 
 > **專案名稱**：個人多模型 AI 綜合平台（純本機 BYOK 控制台）  
 > **初版驗收日期**：2026-11-23  
-> **修訂更新日期**：2026-11-25（納入手動實機驗證、D-013/D-014 參考檔改造與 P1-25 ~ P1-32 缺口修正）  
+> **修訂更新日期**：2026-11-26（納入手動實機驗證、D-013/D-014 參考檔改造、P1-25 ~ P1-32 缺口修正、中文 Token 分詞估算與 T-08/FE 測試補齊）  
 > **驗收人員**：【QA 小測】、【PM 小專】  
 > **審查人員**：產品負責人（PO / 使用者）  
 > **受測環境**：
@@ -18,7 +18,7 @@
 
 第一階段（Phase 1 MVP）以「**地基健全（M0）**」、「**單一供應商串流對話（M1）**」、「**控制與穩定性（M2）**」與「**階段驗收與備份（M3）**」為目標。
 
-於 2026-11-25 進行審查（`docs/07-remediation-tasks.md`）並補齊缺口後，除 **P1-31（LiteLLM 升級評估）依 PO 決定延後運作** 外，其餘修訂均已完成實作並由 PO 於本機終端機複核全量測試通過（後端 `62 passed in 8.60s`；前端 `5 files / 24 passed in 14.24s`）：
+於 2026-11-25 ~ 2026-11-26 進行審查（`docs/07-remediation-tasks.md`）並補齊缺口後，除 **P1-31（LiteLLM 升級評估）依 PO 決定延後運作** 外，其餘修訂均已完成實作並通過全量回歸驗證（後端 `--all-tests` 實測 **`68 passed in 9.20s`**；前端 `vue-tsc` + Vitest 實測 **`7 files / 28 passed in 8.54s`**）：
 
 | 里程碑 | 目標範圍 | 狀態 | 備註 |
 |---|---|---|---|
@@ -38,9 +38,9 @@
 | **T-03** | 串流 usage 補記 | 無 usage 或中斷時估算並標 `is_estimated=True` | **通過** | `services/usage.py` + `tests/test_usage_logging.py` |
 | **T-04** | 金鑰加密與明文洩漏 | DB 無明文、僅回傳 `key_last4`、Master Key 保護 | **通過** | `tests/test_key_security.py` |
 | **T-05** | 禁用 os.environ 傳 Key | 全專案以 `api_key=` 傳參 | **通過** | 靜態搜尋與 `services/llm.py` |
-| **T-06** | 額度控制（P1-25） | 達軟上限送 `warning`；達硬上限回 HTTP `403 QUOTA_HARD_LIMIT` 且上游 0 次；無單價阻擋 `PRICE_UNKNOWN` | **通過** | `services/quota.py`、`tests/test_quota.py`、`tests/test_price_failsafe.py`（PO 本機 `62 passed in 8.60s`） |
-| **T-07** | 滑動視窗 | 保留 System Prompt 與最新輪數（80% 上限） | **通過** | `tests/test_context_window.py` |
-| **T-08** | 資料庫連線池 | `pool_pre_ping=True`、`pool_recycle=3600` | **通過** | `core/database.py`、`scripts/verify_mysql.py` |
+| **T-06** | 額度控制（P1-25） | 達軟上限送 `warning`；達硬上限回 HTTP `403 QUOTA_HARD_LIMIT` 且上游 0 次；無單價阻擋 `PRICE_UNKNOWN` | **通過** | `services/quota.py`、`tests/test_quota.py`、`tests/test_price_failsafe.py`（全量 `68 passed in 9.20s`） |
+| **T-07** | 滑動視窗與中文分詞 | 保留 System Prompt 與最新輪數（80% 上限），並於 `LITELLM_LOCAL_MODEL_COST_MAP=True` 下持續啟用 `litellm.token_counter` ＋ CJK 退回 | **通過** | `tests/test_context_window.py`、`tests/test_token_estimation.py` |
+| **T-08** | 資料庫連線池 | `pool_pre_ping=True`、`pool_recycle=3600` 與斷線自動重連驗證 | **通過** | `core/database.py`、`tests/test_db_pool.py`、`scripts/verify_mysql.py` |
 | **T-09** | MessageNormalizer | 合併連續同角色、過濾失敗訊息、確保以 user 首尾 | **通過** | `tests/test_normalizer.py` |
 | **T-10** | 事件迴圈不阻塞 | 留待 Phase 2 PDF 執行檢查 | **保留（Phase 2）** | `guides/manual-verification.md` |
 | **T-11** | 上游錯誤處理（P1-27） | 429/500/中斷分類、遮罩金鑰與自架 `base_url`、不寫死假計數 | **通過** | `tests/test_chat_error_classification.py` |
@@ -57,7 +57,7 @@
 
 ## 3. 前端功能檢查項目 (F-01 ~ F-12)
 
-Vitest 前端測試套件於 2026-11-25 實測結果：**5 個測試檔、24 項測試全數通過（總耗時 14.24s），`vue-tsc --noEmit` 通過**。
+Vitest 前端測試套件於 2026-11-26 實測結果：**7 個測試檔、28 項測試全數通過（總耗時 8.54s），`vue-tsc --noEmit` 通過**。
 
 | ID | 檢查項目 | 通過條件 | 實作檔案與狀態 |
 |---|---|---|---|
