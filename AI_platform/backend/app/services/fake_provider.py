@@ -87,8 +87,11 @@ class FakeProvider:
         response_text = f"【{model} 模擬回應】針對「{last_prompt[:15]}」：本機 Mock 調度成功，系統串流運作正常。"
         chunks = [response_text[i:i + 4] for i in range(0, len(response_text), 4)]
 
-        input_tokens = max(len(str(messages)) // 4, 10)
-        output_tokens = len(response_text) // 2
+        from app.services.llm import _count_cjk_aware_text_tokens, _extract_message_text
+
+        msg_tokens = sum(_count_cjk_aware_text_tokens(_extract_message_text(m)) + 4 for m in messages)
+        input_tokens = max(msg_tokens, 10)
+        output_tokens = max(_count_cjk_aware_text_tokens(response_text), 1)
 
         try:
             for idx, ch in enumerate(chunks):

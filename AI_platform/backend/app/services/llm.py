@@ -220,6 +220,42 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
 }
 
 
+def _count_cjk_aware_text_tokens(text: str) -> int:
+    """
+    針對無分詞器可用時的退回估算：區分 CJK／全形字元（約 1.5 token/字）與 ASCII（約 4 字元/token），
+    避免中文字串因純字數除以 4 而被嚴重低估。
+    """
+    if not text:
+        return 0
+    cjk_chars = 0
+    other_chars = 0
+    for ch in text:
+        code = ord(ch)
+        if (
+            0x2E80 <= code <= 0x9FFF
+            or 0xF900 <= code <= 0xFAFF
+            or 0xFE30 <= code <= 0xFE4F
+            or 0xFF00 <= code <= 0xFFEF
+            or 0xAC00 <= code <= 0xD7AF
+        ):
+            cjk_chars += 1
+        else:
+            other_chars += 1
+    est = ((cjk_chars * 3 + 1) // 2) + ((other_chars + 3) // 4)
+    return max(est, 1)
+
+
+def _extract_message_text(msg: Dict[str, Any]) -> str:
+    content = msg.get("content", "")
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict) and item.get("text"):
+                parts.append(str(item["text"]))
+        return "\n".join(parts)
+    return str(content) if content is not None else ""
+
+
 class LLMService:
     """
     LLM 服務調度層
@@ -305,18 +341,50 @@ class LLMService:
             "max_output_tokens": 4096,
         }
 
-    def estimate_tokens(self, model_name: str, messages: List[Dict[str, Any]]) -> int:
-        """預估 Token 數 (使用 litellm.token_counter 或保守長度推算)"""
-        if settings.LLM_MODE == "mock" or os.environ.get("LITELLM_LOCAL_MODEL_COST_MAP") == "True":
-            text_len = sum(len(str(m.get("content", ""))) for m in messages)
-            return max(text_len // 4, 1)
+    def estimate_tokens(
+        self,
+        model_name: str,
+        messages: List[Dict[str, Any]],
+        base_url: Optional[str] = None,
+    ) -> int:
+        """預估對話訊息清單的 Token 數（優先使用 litellm.token_counter；僅於異常時退回 CJK 感知估算）。"""
+        if not messages:
+            return 0
+        # 注意：LITELLM_LOCAL_MODEL_COST_MAP="True" 僅停用遠端價格表抓檔，不應跳過本機離線 token_counter。
+        target_model = self.get_model_info(model_name, base_url=base_url)["litellm_model"]
         try:
             import litellm
-            return litellm.token_counter(model=model_name, messages=messages)
+            count = int(litellm.token_counter(model=target_model, messages=messages))
+            if count > 0:
+                return count
         except Exception:
-            # 查無價格或模型時之退回估算
-            text_len = sum(len(str(m.get("content", ""))) for m in messages)
-            return max(text_len // 4, 1)
+            pass
+
+        total = 0
+        for msg in messages:
+            txt = _extract_message_text(msg)
+            if txt:
+                total += _count_cjk_aware_text_tokens(txt) + 4
+        return max(total, 1)
+
+    def estimate_text_tokens(
+        self,
+        model_name: str,
+        text: str,
+        base_url: Optional[str] = None,
+    ) -> int:
+        """預估純文字字串的 Token 數（空白字串回傳 0）。"""
+        if not text:
+            return 0
+        target_model = self.get_model_info(model_name, base_url=base_url)["litellm_model"]
+        try:
+            import litellm
+            count = int(litellm.token_counter(model=target_model, text=text))
+            if count > 0:
+                return count
+        except Exception:
+            pass
+        return _count_cjk_aware_text_tokens(text)
 
     async def stream_chat(
         self,

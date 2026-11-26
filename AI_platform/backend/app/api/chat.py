@@ -188,6 +188,31 @@ def sse_format(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+def resolve_usage_tokens(
+    llm_service: LLMService,
+    model_name: str,
+    normalized_messages: List[Dict[str, Any]],
+    accumulated_text: str,
+    final_usage: Optional[Dict[str, Any]],
+    base_url: Optional[str] = None,
+) -> tuple[int, int, bool]:
+    """
+    統一解析本次對話的輸入／輸出 Token 數與是否為估算值，避免多處重複或使用粗略字數 // 4。
+    """
+    est_in = max(llm_service.estimate_tokens(model_name, normalized_messages, base_url=base_url), 1)
+    est_out = llm_service.estimate_text_tokens(model_name, accumulated_text, base_url=base_url) if accumulated_text else 0
+
+    if final_usage:
+        prompt_tok = final_usage.get("prompt_tokens")
+        completion_tok = final_usage.get("completion_tokens")
+        in_tok = int(prompt_tok) if prompt_tok is not None else est_in
+        out_tok = int(completion_tok) if completion_tok is not None else est_out
+        is_est = (prompt_tok is None) or (completion_tok is None)
+        return in_tok, out_tok, is_est
+
+    return est_in, est_out, True
+
+
 @router.post("/{conv_id}/chat")
 async def chat_stream(
     conv_id: int,
@@ -350,9 +375,14 @@ async def chat_stream(
 
             if not is_aborted:
                 # 正常完成
-                input_toks = final_usage.get("prompt_tokens", len(user_text) // 4) if final_usage else len(user_text) // 4
-                output_toks = final_usage.get("completion_tokens", len(accumulated_text) // 4) if final_usage else len(accumulated_text) // 4
-                is_est = final_usage is None
+                input_toks, output_toks, is_est = resolve_usage_tokens(
+                    llm_service=llm_service,
+                    model_name=model_name,
+                    normalized_messages=normalized_messages,
+                    accumulated_text=accumulated_text,
+                    final_usage=final_usage,
+                    base_url=effective_base_url,
+                )
 
                 yield sse_format("usage", {
                     "input_tokens": input_toks,
@@ -417,31 +447,31 @@ async def chat_stream(
                     msg_to_update = await post_session.get(Message, asst_msg_id)
                     status_str = "aborted" if is_aborted else ("failed" if is_failed else "completed")
                     
+                    in_tok, out_tok, tok_is_est = resolve_usage_tokens(
+                        llm_service=llm_service,
+                        model_name=model_name,
+                        normalized_messages=normalized_messages,
+                        accumulated_text=accumulated_text,
+                        final_usage=final_usage,
+                        base_url=effective_base_url,
+                    )
+                    effective_is_estimated = bool(is_aborted or is_failed or tok_is_est)
+
                     if msg_to_update:
                         msg_to_update.status = status_str
                         msg_to_update.content_blocks = [{"type": "text", "text": accumulated_text}]
-                        if final_usage:
-                            msg_to_update.usage = {
-                                "input_tokens": final_usage.get("prompt_tokens", 0),
-                                "output_tokens": final_usage.get("completion_tokens", 0),
-                                "is_estimated": False
-                            }
-                        else:
-                            msg_to_update.usage = {
-                                "input_tokens": max(len(user_text) // 4, 1),
-                                "output_tokens": max(len(accumulated_text) // 4, 1),
-                                "is_estimated": True
-                            }
+                        msg_to_update.usage = {
+                            "input_tokens": in_tok,
+                            "output_tokens": out_tok,
+                            "is_estimated": effective_is_estimated,
+                        }
                         await post_session.commit()
 
                     # 寫入 usage_logs (依 06-spec-amendments.md §C)
                     usage_service = UsageService(post_session)
                     key_in_db = await post_session.get(APIKey, api_key_id_val) if api_key_id_val is not None else None
                     latency = int((datetime.datetime.now() - start_time).total_seconds() * 1000)
-                    
-                    in_tok = max(len(user_text) // 4, 1) if not final_usage else final_usage.get("prompt_tokens", max(len(user_text) // 4, 1))
-                    out_tok = max(len(accumulated_text) // 4, 1) if not final_usage else final_usage.get("completion_tokens", max(len(accumulated_text) // 4, 1))
-                    
+
                     usage_status = "aborted" if is_aborted else ("failed" if is_failed else "success")
 
                     http_status_val = 200
@@ -462,7 +492,7 @@ async def chat_stream(
                         model=model_name,
                         input_tokens=in_tok,
                         output_tokens=out_tok,
-                        is_estimated=True if (is_aborted or is_failed or not final_usage) else False,
+                        is_estimated=effective_is_estimated,
                         status=usage_status,
                         http_status=http_status_val,
                         error_code=error_code_val,
