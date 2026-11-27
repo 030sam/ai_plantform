@@ -1,13 +1,73 @@
 /**
- * SSE Client (依據 04-api-contract.md §3)
+ * SSE Client (依據 04-api-contract.md §3 與 09-phase2-api-contract.md §3)
  * 使用 fetch + ReadableStream 實作 POST SSE 串流，並支援 AbortController 斷線取消。
  */
 
+export interface SSEMetaData {
+  user_message_id: number;
+  assistant_message_id: number;
+  action_id?: string;
+  strategy?: 'direct' | 'map_reduce' | 'map_only' | string;
+  chunk_count?: number;
+}
+
+export interface SSEProgressData {
+  phase: 'map' | 'reduce' | 'direct' | string;
+  index: number;
+  total: number;
+  status?: 'start' | 'done' | string;
+  pages?: string;
+  message?: string;
+}
+
+export interface SSEUsageData {
+  input_tokens: number;
+  output_tokens: number;
+  is_estimated: boolean;
+  calls?: number;
+}
+
+export interface SSEWarningData {
+  code: string;
+  message: string;
+  window?: string;
+}
+
+export interface SSEStructuredError {
+  code?: string;
+  http_status?: number | null;
+  provider?: string | null;
+  model?: string | null;
+  api_key_alias?: string | null;
+  message?: string | null;
+  upstream_message?: string | null;
+  retry_after_seconds?: number | null;
+  suspected_windows?: string[] | null;
+  local_estimate?: Record<string, any> | null;
+  phase?: string | null;
+  index?: number | null;
+  details?: Record<string, any> | null;
+}
+
+export interface PdfRunRequest {
+  attachment_id: number;
+  api_key_id: number | null;
+  model: string;
+  base_url?: string;
+  action_id?: string;
+  params?: Record<string, any>;
+  chunk_target_tokens?: number;
+  chunk_overlap_tokens?: number;
+  estimate_digest: string;
+  scenario?: string;
+}
+
 export interface SSECallbacks {
-  onMeta?: (data: { user_message_id: number; assistant_message_id: number }) => void;
+  onMeta?: (data: SSEMetaData) => void;
+  onProgress?: (data: SSEProgressData) => void;
   onDelta?: (data: { text: string }) => void;
-  onUsage?: (data: { input_tokens: number; output_tokens: number; is_estimated: boolean }) => void;
-  onWarning?: (data: { code: string; message: string; window?: string }) => void;
+  onUsage?: (data: SSEUsageData) => void;
+  onWarning?: (data: SSEWarningData) => void;
   onError?: (data: any) => void;
   onDone?: (data: { status: string }) => void;
 }
@@ -35,7 +95,7 @@ export async function fetchSSE(
     } catch {
       // ignore
     }
-    const structuredErr = errorJson?.detail?.error;
+    const structuredErr = errorJson?.detail?.error || errorJson?.error;
     const msg = structuredErr
       ? `[${structuredErr.code || `HTTP_${response.status}`}] ${structuredErr.message || '請求被拒絕'}`
       : (errorJson?.detail || `HTTP ${response.status}`);
@@ -58,62 +118,90 @@ export async function fetchSSE(
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
 
+  const dispatchEventBlock = (block: string) => {
+    if (!block.trim()) return;
+
+    let eventType = 'message';
+    const dataLines: string[] = [];
+
+    const lines = block.split('\n');
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        eventType = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+
+    const dataStr = dataLines.join('\n').trim();
+    if (!dataStr) return;
+
+    let parsedData: any;
+    try {
+      parsedData = JSON.parse(dataStr);
+    } catch {
+      parsedData = dataStr;
+    }
+
+    switch (eventType) {
+      case 'meta':
+        callbacks.onMeta?.(parsedData);
+        break;
+      case 'progress':
+        callbacks.onProgress?.(parsedData);
+        break;
+      case 'delta':
+        callbacks.onDelta?.(parsedData);
+        break;
+      case 'usage':
+        callbacks.onUsage?.(parsedData);
+        break;
+      case 'warning':
+        callbacks.onWarning?.(parsedData);
+        break;
+      case 'error':
+        callbacks.onError?.(parsedData);
+        break;
+      case 'done':
+        callbacks.onDone?.(parsedData);
+        break;
+    }
+  };
+
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        if (buffer.trim()) {
+          dispatchEventBlock(buffer.replace(/\r\n/g, '\n'));
+          buffer = '';
+        }
+        break;
+      }
 
-      buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
       const parts = buffer.split('\n\n');
       buffer = parts.pop() || '';
 
       for (const part of parts) {
-        if (!part.trim()) continue;
-
-        let eventType = 'message';
-        let dataStr = '';
-
-        const lines = part.split('\n');
-        for (const line of lines) {
-          if (line.startsWith('event:')) {
-            eventType = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            dataStr = line.slice(5).trim();
-          }
-        }
-
-        if (!dataStr) continue;
-
-        let parsedData: any;
-        try {
-          parsedData = JSON.parse(dataStr);
-        } catch {
-          parsedData = dataStr;
-        }
-
-        switch (eventType) {
-          case 'meta':
-            callbacks.onMeta?.(parsedData);
-            break;
-          case 'delta':
-            callbacks.onDelta?.(parsedData);
-            break;
-          case 'usage':
-            callbacks.onUsage?.(parsedData);
-            break;
-          case 'warning':
-            callbacks.onWarning?.(parsedData);
-            break;
-          case 'error':
-            callbacks.onError?.(parsedData);
-            break;
-          case 'done':
-            callbacks.onDone?.(parsedData);
-            break;
-        }
+        dispatchEventBlock(part);
       }
     }
   } finally {
     reader.releaseLock();
   }
+}
+
+export async function fetchPdfRunSSE(
+  conversationId: number,
+  body: PdfRunRequest,
+  callbacks: SSECallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  return fetchSSE(
+    `/api/conversations/${conversationId}/pdf-run`,
+    body,
+    callbacks,
+    signal
+  );
 }

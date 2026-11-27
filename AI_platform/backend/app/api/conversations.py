@@ -5,8 +5,10 @@ from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 from app.core.database import get_db
+from app.models.attachments import Attachment
 from app.models.conversations import Conversation
 from app.models.messages import Message
+from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/conversations", tags=["Conversations"])
 
@@ -40,6 +42,7 @@ class MessageResponse(BaseModel):
     api_key_id: Optional[int]
     model: Optional[str]
     usage: Optional[dict]
+    metadata: Optional[dict] = None
     created_at: datetime.datetime
 
 
@@ -119,8 +122,16 @@ async def delete_conversation(conv_id: int, db: AsyncSession = Depends(get_db)):
     conv = await db.get(Conversation, conv_id)
     if not conv:
         raise HTTPException(status_code=404, detail="找不到該對話室")
+
+    att_stmt = select(Attachment.storage_relpath).where(Attachment.conversation_id == conv_id)
+    relpaths = [str(p) for p in (await db.execute(att_stmt)).scalars().all() if p]
+
     await db.delete(conv)
     await db.commit()
+
+    storage = StorageService()
+    for relpath in relpaths:
+        await storage.delete_attachment_files(relpath)
     return None
 
 
@@ -142,6 +153,7 @@ async def get_conversation_messages(conv_id: int, db: AsyncSession = Depends(get
             api_key_id=m.api_key_id,
             model=m.model,
             usage=m.usage,
+            metadata=m.metadata_,
             created_at=m.created_at
         ) for m in msgs
     ]

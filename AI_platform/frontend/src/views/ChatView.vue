@@ -13,13 +13,32 @@ import {
   Lightbulb,
   Sun,
   Moon,
+  Paperclip,
+  ChevronUp,
 } from 'lucide-vue-next';
 import MessageHistory, { ChatMessage } from '../components/MessageHistory.vue';
-import StreamingMessage from '../components/StreamingMessage.vue';
+import StreamingMessage, { type PdfStreamingProgress } from '../components/StreamingMessage.vue';
 import ModelSelectorWidget from '../components/ModelSelectorWidget.vue';
 import ConversationSidebar, { SidebarConversationItem } from '../components/ConversationSidebar.vue';
+import PdfUploadZone from '../components/pdf/PdfUploadZone.vue';
+import PdfQuickActions from '../components/pdf/PdfQuickActions.vue';
+import PdfEstimateCard from '../components/pdf/PdfEstimateCard.vue';
 import { useThrottledStream } from '../composables/useThrottledStream';
-import { fetchSSE } from '../api/sse';
+import {
+  fetchSSE,
+  fetchPdfRunSSE,
+  type SSEMetaData,
+  type SSEUsageData,
+} from '../api/sse';
+import {
+  estimateAttachment,
+  parseApiErrorResponse,
+  AttachmentApiError,
+  type AttachmentItem,
+  type PdfActionItem,
+  type EstimateResponse,
+  type StructuredErrorPayload,
+} from '../api/attachments';
 import { useTheme } from '../composables/useTheme';
 
 type ConversationItem = SidebarConversationItem;
@@ -127,6 +146,554 @@ let abortController: AbortController | null = null;
 
 const { displayedText, appendChunk, flush, reset } = useThrottledStream(50);
 const messagesContainer = ref<HTMLElement | null>(null);
+
+// ---- 第二階段 PDF 分析與快速功能狀態 ----
+const showPdfPanel = ref(false);
+const pdfAttachments = ref<AttachmentItem[]>([]);
+const selectedAttachment = ref<AttachmentItem | null>(null);
+const selectedAction = ref<PdfActionItem | null>(null);
+const selectedActionParams = ref<Record<string, string>>({});
+const lastEstimatedParams = ref<Record<string, string>>({});
+const currentEstimate = ref<EstimateResponse | null>(null);
+const isEstimating = ref(false);
+const estimateStale = ref(false);
+const estimateError = ref<StructuredErrorPayload | null>(null);
+const quickActionsError = ref<string | null>(null);
+const estimatesByAction = ref<Record<string, { calls?: number; disabledReason?: string }>>({});
+const lastEstimateDocTokens = ref<number | null>(null);
+const isLongDocForQa = ref(false);
+const isPdfRunning = ref(false);
+const pdfStreamingProgress = ref<PdfStreamingProgress | null>(null);
+
+const selectedKeyObj = computed(() => keys.value.find(k => k.id === selectedKeyId.value) ?? null);
+
+function resetPdfFlowState(clearAttachments = false) {
+  if (clearAttachments) {
+    pdfAttachments.value = [];
+    selectedAttachment.value = null;
+  }
+  selectedAction.value = null;
+  selectedActionParams.value = {};
+  lastEstimatedParams.value = {};
+  currentEstimate.value = null;
+  isEstimating.value = false;
+  estimateStale.value = false;
+  estimateError.value = null;
+  quickActionsError.value = null;
+  estimatesByAction.value = {};
+  lastEstimateDocTokens.value = null;
+  isLongDocForQa.value = false;
+}
+
+watch([selectedKeyId, selectedModel, customBaseUrl], () => {
+  if (currentEstimate.value) {
+    estimateStale.value = true;
+  }
+});
+
+function getRequestKeyContext() {
+  const trimmedCustomBaseUrl = customBaseUrl.value.trim();
+  const keyObj = selectedKeyObj.value;
+  const effectiveApiKeyId = trimmedCustomBaseUrl
+    ? (keyObj && (['custom', 'openai'].includes(keyObj.provider.toLowerCase()) || Boolean(keyObj.base_url))
+        ? keyObj.id
+        : null)
+    : selectedKeyId.value;
+  return { trimmedCustomBaseUrl, effectiveApiKeyId };
+}
+
+async function togglePdfPanel() {
+  if (isStreaming.value) return;
+  if (!showPdfPanel.value && !activeConvId.value) {
+    await createNewConversation();
+  }
+  showPdfPanel.value = !showPdfPanel.value;
+}
+
+function onPdfAttachmentsUpdated(list: AttachmentItem[]) {
+  pdfAttachments.value = list;
+  if (list.length === 0) {
+    selectedAttachment.value = null;
+    resetPdfFlowState(false);
+  } else if (!selectedAttachment.value || !list.some(a => a.id === selectedAttachment.value!.id)) {
+    selectedAttachment.value = list[0];
+  }
+}
+
+function onPdfUploaded(att: AttachmentItem) {
+  selectedAttachment.value = att;
+  resetPdfFlowState(false);
+}
+
+function onPdfSelected(att: AttachmentItem | null) {
+  if (selectedAttachment.value?.id !== att?.id) {
+    selectedAttachment.value = att;
+    resetPdfFlowState(false);
+  }
+}
+
+function onPdfDeleted(attId: number) {
+  if (selectedAttachment.value?.id === attId) {
+    selectedAttachment.value = null;
+    resetPdfFlowState(false);
+  }
+}
+
+function onPdfComponentError(err: StructuredErrorPayload) {
+  if (err.code === 'ACTION_DOC_TOO_LONG' && selectedAction.value?.id === 'qa') {
+    isLongDocForQa.value = true;
+    estimatesByAction.value = {
+      ...estimatesByAction.value,
+      qa: { disabledReason: '文件過長，目前只支援短文件問答' },
+    };
+  }
+  estimateError.value = err;
+}
+
+async function runEstimate(action: PdfActionItem, params: Record<string, string>) {
+  if (!selectedAttachment.value || selectedAttachment.value.analysis.is_scanned_suspected) return;
+  const { effectiveApiKeyId, trimmedCustomBaseUrl } = getRequestKeyContext();
+  if (!effectiveApiKeyId && !trimmedCustomBaseUrl) {
+    estimateError.value = {
+      code: 'KEY_UNUSABLE',
+      http_status: 409,
+      provider: null,
+      model: selectedModel.value,
+      api_key_alias: null,
+      message: '請先在上方選擇可用的 API Key，或設定自架端點位置',
+      upstream_message: null,
+      retry_after_seconds: null,
+      suspected_windows: null,
+      local_estimate: null,
+      details: null,
+    };
+    return;
+  }
+
+  isEstimating.value = true;
+  estimateError.value = null;
+  quickActionsError.value = null;
+  estimateStale.value = false;
+
+  try {
+    const res = await estimateAttachment(selectedAttachment.value.id, {
+      api_key_id: effectiveApiKeyId,
+      model: selectedModel.value,
+      action_id: action.id,
+      params,
+    });
+    currentEstimate.value = res;
+    lastEstimatedParams.value = { ...params };
+    lastEstimateDocTokens.value = res.tokens.document;
+    estimatesByAction.value = {
+      ...estimatesByAction.value,
+      [action.id]: { calls: res.calls.total },
+    };
+  } catch (err: any) {
+    currentEstimate.value = null;
+    if (err instanceof AttachmentApiError) {
+      if (err.code === 'ACTION_DOC_TOO_LONG' && action.id === 'qa') {
+        isLongDocForQa.value = true;
+        estimatesByAction.value = {
+          ...estimatesByAction.value,
+          qa: { disabledReason: '文件過長，目前只支援短文件問答' },
+        };
+        quickActionsError.value = err.friendlyMessage;
+      } else if (err.code === 'ACTION_PARAM_INVALID' || err.code === 'ACTION_DOC_TOO_LONG') {
+        quickActionsError.value = err.friendlyMessage;
+      }
+      estimateError.value = err.payload;
+    } else {
+      estimateError.value = {
+        code: 'UNKNOWN',
+        http_status: null,
+        provider: null,
+        model: selectedModel.value,
+        api_key_alias: selectedKeyObj.value?.alias ?? null,
+        message: err?.message || '預估計算失敗',
+        upstream_message: null,
+        retry_after_seconds: null,
+        suspected_windows: null,
+        local_estimate: null,
+        details: null,
+      };
+    }
+  } finally {
+    isEstimating.value = false;
+  }
+}
+
+async function onSelectPdfAction(payload: { action: PdfActionItem; params: Record<string, string> }) {
+  selectedAction.value = payload.action;
+  selectedActionParams.value = { ...payload.params };
+  await runEstimate(payload.action, payload.params);
+}
+
+function onPdfActionParamsChange(payload: { actionId: string; params: Record<string, string> }) {
+  if (selectedAction.value?.id !== payload.actionId) return;
+  selectedActionParams.value = { ...payload.params };
+  if (
+    currentEstimate.value &&
+    JSON.stringify(payload.params) !== JSON.stringify(lastEstimatedParams.value)
+  ) {
+    estimateStale.value = true;
+  }
+}
+
+function onCancelEstimate() {
+  currentEstimate.value = null;
+  estimateError.value = null;
+  estimateStale.value = false;
+  selectedAction.value = null;
+}
+
+async function recalculateEstimate() {
+  if (!selectedAction.value) return;
+  await runEstimate(selectedAction.value, selectedActionParams.value);
+}
+
+function formatActionUserText(action: PdfActionItem | null, params: Record<string, string>): string {
+  if (!action) return 'PDF 分析';
+  if (action.id === 'translate' && params.target_language) {
+    return `翻譯成${params.target_language}`;
+  }
+  if (action.id === 'qa' && params.question) {
+    return `問答：${params.question}`;
+  }
+  if (action.id === 'custom' && params.instruction) {
+    return `自訂指令：${params.instruction}`;
+  }
+  return action.label;
+}
+
+function normalizeSseErrorPayload(
+  errData: any,
+  fallbackPhase?: string | null,
+  fallbackIndex?: number | null
+): StructuredErrorPayload {
+  const raw = errData?.error && typeof errData.error === 'object' ? errData.error : errData;
+  return {
+    code: raw?.code || 'UNKNOWN',
+    http_status: raw?.http_status ?? null,
+    provider: raw?.provider ?? null,
+    model: raw?.model ?? selectedModel.value ?? null,
+    api_key_alias: raw?.api_key_alias ?? selectedKeyObj.value?.alias ?? null,
+    message: raw?.message ?? null,
+    upstream_message: raw?.upstream_message ?? null,
+    retry_after_seconds: raw?.retry_after_seconds ?? null,
+    suspected_windows: Array.isArray(raw?.suspected_windows) ? raw.suspected_windows : null,
+    local_estimate: raw?.local_estimate ?? null,
+    details: raw?.details ?? null,
+    phase: errData?.phase ?? raw?.phase ?? fallbackPhase ?? null,
+    index: errData?.index ?? raw?.index ?? fallbackIndex ?? null,
+  };
+}
+
+function syncReloadedAssistantPdfState(
+  meta: SSEMetaData | null,
+  status: 'completed' | 'aborted' | 'failed',
+  partialText: string,
+  usage: SSEUsageData | null,
+  progressSnapshot: Record<string, any>,
+  errorPayload: StructuredErrorPayload | null
+) {
+  const targetIdx = meta?.assistant_message_id
+    ? messages.value.findIndex(m => m.id === meta.assistant_message_id)
+    : (() => {
+        for (let i = messages.value.length - 1; i >= 0; i--) {
+          if (messages.value[i].role === 'assistant') return i;
+        }
+        return -1;
+      })();
+
+  if (targetIdx >= 0) {
+    const existing = messages.value[targetIdx];
+    messages.value[targetIdx] = {
+      ...existing,
+      status: status === 'aborted' || status === 'failed' ? status : existing.status,
+      usage: existing.usage ?? (usage || (status === 'aborted' ? { input_tokens: 0, output_tokens: 0, is_estimated: true } : undefined)),
+      metadata: {
+        ...(existing.metadata || {}),
+        pdf_progress: existing.metadata?.pdf_progress ?? progressSnapshot,
+        ...(errorPayload && !existing.metadata?.error ? { error: errorPayload } : {}),
+      },
+    };
+    return;
+  }
+
+  if (status === 'aborted' || status === 'failed' || partialText) {
+    messages.value.push({
+      id: meta?.assistant_message_id ?? Date.now() + 1,
+      conversation_id: activeConvId.value!,
+      role: 'assistant',
+      status,
+      content_blocks: partialText ? [{ type: 'text', text: partialText }] : [],
+      model: selectedModel.value,
+      usage: usage || (status === 'aborted' ? { input_tokens: 0, output_tokens: 0, is_estimated: true } : undefined),
+      metadata: {
+        pdf_progress: progressSnapshot,
+        ...(errorPayload ? { error: errorPayload } : {}),
+      },
+      created_at: new Date().toISOString(),
+    });
+  }
+}
+
+async function onConfirmPdfRun(estimate: EstimateResponse) {
+  const att = selectedAttachment.value;
+  if (!att || att.analysis.is_scanned_suspected || isStreaming.value) return;
+  if (estimateStale.value || !estimate.estimate_digest) return;
+
+  if (!activeConvId.value) {
+    await createNewConversation();
+  }
+  const { effectiveApiKeyId, trimmedCustomBaseUrl } = getRequestKeyContext();
+  if (!effectiveApiKeyId && !trimmedCustomBaseUrl) {
+    estimateError.value = {
+      code: 'KEY_UNUSABLE',
+      http_status: 409,
+      provider: null,
+      model: selectedModel.value,
+      api_key_alias: null,
+      message: '請先在上方選擇可用的 API Key，或於右下角設定自架端點位置',
+      upstream_message: null,
+      retry_after_seconds: null,
+      suspected_windows: null,
+      local_estimate: null,
+      details: null,
+    };
+    return;
+  }
+
+  errorBanner.value = '';
+  warningBanner.value = '';
+  estimateError.value = null;
+  quickActionsError.value = null;
+  isStreaming.value = true;
+  isPdfRunning.value = true;
+  reset();
+
+  const initialPhase = estimate.strategy === 'direct' ? 'direct' : 'map';
+  let completedMapCount = 0;
+  let lastProgressSnapshot: Record<string, any> = {
+    phase: initialPhase,
+    index: 1,
+    total: estimate.chunk_count || 1,
+    completed_chunks: 0,
+    chunk_count: estimate.chunk_count || 1,
+    strategy: estimate.strategy,
+  };
+
+  pdfStreamingProgress.value = {
+    strategy: estimate.strategy,
+    actionId: estimate.action_id,
+    actionLabel: selectedAction.value?.label ?? estimate.action_id,
+    phase: initialPhase,
+    index: 1,
+    total: estimate.chunk_count || 1,
+    status: 'start',
+    completedMapCount: 0,
+    chunkCount: estimate.chunk_count || 1,
+  };
+
+  const tempUserId = Date.now();
+  const tempUserMsg: ChatMessage = {
+    id: tempUserId,
+    conversation_id: activeConvId.value!,
+    role: 'user',
+    status: 'completed',
+    content_blocks: [
+      { type: 'text', text: formatActionUserText(selectedAction.value, selectedActionParams.value) },
+      {
+        type: 'file',
+        attachment_id: att.id,
+        mime_type: att.mime_type || 'application/pdf',
+        filename: att.original_filename,
+        page_count: att.analysis.page_count,
+      },
+    ],
+    created_at: new Date().toISOString(),
+  };
+  messages.value.push(tempUserMsg);
+  showPdfPanel.value = false;
+  scrollToBottom();
+
+  abortController = new AbortController();
+  let receivedMeta: SSEMetaData | null = null;
+  let receivedUsage: SSEUsageData | null = null;
+  let streamErrorPayload: StructuredErrorPayload | null = null;
+  let doneHandled = false;
+
+  try {
+    await fetchPdfRunSSE(
+      activeConvId.value!,
+      {
+        attachment_id: att.id,
+        api_key_id: effectiveApiKeyId,
+        model: selectedModel.value,
+        base_url: trimmedCustomBaseUrl || undefined,
+        action_id: estimate.action_id,
+        params: selectedActionParams.value,
+        estimate_digest: estimate.estimate_digest,
+      },
+      {
+        onMeta: (metaData) => {
+          receivedMeta = metaData;
+          if (pdfStreamingProgress.value) {
+            pdfStreamingProgress.value = {
+              ...pdfStreamingProgress.value,
+              strategy: metaData.strategy ?? pdfStreamingProgress.value.strategy,
+              chunkCount: metaData.chunk_count ?? pdfStreamingProgress.value.chunkCount,
+            };
+          }
+          lastProgressSnapshot.strategy = metaData.strategy ?? lastProgressSnapshot.strategy;
+          lastProgressSnapshot.chunk_count = metaData.chunk_count ?? lastProgressSnapshot.chunk_count;
+        },
+        onWarning: (warnData) => {
+          warningBanner.value = warnData?.message || `[${warnData?.code || 'WARNING'}] 額度警示`;
+        },
+        onProgress: (prog) => {
+          if (prog.phase === 'map' && prog.status === 'done') {
+            completedMapCount = Math.max(completedMapCount, prog.index || 0);
+          }
+          pdfStreamingProgress.value = {
+            ...pdfStreamingProgress.value,
+            phase: prog.phase,
+            index: prog.index,
+            total: prog.total,
+            status: prog.status,
+            pages: prog.pages ?? null,
+            message: prog.message ?? null,
+            completedMapCount,
+          };
+          lastProgressSnapshot = {
+            ...lastProgressSnapshot,
+            phase: prog.phase,
+            index: prog.index,
+            total: prog.total,
+            completed_chunks: completedMapCount,
+          };
+          scrollToBottom();
+        },
+        onDelta: (data) => {
+          appendChunk(data.text);
+          scrollToBottom();
+        },
+        onUsage: (usageData) => {
+          receivedUsage = usageData;
+        },
+        onError: (errData) => {
+          streamErrorPayload = normalizeSseErrorPayload(
+            errData,
+            lastProgressSnapshot.phase,
+            lastProgressSnapshot.index
+          );
+          const upstream = streamErrorPayload.upstream_message
+            ? `：${streamErrorPayload.upstream_message}`
+            : '';
+          errorBanner.value = `[${streamErrorPayload.code}] ${streamErrorPayload.message || 'PDF 分析失敗'}${upstream}`;
+        },
+        onDone: async (doneData) => {
+          doneHandled = true;
+          flush();
+          const finalText = displayedText.value;
+          isStreaming.value = false;
+          isPdfRunning.value = false;
+          pdfStreamingProgress.value = null;
+          await loadConversations();
+          await selectConversation(activeConvId.value!);
+          const finalStatus =
+            doneData?.status === 'failed' || streamErrorPayload
+              ? 'failed'
+              : doneData?.status === 'aborted'
+                ? 'aborted'
+                : 'completed';
+          syncReloadedAssistantPdfState(
+            receivedMeta,
+            finalStatus,
+            finalText,
+            receivedUsage,
+            lastProgressSnapshot,
+            streamErrorPayload
+          );
+        },
+      },
+      abortController.signal
+    );
+
+    if (!doneHandled) {
+      flush();
+      const finalText = displayedText.value;
+      isStreaming.value = false;
+      isPdfRunning.value = false;
+      pdfStreamingProgress.value = null;
+      await selectConversation(activeConvId.value!);
+      syncReloadedAssistantPdfState(
+        receivedMeta,
+        streamErrorPayload ? 'failed' : 'completed',
+        finalText,
+        receivedUsage,
+        lastProgressSnapshot,
+        streamErrorPayload
+      );
+    }
+  } catch (err: any) {
+    flush();
+    const partialText = displayedText.value;
+    isStreaming.value = false;
+    isPdfRunning.value = false;
+    pdfStreamingProgress.value = null;
+
+    if (err?.name === 'AbortError') {
+      await selectConversation(activeConvId.value!);
+      syncReloadedAssistantPdfState(
+        receivedMeta,
+        'aborted',
+        partialText,
+        receivedUsage,
+        lastProgressSnapshot,
+        null
+      );
+    } else if (!receivedMeta) {
+      // SSE 尚未建立即被後端 JSON 拒絕（例如 403 QUOTA_HARD_LIMIT / PRICE_UNKNOWN / 409 ESTIMATE_STALE）
+      messages.value = messages.value.filter(m => m.id !== tempUserId);
+      const structured = err?.errorDetail
+        ? normalizeSseErrorPayload({ error: err.errorDetail })
+        : parseApiErrorResponse(err?.status || 500, { detail: err?.message });
+      estimateError.value = structured;
+      if (structured.code === 'ESTIMATE_STALE' || structured.code === 'ESTIMATE_NOT_CONFIRMED') {
+        estimateStale.value = true;
+      }
+      if (structured.code === 'ACTION_DOC_TOO_LONG' && estimate.action_id === 'qa') {
+        isLongDocForQa.value = true;
+        estimatesByAction.value = {
+          ...estimatesByAction.value,
+          qa: { disabledReason: '文件過長，目前只支援短文件問答' },
+        };
+      }
+      errorBanner.value = err?.message || 'PDF 分析請求被拒絕';
+      showPdfPanel.value = true;
+    } else {
+      const structured = normalizeSseErrorPayload(
+        { error: err?.errorDetail || { code: err?.errorCode || 'NETWORK_ERROR', message: err?.message } },
+        lastProgressSnapshot.phase,
+        lastProgressSnapshot.index
+      );
+      errorBanner.value = err?.message || '連線錯誤';
+      await selectConversation(activeConvId.value!);
+      syncReloadedAssistantPdfState(
+        receivedMeta,
+        'failed',
+        partialText,
+        receivedUsage,
+        lastProgressSnapshot,
+        structured
+      );
+    }
+  } finally {
+    abortController = null;
+  }
+}
 
 const customEndpointKeyId = computed(() => {
   const selectedKeyObj = keys.value.find(k => k.id === selectedKeyId.value);
@@ -267,9 +834,13 @@ async function deleteConversation(id: number) {
 }
 
 async function selectConversation(id: number) {
+  const isSwitching = activeConvId.value !== id;
   activeConvId.value = id;
   const found = conversations.value.find(c => c.id === id);
   activeConvTitle.value = found ? found.title : '對話';
+  if (isSwitching) {
+    resetPdfFlowState(true);
+  }
 
   try {
     const res = await fetch(`/api/conversations/${id}/messages`);
@@ -315,13 +886,7 @@ async function sendMessage() {
   abortController = new AbortController();
 
   try {
-    const trimmedCustomBaseUrl = customBaseUrl.value.trim();
-    const selectedKeyObj = keys.value.find(k => k.id === selectedKeyId.value);
-    const effectiveApiKeyId = trimmedCustomBaseUrl
-      ? (selectedKeyObj && (['custom', 'openai'].includes(selectedKeyObj.provider.toLowerCase()) || Boolean(selectedKeyObj.base_url))
-          ? selectedKeyObj.id
-          : null)
-      : selectedKeyId.value;
+    const { trimmedCustomBaseUrl, effectiveApiKeyId } = getRequestKeyContext();
 
     await fetchSSE(
       `/api/conversations/${activeConvId.value}/chat`,
@@ -508,9 +1073,71 @@ onMounted(() => {
             v-if="isStreaming"
             :text="displayedText"
             :model-name="selectedModel"
+            :pdf-progress="isPdfRunning ? pdfStreamingProgress : null"
           />
         </div>
       </div>
+
+      <!-- PDF 文件分析工作面板（情境式展開抽屜） -->
+      <section v-if="showPdfPanel" class="pdf-workspace" data-testid="pdf-workspace">
+        <header class="pdf-workspace-header">
+          <div class="pdf-workspace-title">
+            <Paperclip :size="15" />
+            <span>PDF 文件分析工作區</span>
+          </div>
+          <button
+            type="button"
+            class="pdf-collapse-btn"
+            title="收合 PDF 工作區"
+            @click="showPdfPanel = false"
+          >
+            <ChevronUp :size="15" /> 收合
+          </button>
+        </header>
+
+        <PdfUploadZone
+          :conversation-id="activeConvId"
+          :selected-attachment-id="selectedAttachment?.id ?? null"
+          :disabled="isStreaming || isPdfRunning"
+          @update:attachments="onPdfAttachmentsUpdated"
+          @uploaded="onPdfUploaded"
+          @select="onPdfSelected"
+          @deleted="onPdfDeleted"
+          @error="onPdfComponentError"
+        />
+
+        <PdfQuickActions
+          v-if="selectedAttachment"
+          :attachment="selectedAttachment"
+          :selected-action-id="selectedAction?.id ?? null"
+          :estimates-by-action="estimatesByAction"
+          :document-tokens="lastEstimateDocTokens"
+          :long-doc-for-qa="isLongDocForQa"
+          :disabled="isStreaming || isEstimating"
+          :error-message="quickActionsError"
+          @select-action="onSelectPdfAction"
+          @params-change="onPdfActionParamsChange"
+          @error="onPdfComponentError"
+        />
+
+        <PdfEstimateCard
+          v-if="selectedAttachment && (isEstimating || currentEstimate || estimateError || selectedAttachment.analysis.is_scanned_suspected)"
+          :attachment="selectedAttachment"
+          :estimate="currentEstimate"
+          :loading="isEstimating"
+          :action-label="selectedAction?.label || ''"
+          :action-params="selectedActionParams"
+          :billing-mode="selectedKeyObj?.billing_mode || 'free'"
+          :key-alias="selectedKeyObj?.alias || ''"
+          :model-name="selectedModel"
+          :stale="estimateStale"
+          :error="estimateError"
+          :submitting="isPdfRunning"
+          @confirm="onConfirmPdfRun"
+          @cancel="onCancelEstimate"
+          @recalculate="recalculateEstimate"
+        />
+      </section>
 
       <!-- 底部輸入列 -->
       <footer class="chat-input-area">
@@ -524,7 +1151,20 @@ onMounted(() => {
           ></textarea>
 
           <div class="input-bar">
-            <span class="input-hint"><kbd>Enter</kbd> 發送　<kbd>Shift</kbd> + <kbd>Enter</kbd> 換行</span>
+            <div class="input-bar-left">
+              <button
+                type="button"
+                :class="['pdf-toggle-btn', { active: showPdfPanel }]"
+                data-testid="toggle-pdf-panel-btn"
+                :disabled="isStreaming"
+                title="附加與分析 PDF 文件"
+                @click="togglePdfPanel"
+              >
+                <Paperclip :size="15" />
+                <span>PDF</span>
+              </button>
+              <span class="input-hint"><kbd>Enter</kbd> 發送　<kbd>Shift</kbd> + <kbd>Enter</kbd> 換行</span>
+            </div>
 
             <button
               v-if="isStreaming"
@@ -1096,5 +1736,90 @@ onMounted(() => {
   .model-chip {
     display: none;
   }
+}
+
+.pdf-workspace {
+  position: relative;
+  z-index: 1;
+  margin: 0 28px 8px;
+  padding: 14px 16px;
+  max-height: 54vh;
+  overflow-y: auto;
+  border-radius: var(--radius-lg);
+  background: var(--t-surface);
+  border: 1px solid var(--t-border-strong);
+  box-shadow: var(--t-shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pdf-workspace-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pdf-workspace-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--t-text);
+}
+
+.pdf-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--t-border);
+  background: var(--t-surface-2);
+  color: var(--t-text-muted);
+  font-family: inherit;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.pdf-collapse-btn:hover {
+  color: var(--t-text);
+  border-color: var(--t-border-strong);
+}
+
+.input-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pdf-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--t-border-strong);
+  background: var(--t-surface-2);
+  color: var(--t-text-muted);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.2s, background-color 0.2s, color 0.2s;
+}
+
+.pdf-toggle-btn:hover:not(:disabled),
+.pdf-toggle-btn.active {
+  border-color: var(--t-border-accent);
+  background: var(--t-primary-soft);
+  color: var(--t-primary-text);
+}
+
+.pdf-toggle-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 </style>

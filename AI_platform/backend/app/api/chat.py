@@ -3,14 +3,16 @@ import re
 import asyncio
 import datetime
 import logging
-from typing import List, Optional, Dict, Any
+from typing import Annotated, List, Literal, Optional, Dict, Any, Union
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel
+from pydantic import BaseModel, BeforeValidator, Field
 from app.core.database import get_db, AsyncSessionLocal
 from app.core.crypto import get_crypto_service, CryptoService
 from app.models.conversations import Conversation
+from app.models.chat_modes import ChatMode
 from app.models.messages import Message
 from app.models.api_keys import APIKey
 from app.services.keys_repository import KeysRepository
@@ -170,13 +172,40 @@ def classify_chat_error(
     }
 
 
-class ContentBlock(BaseModel):
-    type: str = "text"
+class TextContentBlock(BaseModel):
+    type: Literal["text"] = "text"
     text: str
 
 
+class FileContentBlock(BaseModel):
+    type: Literal["file"]
+    attachment_id: int
+    mime_type: str = "application/pdf"
+    filename: str
+
+
+class ImageContentBlock(BaseModel):
+    type: Literal["image"]
+    attachment_id: int
+    mime_type: str = "image/png"
+    caption: Optional[str] = None
+
+
+def _default_block_type(v: Any) -> Any:
+    if isinstance(v, dict) and "type" not in v:
+        return {**v, "type": "text"}
+    return v
+
+
+ContentBlock = Annotated[
+    Union[TextContentBlock, FileContentBlock, ImageContentBlock],
+    BeforeValidator(_default_block_type),
+    Field(discriminator="type"),
+]
+
+
 class ChatRequest(BaseModel):
-    content_blocks: List[ContentBlock]
+    content_blocks: List[ContentBlock] = Field(..., min_length=1)
     api_key_id: Optional[int] = None
     model: str
     base_url: Optional[str] = None
@@ -280,12 +309,14 @@ async def chat_stream(
         decrypted_key = "local-no-key"
 
     # 4. 建立 user 訊息
-    user_text = "".join(b.text for b in req_body.content_blocks)
+    user_text_parts = [b.text for b in req_body.content_blocks if isinstance(b, TextContentBlock)]
+    user_text = "".join(user_text_parts)
+    stored_user_blocks = [b.model_dump() for b in req_body.content_blocks]
     user_msg = Message(
         conversation_id=conv_id,
         role="user",
         status="completed",
-        content_blocks=[{"type": "text", "text": user_text}],
+        content_blocks=stored_user_blocks,
         api_key_id=key_obj.id if key_obj else None,
         model=req_body.model,
         created_at=datetime.datetime.now(datetime.timezone.utc)
@@ -305,8 +336,13 @@ async def chat_stream(
     db.add(asst_msg)
 
     # 若對話為預設標題，以第一則前 30 字命名 (Q7 選項 A)
-    if conv.title == "新對話" and user_text:
-        conv.title = user_text[:30].strip()
+    if conv.title == "新對話":
+        if user_text:
+            conv.title = user_text[:30].strip()
+        else:
+            first_file = next((b for b in req_body.content_blocks if isinstance(b, FileContentBlock)), None)
+            if first_file and first_file.filename:
+                conv.title = first_file.filename[:30].strip()
 
     await db.commit()
     await db.refresh(user_msg)
@@ -318,13 +354,40 @@ async def chat_stream(
     api_key_billing = key_obj.billing_mode if key_obj else "free"
     model_name = req_body.model
 
-    # 6. 構造傳送給模型的上下文並依序執行：滑動視窗 -> MessageNormalizer
+    # 6. 載入對話歷史並依序執行：滑動視窗 -> MessageNormalizer (P2-10 / Q31-A)
     from app.services.context_window import ContextWindowService
     from app.normalizer.message_normalizer import MessageNormalizer
 
-    raw_history = [{"role": "user", "content": user_text}]
+    effective_mode_id = req_body.mode_id if req_body.mode_id is not None else conv.mode_id
+    mode_system_prompt: Optional[str] = None
+    if effective_mode_id is not None:
+        mode_obj = await db.get(ChatMode, effective_mode_id)
+        if mode_obj and mode_obj.system_prompt and mode_obj.system_prompt.strip():
+            mode_system_prompt = mode_obj.system_prompt.strip()
+
+    hist_stmt = (
+        select(Message)
+        .where(Message.conversation_id == conv_id, Message.id != asst_msg_id)
+        .order_by(Message.id.asc())
+    )
+    hist_res = await db.execute(hist_stmt)
+    history_rows = hist_res.scalars().all()
+
+    raw_history = [
+        {
+            "role": m.role,
+            "status": m.status,
+            "content": m.content_blocks,
+        }
+        for m in history_rows
+    ]
+
     window_service = ContextWindowService()
-    windowed = window_service.apply_sliding_window(raw_history, model_name=model_name)
+    windowed = window_service.apply_sliding_window(
+        raw_history,
+        model_name=model_name,
+        system_prompt=mode_system_prompt,
+    )
     normalized_messages = MessageNormalizer.normalize(windowed)
 
     async def event_generator():

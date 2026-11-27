@@ -28,3 +28,8 @@ mysql --defaults-extra-file="%USERPROFILE%\.ai_platform_backup.cnf" ai_platform_
 `.env` 中的 `FERNET_MASTER_KEY` 不會進資料庫，亦不包含在 mysqldump 備份檔內。
 **必須另外手動將該金鑰複製儲存於離線密碼庫或隨身碟。**
 若 Master Key 遺失，即使還原資料庫備份檔，所有已加密的金鑰仍無法解密使用。
+
+## 5. 附件儲存目錄備份 (`storage/uploads/`)
+自 Phase 2 起，使用者上傳的 PDF 實檔與解析後 sidecar JSON 皆存放於 `STORAGE_DIR/uploads/<conversation_id>/`（預設為 `AI_platform/storage/uploads/`），此目錄已列入 `.gitignore` 不會進版控，亦不包含在 mysqldump 資料庫備份內。
+- **建議備份方式**：執行資料庫備份時，請一併複製或壓縮 `AI_platform/storage/uploads/` 目錄至外部安全儲存位置（與 `.sql` 備份檔成對保存），否則還原資料庫後會出現附件紀錄存在但實檔遺失之孤兒紀錄。
+- **一致性和孤兒檢查**：若曾還原備份或手動清理檔案，可執行 `python scripts\check_orphans.py` 檢查資料庫紀錄與磁碟實檔是否一致（預設僅報告不刪除）。

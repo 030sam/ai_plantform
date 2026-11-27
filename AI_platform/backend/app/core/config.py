@@ -1,7 +1,10 @@
 import os
-from typing import List, Union
+from pathlib import Path
+from typing import List, Optional, Union
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_STORAGE_DIR = Path(__file__).resolve().parents[3] / "storage"
 
 
 class Settings(BaseSettings):
@@ -39,6 +42,32 @@ class Settings(BaseSettings):
 
     # 金鑰加密 Master Key
     FERNET_MASTER_KEY: str = ""
+
+    # Phase 2 PDF 儲存與解析設定
+    STORAGE_DIR: str = str(DEFAULT_STORAGE_DIR)
+    MAX_UPLOAD_MB: int = 20
+    MAX_PDF_PAGES: int = 500
+    PDF_SCAN_AVG_CHARS: int = 50
+    DIRECT_CONFIRM_TOKEN_THRESHOLD: Optional[int] = None
+    PDF_PARSE_TIMEOUT_SECONDS: int = 60
+
+    @field_validator("STORAGE_DIR", mode="before")
+    @classmethod
+    def _default_storage_dir(cls, v):
+        if v is None or str(v).strip() == "":
+            return str(DEFAULT_STORAGE_DIR)
+        return str(v)
+
+    @field_validator("DIRECT_CONFIRM_TOKEN_THRESHOLD", mode="before")
+    @classmethod
+    def _empty_threshold_to_none(cls, v):
+        if v is None or (isinstance(v, str) and v.strip() == ""):
+            return None
+        return int(v)
+
+    @property
+    def storage_path(self) -> Path:
+        return Path(self.STORAGE_DIR).resolve()
 
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env", "../../.env"),

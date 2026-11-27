@@ -8,6 +8,10 @@ uvicorn[standard]>=0.32.0,<0.35.0
 pydantic>=2.9.0,<2.11.0
 pydantic-settings>=2.6.0,<2.8.0
 sse-starlette>=2.1.0,<2.3.0
+python-multipart>=0.0.12,<0.1.0
+
+# PDF 解析 (Phase 2，依 D-021：PyMuPDF 為 AGPL-3.0 / 商業雙授權，本專案限單機自用不對外散布)
+pymupdf>=1.24.0,<2.0.0
 
 # LLM 調度 (統一介面)
 litellm>=1.52.0,<1.56.0

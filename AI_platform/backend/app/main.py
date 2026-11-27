@@ -8,6 +8,8 @@ from app.api.dashboard import router as dashboard_router
 from app.api.modes import router as modes_router
 from app.api.models import router as models_router
 from app.api.pricing import router as pricing_router
+from app.api.attachments import router as attachments_router
+from app.api.pdf_run import router as pdf_run_router
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -32,6 +34,8 @@ app.include_router(dashboard_router)
 app.include_router(modes_router)
 app.include_router(models_router)
 app.include_router(pricing_router)
+app.include_router(attachments_router)
+app.include_router(pdf_run_router)
 
 
 @app.get("/api/health", tags=["Health"])

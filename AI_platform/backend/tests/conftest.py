@@ -1,10 +1,12 @@
 import _thread
+import ipaddress
 import os
+import socket
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import List, Set
+from typing import Any, List, Set
 
 import pytest
 from cryptography.fernet import Fernet
@@ -227,9 +229,50 @@ def guard_test_database_url():
         pytest.fail(f"安全性防護觸發：測試資料庫名稱必須包含或以 '_test' 結尾！目前設定: {db_url}")
 
 
+def _is_loopback_host(host: Any) -> bool:
+    if host is None:
+        return True
+    if isinstance(host, bytes):
+        host = host.decode("ascii", errors="ignore")
+    host_str = str(host).strip().lower()
+    if host_str in ("", "localhost", "127.0.0.1", "::1"):
+        return True
+    if "%" in host_str:
+        host_str = host_str.split("%", 1)[0]
+    try:
+        return ipaddress.ip_address(host_str).is_loopback
+    except ValueError:
+        return False
+
+
 @pytest.fixture(autouse=True)
-def block_external_network():
+def block_external_network(monkeypatch):
     """
-    依硬性規範 #14：測試環境必須封鎖對外網路
+    依硬性規範 #14：測試環境必須封鎖對外網路（只允許 localhost / loopback 與 socketpair）。
     """
-    pass
+    orig_connect = socket.socket.connect
+    orig_connect_ex = socket.socket.connect_ex
+    orig_getaddrinfo = socket.getaddrinfo
+
+    def _guard_address(sock: socket.socket, address: Any) -> None:
+        if sock.family in (socket.AF_INET, socket.AF_INET6) and isinstance(address, tuple) and address:
+            host = address[0]
+            if not _is_loopback_host(host):
+                raise RuntimeError(f"安全性防護觸發（硬性規範 #14）：測試期間嚴禁連線至外部網路 {address!r}")
+
+    def guarded_connect(self: socket.socket, address: Any):
+        _guard_address(self, address)
+        return orig_connect(self, address)
+
+    def guarded_connect_ex(self: socket.socket, address: Any):
+        _guard_address(self, address)
+        return orig_connect_ex(self, address)
+
+    def guarded_getaddrinfo(host: Any, port: Any, *args: Any, **kwargs: Any):
+        if host is not None and not _is_loopback_host(host):
+            raise RuntimeError(f"安全性防護觸發（硬性規範 #14）：測試期間嚴禁解析外部主機 {host!r}")
+        return orig_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
+    monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)

@@ -21,6 +21,16 @@ os.chdir(BASE_DIR)
 LOGS_DIR = BASE_DIR / "logs"
 LOGS_DIR.mkdir(exist_ok=True)
 
+STORAGE_DIR = Path(os.environ.get("STORAGE_DIR") or (BASE_DIR / "storage")).resolve()
+
+
+def ensure_storage_dirs() -> Path:
+    """確保附件儲存根目錄與子目錄存在 (P2-02)"""
+    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+    (STORAGE_DIR / "uploads").mkdir(parents=True, exist_ok=True)
+    (STORAGE_DIR / "images").mkdir(parents=True, exist_ok=True)
+    return STORAGE_DIR
+
 VENV_DIR = BASE_DIR / ".venv"
 VENV_PYTHON = VENV_DIR / "Scripts" / "python.exe"
 VENV_PIP = VENV_DIR / "Scripts" / "pip.exe"
@@ -117,6 +127,11 @@ def main():
     ret = subprocess.call([sys.executable, "scripts\\check_env.py"])
     if ret != 0:
         return ret
+
+    storage_path = ensure_storage_dirs()
+    print(f"   [OK] 附件儲存路徑就緒: {storage_path}")
+    print(f"        - uploads: {storage_path / 'uploads'}")
+    print(f"        - images:  {storage_path / 'images'}")
 
     # 步驟 2: .env 初始化
     print("\n[步驟 2] 設定檔初始化")

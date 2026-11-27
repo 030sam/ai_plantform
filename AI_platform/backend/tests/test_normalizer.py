@@ -48,3 +48,45 @@ def test_normalizer_ensures_starts_and_ends_with_user():
     assert len(normalized) == 1
     assert normalized[0]["role"] == "user"
     assert normalized[0]["content"] == "我的問題"
+
+
+def test_normalizer_converts_file_blocks_to_placeholder_without_full_text():
+    """P2-10 / 10-phase2-test-plan: 含 file 區塊的歷史轉為文字佔位，且不含抽取全文或伺服器路徑。"""
+    raw = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "請摘要這份報告"},
+                {
+                    "type": "file",
+                    "attachment_id": 42,
+                    "mime_type": "application/pdf",
+                    "filename": "年度財務報告.pdf",
+                    "extracted_text": "SECRET_FULL_TEXT_SHOULD_NEVER_APPEAR",
+                    "storage_relpath": "uploads/1/secret-uuid.pdf",
+                },
+            ],
+        },
+        {"role": "assistant", "content": "這是摘要結果"},
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "file",
+                    "attachment_id": 99,
+                    "mime_type": "application/pdf",
+                    "filename": "",
+                }
+            ],
+        },
+    ]
+    normalized = MessageNormalizer.normalize(raw)
+
+    assert len(normalized) == 3
+    assert normalized[0]["role"] == "user"
+    assert "請摘要這份報告" in normalized[0]["content"]
+    assert "[附件：年度財務報告.pdf]" in normalized[0]["content"]
+    assert "SECRET_FULL_TEXT_SHOULD_NEVER_APPEAR" not in normalized[0]["content"]
+    assert "secret-uuid.pdf" not in normalized[0]["content"]
+    assert normalized[2]["role"] == "user"
+    assert "[附件：attachment_99]" in normalized[2]["content"]

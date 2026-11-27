@@ -27,9 +27,30 @@ class MessageNormalizer:
             status = m.get("status", "completed")
             content = m.get("content", "")
 
-            # 解析 content 為純字串
+            # 解析 content 為純字串（遇 file / image 區塊一律轉為佔位文字，絕不塞入 PDF 全文或 Base64）
             if isinstance(content, list):
-                text_parts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+                text_parts: List[str] = []
+                for b in content:
+                    if not isinstance(b, dict):
+                        continue
+                    b_type = b.get("type")
+                    if b_type == "text":
+                        txt = b.get("text", "")
+                        if txt:
+                            text_parts.append(str(txt))
+                    elif b_type == "file":
+                        filename = str(b.get("filename") or "").replace("\r", " ").replace("\n", " ").strip()
+                        if not filename:
+                            att_id = b.get("attachment_id", "unknown")
+                            filename = f"attachment_{att_id}"
+                        text_parts.append(f"[附件：{filename}]")
+                    elif b_type == "image":
+                        att_id = b.get("attachment_id", "unknown")
+                        caption = str(b.get("caption") or "").strip()
+                        if caption:
+                            text_parts.append(f"[圖片：{att_id}（{caption}）]")
+                        else:
+                            text_parts.append(f"[圖片：{att_id}]")
                 content_str = "\n".join(text_parts).strip()
             else:
                 content_str = str(content).strip()

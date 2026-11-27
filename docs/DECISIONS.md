@@ -18,6 +18,72 @@
 
 ## 紀錄
 
+### D-027　Phase 2（M4 ~ M8）實作結案與測試防護補強（P2-14、P2-15、P2-19）
+- 日期：2026-11-27
+- 角色：【QA 小測】、【PM 小專】、【BE 小料】、【BE 小核】
+- 關聯：P2-00 ~ P2-19、`10-phase2-test-plan.md`、硬性規範 #1 ~ #25
+- 決定：
+  1. 補實 `AI_platform/backend/tests/conftest.py` `block_external_network` fixture：於 `socket.socket.connect` / `connect_ex` / `socket.getaddrinfo` 層嚴格只允許 `localhost` / loopback IP 與 `socket.socketpair()`，對外 TCP 與外部網域解析一律拋出 `RuntimeError`（落實硬性規範 #14）。
+  2. 修正 `AI_platform/backend/migrations/env.py` 呼叫 `fileConfig(..., disable_existing_loggers=False)`，防止測試期間執行 Alembic 遷移時停用已匯入之 `app.services.pdf`／`app.services.storage` 等 logger；並修正 `services/pdf.py` `analyze_extracted_pages` 空頁 (`page_count == 0`) 邊界判定與記憶體 `stream=` 開啟方式（避免 Windows `[WinError 32]` 檔案鎖定）。
+  3. 補齊 `api/conversations.py` `MessageResponse.metadata`（映射 `m.metadata_`）及 `attachments.py` 超長 `.pdf` 檔名截斷保留尾綴邏輯、`map_reduce.py`／`pdf_run.py` 捕獲 `GeneratorExit` 與累積 aborted 用量。
+  4. 於 `docs/guides/manual-verification.md` 補充 `V-PDF` 手動驗證項目，並於 `docs/reports/acceptance-phase-2.md` 如實將「B-4 真實模型行為、真實 Tokenizer 誤差、真實 Map-Reduce 費用、Gemini 實際長串流細節」標註為「未測」。
+- 理由：確保 100% Mock 測試嚴格阻斷外網、日誌與斷線中止狀態可觀測且精準，並守住 #14 不造假測試與誠實標示原則。
+- PO 狀態：已確認（依 D-020 AI 自主 Mock 測試授權完成全量 `--all-tests` 驗收）
+
+### D-026　聊天歷史載入（Q31-A）與 `aborted`/`failed`/`file` 正規化處理（P2-10）
+- 日期：2026-11-26
+- 角色：【BE 小核】、【PM 小專】
+- 關聯：Q31-A、P2-10、`04-api-contract.md` §3.2、硬性規範 #12
+- 決定：`api/chat.py` 自資料庫載入該對話既有歷史訊息（排除當前空白 assistant 占位，並讀入對話模式 `system_prompt`），依序經滑動視窗與 `MessageNormalizer` 送往模型。`MessageNormalizer` 依 `04-api-contract.md` §3.2 規則：`failed` 訊息過濾不送、`aborted` 若已有部分文字則保留、連續同角色訊息合併、`file` 區塊轉為文字佔位（`[附件：filename]`），不得塞入抽取全文。
+- 理由：修正第一階段只送當前單則訊息之遺留缺陷，確保 PDF 摘要後之多輪追問可正常運作且嚴守資料隔離。
+- 替代方案：維持單則送出（已於 Q31 否決）。
+- PO 狀態：已確認（依 Q31-A 決策與契約 §3.2 實作）
+
+### D-025　PDF 預設功能選單（P2-16 ~ P2-19）
+- 日期：2026-11-26
+- 角色：【PM 小專】、【BE 小料】、【FE 小管】
+- 關聯：Q32 ~ Q36、規劃書 §三（第三階段情境式快捷欄）、CLAUDE.md #13、#23
+- 決定：以程式內註冊表提供固定的預設功能；多次呼叫的功能仍須先確認預估；參數採白名單與長度限制；不新增資料表；動態情境式快捷欄維持第三階段。
+- 理由：降低使用門檻，同時維持成本可見與範圍紀律。
+- 替代方案：只提供自由輸入指令；或使用者可存自訂功能（需新資料表）。
+- PO 狀態：已確認（2026-11-26，採預設）
+
+### D-024　Map-Reduce 執行策略：循序、不重試、逐呼叫控管（P2-08、P2-09）
+- 日期：2026-11-26
+- 角色：【BE 小料】、【BE 小核】
+- 關聯：Q14、Q29、D-009、D-019、硬性規範 #5、#14、#16
+- 決定：Map 階段**循序**執行；每次上游呼叫前重新檢查斷線、額度（已用量＋預估）與限流；任一呼叫失敗立即停止，不自動重試，完整顯示錯誤並帶 `phase/index`；中間摘要存 assistant 訊息 `metadata`；不續傳。多層 Reduce 在合併摘要超過上下文時啟用。
+- 理由：免費層 RPM／RPD 有限，並行會瞬間耗盡；沿用「錯誤透明、不自動重試」；避免長流程中途超額。
+- 替代方案：有限並行（速度較快，易觸發 429）；自動重試（掩蓋問題，違反 D-009）。
+- PO 狀態：已確認（2026-11-26，採預設）
+
+### D-023　抽取結果存放與 `file` 區塊（P2-03、P2-04）
+- 日期：2026-11-26
+- 角色：【BE 小料】
+- 關聯：Q26、規劃書 §四-2、硬性規範 #7
+- 決定：暫以 sidecar JSON 存放抽取文字與頁面統計，不修改資料表；`content_blocks` 新增 `file` 型別（只存 `attachment_id`、`mime_type`、`filename`）；抽取全文不進 `content_blocks`、不進 log。若 PO 選 Q26-B，另開 migration 0003。
+- 理由：避免撐大資料庫；保持與 `image` 區塊一致的原則；刪除對話時一併清理。
+- 替代方案：全文存 DB 欄位（備份體積大、查詢拖慢）。
+- PO 狀態：已確認（2026-11-26，採預設）
+
+### D-022　PDF 解析套件（P2-04）
+- 日期：2026-11-26
+- 角色：【BE 小料】
+- 關聯：Q25、規劃書 §六（PyMuPDF）
+- 決定：採用 PyMuPDF（`pymupdf==1.28.2`），封裝於 `services/pdf.py`；`requirements.txt` 新增該套件與 `python-multipart==0.0.32`。已查證 Artifex Software 官方雙授權條款：Open Source 版採 GNU AGPL-3.0（對外散布或提供網路存取服務須開源完整應用），另提供商業授權；本平台為純本機單人自用（`127.0.0.1`、不對外散布），已於 `services/pdf.py` 與 `requirements.txt` 標註備查。
+- 理由：與規劃書一致；可取得頁面影像資訊輔助掃描檔偵測。
+- 替代方案：pypdf（授權寬鬆，抽取品質與資訊較少）。
+- PO 狀態：已確認（2026-11-26，採預設；授權查核已補記）
+
+### D-021　解鎖第二階段與範圍界定（P2-00）
+- 日期：2026-11-26
+- 角色：【PM 小專】
+- 關聯：規劃書 §三、CLAUDE.md #13、`08-phase2-tasks.md`
+- 決定：第二階段只做 PDF 文字抽取＋掃描檔偵測＋Token 預估＋Map-Reduce，及其必要的儲存、上傳、刪除連動與前端。BM25／Embedding、OCR、圖片、搜尋、續傳一律不做。第一階段遺留的「聊天未載入歷史」依 Q31-A 列為第二階段前置修正（P2-10）。另附註：`CLAUDE.md` 硬性規範新增條目因 #20（單一視窗啟動）已占用，順延為 #21 ~ #25；本決策組因 D-020 已占用，順延為 D-021 ~ D-025。
+- 理由：嚴守規劃書範圍；避免提前實作第三階段。
+- 替代方案：同步加入選做的檢索（增加範圍與測試負擔，需 PO 同意）。
+- PO 狀態：已確認（2026-11-26，採預設）
+
 ### D-020　AI 自主執行 Mock 測試授權、驗收／提交前全量規範與 Token 估算修正
 - 日期：2026-11-26
 - 角色：【QA 小測】、【BE 小核】、【PM 小專】
