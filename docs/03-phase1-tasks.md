@@ -145,16 +145,16 @@
 
 ### [x] P1-16　Rate Limit 管控與額度（2026-11-25 補完 P1-25 ~ P1-27 後完成）
 - **負責**：BE 小料（後端）、FE 小管（設定 UI）
-- **相依**：P1-07、Q4 ✅、Q17（數值，待回覆）、Q18、Q19
+- **相依**：P1-07、Q4 ✅、Q17（✅ D-013/D-014）、Q18、Q19（✅ D-019/P1-25）
 - **內容**：
   - `rate_limit_profiles` CRUD 與設定 UI（數值使用者可編輯；NULL = 未設定）。
   - 本機計算 RPM（60 秒滑動）、TPM（60 秒內**輸入** Token）、RPD（自太平洋時間午夜起），以 `zoneinfo("America/Los_Angeles")` 處理夏令時間；加入 `tzdata` 依賴。
   - 達 80% 預警（SSE `warning` 事件 + 介面警告色）；預設**不**本機預先阻擋（可開關）。
   - 收到上游 429 時標記對應視窗「疑似已耗盡」直到重置或 `retry_after`。
-  - `paid` Key：Token 與 USD 的軟/硬上限；硬上限直接拒絕且**不呼叫上游**。Anthropic Key 暫設月軟 USD 3／硬 USD 5（Q19 待確認）。
+  - `paid` Key：Token 與 USD 的軟/硬上限；硬上限直接拒絕（HTTP 403 `QUOTA_HARD_LIMIT`）且**不呼叫上游**；介面可自訂金額（預設參考月軟 USD 3／硬 USD 5），查無單價則以 `PRICE_UNKNOWN` 阻擋（Q19 已由 `D-019` 實作並結案）。
   - `free` Key：金額上限不適用。
 - **DoD**：T-06、T-13（含靜態檢查）、T-17 ~ T-22 通過；額度數字只出現在 `config/provider_limits.reference.json` 與使用者設定，原始碼中沒有硬寫的 RPM/TPM/RPD 常數；顯示的每個數字都標示來源。
-- **確認**：**PO**（Q17、Q19）
+- **確認**：**PO**（Q17、Q19 ✅ 已結案）
 
 ### [x] P1-17　第二供應商接入與跨供應商驗證（Mock）（2026-11-23 完成）
 - **負責**：BE 小核、QA 小測

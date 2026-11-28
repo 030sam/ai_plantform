@@ -147,7 +147,7 @@ PO 於 2026-11-24 指示：未設定時應依「模型模式（免費／付費�
 
 ### B.5 付費 Key 的上限（沿用建議預設）
 
-`billing_mode = 'paid'` 的 Key：每月累計 Token 軟/硬上限為主，USD 軟/硬上限為輔（需有單價才生效）。欄位：`soft_limit_tokens`、`hard_limit_tokens`、`soft_limit_usd`、`hard_limit_usd`，皆可為 NULL。Anthropic Key 暫設月軟 USD 3 / 硬 USD 5（Q19）。
+`billing_mode = 'paid'` 的 Key：每月累計 Token 軟/硬上限為主，USD 軟/硬上限為輔（需有單價才生效）。欄位：`soft_limit_tokens`、`hard_limit_tokens`、`soft_limit_usd`、`hard_limit_usd`，皆可為 NULL。已於 `D-019`（`P1-25`）落實後端 HTTP 403 `QUOTA_HARD_LIMIT` 強制阻擋、`PRICE_UNKNOWN` 防呆與介面自訂輸入（預設參考建議維持月軟 USD 3 / 硬 USD 5，Q19 已結案）。
 
 ### B.5.1 費用計算注意
 

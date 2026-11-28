@@ -43,17 +43,19 @@
 ## 4. 待 PO 確認事項與實機未測項目
 
 ### 4.1 尚待 PO 回覆的問題（`docs/02-open-questions.md`）
-- **Q18**：Google 專案是否已關閉 Cloud Billing（確認為 `Free` 避免超額扣款）。
-- **Q19**：Anthropic 付費預算上限確認（目前 AI 暫設月軟 USD 3／硬 USD 5，或選擇暫不使用）。
-- **Q20**：Claude Sonnet 5.5 官方每百萬 Token 單價（未設定單價前，付費金鑰預設受 `PRICE_UNKNOWN` HTTP 403 保護無法送出）。
-- **Q21**：是否願意日後在本機執行 `docs/guides/manual-verification.md`（包含 `V1~V7` 與第二階段新增的 **`V-PDF`**）。
-- **Q22**：免費層資料使用政策知悉確認（敏感或實驗室文件建議改用付費金鑰）。
+> 註：**Q14 / Q15**（2026-11-26 採預設）、**Q17**（`D-013/D-014` 參考檔）、**Q19**（`D-019 / P1-25` 付費上限強制執行與 `PRICE_UNKNOWN` 防呆）、**Q21**（PO 已於 2026-11-28 實機驗證，見 `D-029`）及 **Q23**（環境版本）均已結案，下列為僅存需實機確認或使用習慣回覆之項目：
 
-### 4.2 Mock 無法替代的真實環境驗證項目（「未測」，見 `acceptance-phase-2.md` §5）
-1. **B-4 真實模型抗 Prompt Injection 行為**（系統僅提供 `<document_content>` / `<chunk_summaries>` 結構隔離與警示，不保證防禦）。
-2. **真實中文 Tokenizer 誤差校正係數**（需實機以真實 Key 跑過 `V-PDF` 後對照 `usage_logs` 校正）。
-3. **真實 Map-Reduce API 費用與實際耗時**。
-4. **舊版 LiteLLM（`1.55.12`）於真實長 PDF 串流的穩定性**。
+- **Q18**：Google 專案是否已關閉 Cloud Billing（確認為 `Free` 避免超額扣款）。
+- **Q20**：Claude Sonnet 5.5 官方每百萬 Token 單價（未設定單價前，付費金鑰預設受 `PRICE_UNKNOWN` HTTP 403 保護無法送出）。
+- **Q22**：免費層資料使用政策知悉確認（敏感或實驗室文件建議改用付費金鑰）。
+- ~~**Q19**~~：✅ 已結案。`P1-25` / `D-019` 已完整實作軟硬上限強制檢查與未知單價 403 防呆，採介面自訂金額（預設參考月軟 USD 3／硬 USD 5）。
+- ~~**Q21**~~：✅ 已解決。PO 已於 2026-11-28 以真實 Key 自行執行 `manual-verification.md` 相關驗證（見 D-029）。
+
+### 4.2 真實環境驗證項目（原 Mock 下「未測」；PO 已於 2026-11-28 實機執行，回報正常，見 `DECISIONS.md` D-029）
+1. **B-4 真實模型抗 Prompt Injection 行為**（系統僅提供 `<document_content>` / `<chunk_summaries>` 結構隔離與警示，不保證防禦）。— **PO 實機驗證：正常**（2026-11-28，D-029）
+2. **真實中文 Tokenizer 誤差校正係數**（需實機以真實 Key 跑過 `V-PDF` 後對照 `usage_logs` 校正）。— **PO 實機驗證：正常**（2026-11-28，D-029）；校正係數的實際數值尚未記錄，如需調整 `12-phase2-design.md` §4 請提供 `usage_logs` 數據。
+3. **真實 Map-Reduce API 費用與實際耗時**。— **PO 實機驗證：正常**（2026-11-28，D-029）
+4. **舊版 LiteLLM（`1.55.12`）於真實長 PDF 串流的穩定性**。— **PO 實機驗證：正常**（2026-11-28，D-029）
 
 ---
 
