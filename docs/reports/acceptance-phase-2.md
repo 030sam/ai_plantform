@@ -95,3 +95,18 @@ Phase 2（`M4` ~ `M8`，任務 `P2-00` ~ `P2-19`）所有規劃模組與測試�
 | **真實 Tokenizer 預估誤差係數** | **未測** | 中文實測誤差需於第一次使用免費 Gemini 跑完 `V-PDF` 後對照 `usage_logs` 校正 `12-phase2-design.md` §4。 |
 | **真實 Map-Reduce API 費用與耗時** | **未測** | 禁止 AI 觸發真實費用，由 PO 決定是否以短 PDF 實測。 |
 | **舊版 LiteLLM 在真實長 PDF 串流的異常狀況** | **未測** | 維持 D-017 鎖定版本（`P1-31` 延後），若實機遇串流異常請回報除錯。 |
+
+---
+
+## 6. 2026-11-28 驗收後強化與最新全量迴歸（D-028）
+
+於 Phase 2 結案（2026-11-27）後，依使用者回饋完成三項體驗與穩定性更新（詳見 `docs/DECISIONS.md` `D-028` 與 `docs/PROJECT-STATUS.md`），並重新執行雙端全量自動化驗證：
+
+1. **自建模型／自架端點 (`base_url`) 全鏈路補齊（`cd104cb`）**：`ContextWindowService`、`/estimate` 與 `ModelSelectorWidget` 狀態同步。
+2. **多對話併發串流隔離（`91a6535`）**：新建對話與切換對話不再相互覆寫串流內容或誤中止其他對話。
+3. **輸入框直接上傳與一鍵生成 PDF（`9643299`）**：支援輸入列按鈕／全區拖放上傳與掛載藥丸；`direct` 短檔免二次確認直通 SSE、`map_reduce` 長檔自動開啟預估確認卡（#23）、掃描檔維持禁用。
+
+**最新全量測試證據（2026-11-28）**：
+- 後端 `..\.venv\Scripts\python.exe -m pytest --all-tests`：**`94 passed in 23.66s`**（Zero failures / Zero skips）。
+- 前端 `vue-tsc.cmd --noEmit`：**通過（Exit code 0）**。
+- 前端 `npm.cmd run test:all`：**`12 Test Files passed / 57 Tests passed in 6.96s`**（含 `ChatMultiConvStream.spec.ts` 2 tests、`ChatQuickUploadGenerate.spec.ts` 4 tests）。

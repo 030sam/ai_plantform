@@ -30,6 +30,7 @@
 | `docs/12-phase2-design.md` | PDF 流程、切塊、預估、提示詞設計 | 實作規格 |
 | `docs/13-phase2-quick-actions.md` | PDF 預設功能（快速功能）規格 | 實作規格 |
 | `docs/DECISIONS.md` | 決策紀錄（由你在開發中持續追加） | 活文件 |
+| `docs/PROJECT-STATUS.md` | 目前總進度、最新實測、待確認問題與範圍外清單 | 活文件 |
 
 > ⚠️ 使用者需先把原始規劃書放到 `docs/00-system-plan.md`。若檔案不存在，請先向使用者索取，**不要憑印象重建**。
 

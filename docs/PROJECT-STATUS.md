@@ -1,0 +1,72 @@
+# PROJECT-STATUS — 專案總進度總覽（活文件）
+
+> **更新日期**：2026-11-28  
+> **最新提交基準**：`9643299`（於 2026-11-28 驗證全量測試通過）  
+> **目前定位**：**Phase 1（MVP＋缺口修正）與 Phase 2（PDF 分析與快速功能＋體驗強化）已全部開發並通過 Mock 全量測試；尚未進入 Phase 3。**
+
+---
+
+## 1. 階段里程碑總表
+
+| 階段 | 里程碑 | 任務範圍 | 狀態 | 備註 / 依據文件 |
+|---|---|---|---|---|
+| **Phase 1 (MVP)** | `M0` 地基 ~ `M3` 驗收 | `P1-00 ~ P1-24` | `[x]` **已完成** | 已完成 MySQL 26.10 實體建表驗收（`D-011`、`acceptance-phase-1.md`） |
+| **Phase 1 缺口修正** | `P1-25 ~ P1-30`、`P1-32` | 額度 403、單價表、Alembic、自架端點 | `[x]` **已完成** | 見 `docs/07-remediation-tasks.md`、`D-016`、`D-018 ~ D-020` |
+| **Phase 1 延後項目** | `P1-31` | LiteLLM 版本升級評估 | `[~]` **延後運作** | PO 於 2026-11-25 指示維持 `litellm 1.55.12` + `llm_patches.py`（`D-017`） |
+| **Phase 2 (PDF)** | `M4` ~ `M8` | `P2-00 ~ P2-19` | `[x]` **已完成** | 上傳驗證、抽取／掃描偵測、CJK 切塊預估、Map-Reduce / `map_only` / `direct` SSE、7 項快速功能、Q31-A 歷史載入修復（`acceptance-phase-2.md`） |
+| **Phase 2 體驗強化** | `D-028`（2026-11-28） | 自建端點同步、多對話併發隔離、輸入框直傳直生成 | `[x]` **已完成** | 見下方 §2 與 `docs/DECISIONS.md` `D-028` |
+| **Phase 3 / 範圍外** | 未排程 | OCR、BM25/Embedding、圖片/Gallery 等 | `[ ]` **未開始（依 #13 不提前做）** | 見下方 §5 |
+
+---
+
+## 2. 最新已完成開發與修正項目（2026-11-27 ~ 2026-11-28）
+
+| 日期 | 提交 | 內容摘要 | 驗證測試 |
+|---|---|---|---|
+| 2026-11-27 | `a3fe6af` | 完成 Phase 2 全部 20 項任務（`P2-00 ~ P2-19`）：PDF 安全儲存與去重、PyMuPDF 抽取與掃描偵測、CJK Token 預估與切塊、標籤隔離 Prompt、循序 Map-Reduce／`/pdf-run` SSE、7 項預設快速功能、Q31-A 歷史載入修復與前端工作區 | 後端 Mock 93 passed、前端 49 passed |
+| 2026-11-28 | `cd104cb` | 修復「自建模型／自架端點 (`base_url`)」整合：補齊 PDF `estimate` 與 `ContextWindowService` 滑動視窗的 `base_url` 傳遞，並同步 `ModelSelectorWidget` 與 `ChatView` 選取狀態 | `test_context_window.py`、`ModelSelectorWidget.spec.ts`、`ChatPdfFlow.spec.ts` |
+| 2026-11-28 | `91a6535` | 修復多對話併發串流錯亂：點擊「新增對話」立即切回空白新對話；每個對話維護獨立 SSE 串流 session 與中止／訊息寫入目標，背景對話完成時正確回填原對話而不覆蓋當前畫面 | `ChatMultiConvStream.spec.ts` (2 passed) |
+| 2026-11-28 | `9643299` | 升級輸入框 PDF 上傳與生成體驗：輸入列直接點「上傳 PDF」與全對話區拖放遮罩、內聯進度列與掛載藥丸；單次呼叫（`direct`）送出免二次確認直通 SSE（留空自動摘要），多區塊（`map_reduce`）仍強制打開確認卡（#23），掃描檔禁用送出 | `ChatQuickUploadGenerate.spec.ts` (4 passed) |
+
+---
+
+## 3. 自動化驗證最新實測紀錄（2026-11-28，`LLM_MODE=mock`）
+
+| 檢查項目 | 執行指令 | 最新實測結果 | 備註 |
+|---|---|---|---|
+| **後端全量測試** | `..\.venv\Scripts\python.exe -m pytest --all-tests` | **94 passed in 23.66s** | 0 failed / 0 skipped；`conftest.py` 強制封鎖外網，只用 `_test` 資料庫 |
+| **前端型別檢查** | `.\node_modules\.bin\vue-tsc.cmd --noEmit` | **Exit code 0（通過）** | — |
+| **前端全量測試** | `npm.cmd run test:all` | **12 Test Files / 57 Tests passed in 6.96s** | 含 `ChatPdfFlow.spec.ts` (5)、`ChatMultiConvStream.spec.ts` (2)、`ChatQuickUploadGenerate.spec.ts` (4) 等 |
+
+---
+
+## 4. 待 PO 確認事項與實機未測項目
+
+### 4.1 尚待 PO 回覆的問題（`docs/02-open-questions.md`）
+- **Q18**：Google 專案是否已關閉 Cloud Billing（確認為 `Free` 避免超額扣款）。
+- **Q19**：Anthropic 付費預算上限確認（目前 AI 暫設月軟 USD 3／硬 USD 5，或選擇暫不使用）。
+- **Q20**：Claude Sonnet 5.5 官方每百萬 Token 單價（未設定單價前，付費金鑰預設受 `PRICE_UNKNOWN` HTTP 403 保護無法送出）。
+- **Q21**：是否願意日後在本機執行 `docs/guides/manual-verification.md`（包含 `V1~V7` 與第二階段新增的 **`V-PDF`**）。
+- **Q22**：免費層資料使用政策知悉確認（敏感或實驗室文件建議改用付費金鑰）。
+
+### 4.2 Mock 無法替代的真實環境驗證項目（「未測」，見 `acceptance-phase-2.md` §5）
+1. **B-4 真實模型抗 Prompt Injection 行為**（系統僅提供 `<document_content>` / `<chunk_summaries>` 結構隔離與警示，不保證防禦）。
+2. **真實中文 Tokenizer 誤差校正係數**（需實機以真實 Key 跑過 `V-PDF` 後對照 `usage_logs` 校正）。
+3. **真實 Map-Reduce API 費用與實際耗時**。
+4. **舊版 LiteLLM（`1.55.12`）於真實長 PDF 串流的穩定性**。
+
+---
+
+## 5. 尚未開始與明確暫不做項目（Phase 3 / 範圍外）
+
+依 `CLAUDE.md` 硬性規範 #13 與 `08-phase2-tasks.md` 範圍界定，以下項目目前**尚未開始**：
+- **P1-31（延後）**：LiteLLM 版本升級獨立分支評估（待 PO 決定時程）。
+- **第三階段 / 選做項目（皆未實作）**：
+  - OCR 掃描檔文字辨識
+  - BM25 / Embedding 檢索與長文件問答（目前 `qa` 僅限短文件）
+  - 結構化擷取、文件比較、表格／圖表解讀
+  - 圖片生成與 Gallery、網頁搜尋
+  - 完整歷史趨勢視覺化儀表板
+  - 同供應商多帳號管理
+  - 情境式動態快捷欄、使用者自存自訂功能
+  - 對話自動摘要壓縮、Map-Reduce 中斷後斷點續傳、訊息重新生成與分支對話
