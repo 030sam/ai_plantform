@@ -26,7 +26,7 @@ export interface ChatMessage {
   id: number;
   conversation_id: number;
   role: 'user' | 'assistant' | 'system';
-  status: 'completed' | 'aborted' | 'failed';
+  status: 'completed' | 'aborted' | 'failed' | 'streaming';
   content_blocks: MessageContentBlock[];
   api_key_id?: number;
   model?: string;
@@ -118,6 +118,7 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
         <div class="message-header">
           <span class="role-name">{{ msg.role === 'user' ? '您' : (msg.model || 'AI 助手') }}</span>
           <span v-if="msg.status === 'aborted'" class="status-tag aborted"><Square :size="10" fill="currentColor" /> 已中止</span>
+          <span v-if="msg.status === 'streaming'" class="status-tag aborted"><Square :size="10" fill="currentColor" /> 生成中</span>
           <span v-if="msg.status === 'failed'" class="status-tag failed"><TriangleAlert :size="11" /> 生成失敗</span>
         </div>
 

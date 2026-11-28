@@ -27,7 +27,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.attachments import check_projected_quota
+from app.services.quota import check_projected_quota
 from app.api.chat import sse_format
 from app.core.crypto import get_crypto_service
 from app.core.database import AsyncSessionLocal, get_db
@@ -35,7 +35,7 @@ from app.models.api_keys import APIKey
 from app.models.attachments import Attachment
 from app.models.conversations import Conversation
 from app.models.messages import Message
-from app.services.keys_repository import KeysRepository
+from app.services.keys_repository import BaseUrlOverrideError, KeysRepository, resolve_effective_base_url
 from app.services.llm import LLMService
 from app.services.map_reduce import MapReduceEngine
 from app.services.pdf import PDFError, extract_pdf
@@ -143,9 +143,10 @@ async def pdf_run_stream(
                 "此金鑰不存在或已被刪除，無法執行 PDF 任務",
             )
 
-    req_base_url = (req_body.base_url or "").strip() or None
-    key_base_url = (key_obj.base_url or "").strip() if key_obj and key_obj.base_url else None
-    effective_base_url = req_base_url or key_base_url
+    try:
+        effective_base_url = resolve_effective_base_url(key_obj, req_body.base_url)
+    except BaseUrlOverrideError as exc:
+        _raise_pdf_run_error(status.HTTP_409_CONFLICT, "KEY_UNUSABLE", str(exc))
 
     if key_obj is None and not effective_base_url:
         _raise_pdf_run_error(
@@ -261,7 +262,7 @@ async def pdf_run_stream(
     asst_msg = Message(
         conversation_id=conv_id,
         role="assistant",
-        status="completed",
+        status="streaming",
         content_blocks=[{"type": "text", "text": ""}],
         api_key_id=key_obj.id if key_obj else None,
         model=req_body.model,

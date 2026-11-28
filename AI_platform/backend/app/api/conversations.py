@@ -126,6 +126,9 @@ async def delete_conversation(conv_id: int, db: AsyncSession = Depends(get_db)):
     att_stmt = select(Attachment.storage_relpath).where(Attachment.conversation_id == conv_id)
     relpaths = [str(p) for p in (await db.execute(att_stmt)).scalars().all() if p]
 
+    # 因 Conversation.messages 採 lazy="noload" (P-07)，明確批次刪除附件與訊息以兼容無 FK pragma 之 SQLite 與 MySQL
+    await db.execute(delete(Attachment).where(Attachment.conversation_id == conv_id))
+    await db.execute(delete(Message).where(Message.conversation_id == conv_id))
     await db.delete(conv)
     await db.commit()
 

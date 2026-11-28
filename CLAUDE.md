@@ -18,6 +18,7 @@
 | `docs/05-test-plan.md` | 測試與驗收計畫 | QA 依據 |
 | `docs/06-spec-amendments.md` | 依 PO 回覆整理的**規劃書修訂建議**（軟刪除、Rate Limit、儀表板、Windows、Mock） | **優先於規劃書原文中與之衝突處** |
 | `docs/notes/expected-issues.md` | 在不能真實呼叫前提下，預先想到的問題與對策 | 設計依據 |
+| `docs/notes/phase2-overview.md` | 第二階段交接背景與彙整紀錄（由原 `phase2/README.md` 歸檔） | 歷史參照 |
 | `docs/guides/mysql-setup-windows.md` | MySQL 專用資料庫與帳號的引導設定 | 給使用者照著做 |
 | `docs/guides/windows-launcher-spec.md` | `start.bat` 一鍵啟動規格 | 實作規格 |
 | `docs/guides/manual-verification.md` | 使用者選做的手動驗證清單 | 選做 |

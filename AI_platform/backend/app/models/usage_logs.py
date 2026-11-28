@@ -16,7 +16,7 @@ class UsageLog(Base):
         ForeignKey("api_keys.id", ondelete="RESTRICT"),
         nullable=True
     )
-    model: Mapped[str] = mapped_column(String(64), nullable=False)
+    model: Mapped[str] = mapped_column(String(255), nullable=False)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

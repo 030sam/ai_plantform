@@ -209,6 +209,14 @@ class FakeProvider:
             )
 
         # 3. 準備模擬文字
+        if effective_scenario == "hang":
+            # 模擬上游卡住無任何回應，直到被斷線取消（P-03 測試專用）
+            try:
+                await asyncio.sleep(effective_delay if effective_delay > 0 else 30.0)
+            except (asyncio.CancelledError, GeneratorExit):
+                self.is_cancelled = True
+                raise
+
         response_text = self._build_mock_response_text(model, messages)
         chunks = [response_text[i:i + 4] for i in range(0, len(response_text), 4)]
 
@@ -247,7 +255,7 @@ class FakeProvider:
 
                 yield chunk_data
 
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, GeneratorExit):
             self.is_cancelled = True
             raise
         finally:

@@ -7,6 +7,35 @@ from app.models.chat_modes import ChatMode
 from app.core.crypto import get_crypto_service
 
 
+class BaseUrlOverrideError(ValueError):
+    """使用已儲存金鑰時，禁止請求端以不符的 base_url 覆蓋金鑰端點（P-06）。"""
+
+
+def resolve_effective_base_url(
+    key_obj: Optional[APIKey],
+    raw_req_base_url: Optional[str],
+) -> Optional[str]:
+    """
+    依 P-06 安全原則決定本次請求的 base_url：
+    - 指定了儲存的金鑰時，優先且僅採用金鑰自身的 base_url；
+      若請求另外夾帶不相符的 base_url（包含雲端 Key 配自架網址），立即拒絕以防金鑰外洩。
+    - 未指定金鑰時，方可使用請求端的自架 base_url。
+    """
+    req_url = (raw_req_base_url or "").strip() or None
+    if key_obj is None:
+        return req_url
+
+    key_url = (key_obj.base_url or "").strip() or None
+    if req_url is not None:
+        key_norm = key_url.rstrip("/") if key_url else None
+        req_norm = req_url.rstrip("/")
+        if key_norm is None or req_norm != key_norm:
+            raise BaseUrlOverrideError(
+                "已選擇儲存的金鑰時，禁止覆蓋其端點網址；若要使用自架端點請改選「無金鑰自架 API」或對應的自架金鑰。"
+            )
+    return key_url
+
+
 class KeysRepository:
     """
     APIKey Repository 層

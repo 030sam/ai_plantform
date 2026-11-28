@@ -17,7 +17,7 @@ class RateLimitProfile(Base):
         ForeignKey("api_keys.id", ondelete="CASCADE"),
         nullable=False
     )
-    model: Mapped[str] = mapped_column(String(64), nullable=False)
+    model: Mapped[str] = mapped_column(String(255), nullable=False)
     rpm: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tpm: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rpd: Mapped[int | None] = mapped_column(Integer, nullable=True)

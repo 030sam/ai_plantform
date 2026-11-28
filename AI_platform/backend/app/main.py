@@ -1,6 +1,11 @@
+from contextlib import asynccontextmanager
+import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import update
 from app.core.config import settings
+from app.core.database import AsyncSessionLocal
+from app.models.messages import Message
 from app.api.keys import router as keys_router
 from app.api.conversations import router as convs_router
 from app.api.chat import router as chat_router
@@ -11,10 +16,38 @@ from app.api.pricing import router as pricing_router
 from app.api.attachments import router as attachments_router
 from app.api.pdf_run import router as pdf_run_router
 
+logger = logging.getLogger("app.main")
+
+
+async def cleanup_stale_streaming_messages(session_factory=AsyncSessionLocal) -> int:
+    """P-04：啟動時將非預期終止遺留的 status='streaming' 訊息轉標為 'aborted'。"""
+    async with session_factory() as session:
+        stmt = (
+            update(Message)
+            .where(Message.status == "streaming")
+            .values(status="aborted")
+        )
+        res = await session.execute(stmt)
+        await session.commit()
+        return int(getattr(res, "rowcount", 0) or 0)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        cleaned = await cleanup_stale_streaming_messages()
+        if cleaned > 0:
+            logger.info("已將 %d 則遺留的 streaming 訊息標記為 aborted", cleaned)
+    except Exception as exc:
+        logger.warning("啟動清理 streaming 訊息時略過錯誤：%s", exc)
+    yield
+
+
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
-    description="純本機 BYOK 多模型 AI 綜合平台後端"
+    description="純本機 BYOK 多模型 AI 綜合平台後端",
+    lifespan=lifespan,
 )
 
 # 依硬性規範設定 CORS（僅允許本機前端來源）

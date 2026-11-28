@@ -44,6 +44,10 @@ import {
 } from '../api/attachments';
 import { useTheme } from '../composables/useTheme';
 
+const emit = defineEmits<{
+  (e: 'navigate-tab', tab: 'chat' | 'dashboard' | 'keys' | 'modes'): void;
+}>();
+
 type ConversationItem = SidebarConversationItem;
 
 interface APIKeyItem {
@@ -1553,7 +1557,16 @@ onMounted(() => {
       <!-- 錯誤橫幅 (含 HTTP 403 QUOTA_HARD_LIMIT / PRICE_UNKNOWN 提示) -->
       <div v-if="errorBanner" class="error-banner" role="alert">
         <CircleAlert :size="16" />
-        <span>{{ errorBanner }}</span>
+        <span class="error-banner-text">{{ errorBanner }}</span>
+        <button
+          v-if="errorBanner.includes('PRICE_UNKNOWN') || errorBanner.includes('單價')"
+          type="button"
+          class="banner-action-btn"
+          data-testid="goto-pricing-btn"
+          @click="emit('navigate-tab', 'keys')"
+        >
+          前往「金鑰管理」設定單價 →
+        </button>
         <button class="banner-close" type="button" title="關閉" @click="clearActiveError">
           <X :size="15" />
         </button>
@@ -2047,6 +2060,22 @@ onMounted(() => {
 
 .banner-close:hover {
   opacity: 1;
+  background: var(--t-hover-fill);
+}
+
+.banner-action-btn {
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.banner-action-btn:hover {
   background: var(--t-hover-fill);
 }
 

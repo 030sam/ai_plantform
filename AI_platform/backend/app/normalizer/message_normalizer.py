@@ -55,8 +55,8 @@ class MessageNormalizer:
             else:
                 content_str = str(content).strip()
 
-            # 規則 2 & 5：過濾 failed 訊息；若為空內容則丟棄
-            if status == "failed":
+            # 規則 2 & 5：過濾 failed 與未完成的 streaming 佔位訊息；若為空內容則丟棄
+            if status in ("failed", "streaming"):
                 continue
             if not content_str and role == "assistant":
                 continue

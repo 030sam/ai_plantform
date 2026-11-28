@@ -19,7 +19,7 @@ class ChatMode(Base):
         ForeignKey("api_keys.id", ondelete="SET NULL"),
         nullable=True
     )
-    default_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    default_model: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True),

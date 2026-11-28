@@ -12,7 +12,7 @@ class ModelPricing(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
-    model: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    model: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     input_price_per_m: Mapped[float] = mapped_column(Numeric(10, 4), nullable=False)
     output_price_per_m: Mapped[float] = mapped_column(Numeric(10, 4), nullable=False)
     source_note: Mapped[str | None] = mapped_column(String(255), nullable=True)

@@ -1,8 +1,8 @@
 # PROJECT-STATUS — 專案總進度總覽（活文件）
 
 > **更新日期**：2026-11-28  
-> **最新提交基準**：`9643299`（於 2026-11-28 驗證全量測試通過）  
-> **目前定位**：**Phase 1（MVP＋缺口修正）與 Phase 2（PDF 分析與快速功能＋體驗強化）已全部開發並通過 Mock 全量測試；尚未進入 Phase 3。**
+> **最新提交基準**：`deabc32`＋`D-030`（`P-01 ~ P-10` 修復於 2026-11-28 驗證全量測試通過）  
+> **目前定位**：**Phase 1（MVP＋缺口修正）、Phase 2（PDF 分析與快速功能＋體驗強化）與 HANDOFF 健檢修復（`P-01 ~ P-10`）已全部完成並通過 Mock 全量測試；尚未進入 Phase 3。**
 
 ---
 
@@ -27,6 +27,7 @@
 | 2026-11-28 | `cd104cb` | 修復「自建模型／自架端點 (`base_url`)」整合：補齊 PDF `estimate` 與 `ContextWindowService` 滑動視窗的 `base_url` 傳遞，並同步 `ModelSelectorWidget` 與 `ChatView` 選取狀態 | `test_context_window.py`、`ModelSelectorWidget.spec.ts`、`ChatPdfFlow.spec.ts` |
 | 2026-11-28 | `91a6535` | 修復多對話併發串流錯亂：點擊「新增對話」立即切回空白新對話；每個對話維護獨立 SSE 串流 session 與中止／訊息寫入目標，背景對話完成時正確回填原對話而不覆蓋當前畫面 | `ChatMultiConvStream.spec.ts` (2 passed) |
 | 2026-11-28 | `9643299` | 升級輸入框 PDF 上傳與生成體驗：輸入列直接點「上傳 PDF」與全對話區拖放遮罩、內聯進度列與掛載藥丸；單次呼叫（`direct`）送出免二次確認直通 SSE（留空自動摘要），多區塊（`map_reduce`）仍強制打開確認卡（#23），掃描檔禁用送出 | `ChatQuickUploadGenerate.spec.ts` (4 passed) |
+| 2026-11-28 | `D-030` | 完成 `HANDOFF.md` §6 `P-01 ~ P-10` 全面修復：聊天斷線 `aclose()`＋`CancelledError/GeneratorExit`＋上游卡住監看、`status="streaming"` 佔位與啟動清理、Alembic `0003` 模型欄位放寬為 255、金鑰 `base_url` 禁覆蓋防呆、`lazy="noload"`、聊天預估額度檢查、`PRICE_UNKNOWN` 導向按鈕與 `phase2/` 歸檔清理 | `test_handoff_fixes.py` (7 passed)、`ChatQuotaError.spec.ts` (3 passed) |
 
 ---
 
@@ -34,9 +35,9 @@
 
 | 檢查項目 | 執行指令 | 最新實測結果 | 備註 |
 |---|---|---|---|
-| **後端全量測試** | `..\.venv\Scripts\python.exe -m pytest --all-tests` | **94 passed in 23.66s** | 0 failed / 0 skipped；`conftest.py` 強制封鎖外網，只用 `_test` 資料庫 |
+| **後端全量測試** | `..\.venv\Scripts\python.exe -m pytest --all-tests` | **101 passed in 20.97s** | 0 failed / 0 skipped；`conftest.py` 強制封鎖外網，只用 `_test` 資料庫 |
 | **前端型別檢查** | `.\node_modules\.bin\vue-tsc.cmd --noEmit` | **Exit code 0（通過）** | — |
-| **前端全量測試** | `npm.cmd run test:all` | **12 Test Files / 57 Tests passed in 6.96s** | 含 `ChatPdfFlow.spec.ts` (5)、`ChatMultiConvStream.spec.ts` (2)、`ChatQuickUploadGenerate.spec.ts` (4) 等 |
+| **前端全量測試** | `npm.cmd run test:all` | **12 Test Files / 57 Tests passed in 31.17s** | 含 `ChatQuotaError.spec.ts`、`ChatMultiConvStream.spec.ts`、`ChatQuickUploadGenerate.spec.ts`、`ChatPdfFlow.spec.ts` 等 |
 
 ---
 

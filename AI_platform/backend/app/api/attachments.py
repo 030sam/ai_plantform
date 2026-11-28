@@ -23,7 +23,7 @@ from app.core.database import get_db
 from app.models.api_keys import APIKey
 from app.models.attachments import Attachment
 from app.models.conversations import Conversation
-from app.services.keys_repository import KeysRepository
+from app.services.keys_repository import BaseUrlOverrideError, KeysRepository, resolve_effective_base_url
 from app.services.llm import LLMService
 from app.services.pdf import (
     PDFEncryptedError,
@@ -41,7 +41,7 @@ from app.services.pdf_chunker import (
     ActionDocTooLongError,
     build_pdf_estimate,
 )
-from app.services.quota import check_key_quota
+from app.services.quota import check_projected_quota
 from app.services.storage import (
     AttachmentTooLargeError,
     InvalidPDFHeaderError,
@@ -132,71 +132,6 @@ def _to_attachment_response(
         created_at=att.created_at,
         deduplicated=deduplicated,
     )
-
-
-async def check_projected_quota(
-    db: AsyncSession,
-    key_obj: Optional[APIKey],
-    model: str,
-    projected_tokens_high: int = 0,
-    projected_usd_high: Optional[float] = None,
-) -> Dict[str, Any]:
-    """
-    整合 P1-25 check_key_quota 與 P2-06/08「已用量 + 本次預估高值 >= 硬上限」檢查。
-    """
-    base_res = await check_key_quota(db, key_obj, model)
-    if base_res["blocked"]:
-        return base_res
-
-    if key_obj is None or (key_obj.billing_mode or "free").lower() != "paid":
-        return base_res
-
-    used_tokens = int(base_res.get("used_tokens", 0))
-    used_usd = float(base_res.get("used_usd", 0.0))
-
-    if key_obj.hard_limit_tokens is not None and (used_tokens + projected_tokens_high) >= key_obj.hard_limit_tokens:
-        return {
-            "blocked": True,
-            "code": "QUOTA_HARD_LIMIT",
-            "http_status": 403,
-            "message": (
-                f"已用量加上本次預估（{used_tokens:,} + {projected_tokens_high:,}）"
-                f"將超過當月 Token 硬上限（{key_obj.hard_limit_tokens:,}），已拒絕執行。"
-            ),
-            "warnings": [],
-            "used_tokens": used_tokens,
-            "used_usd": used_usd,
-            "details": {
-                "limit_type": "tokens",
-                "used": used_tokens,
-                "projected": projected_tokens_high,
-                "limit": key_obj.hard_limit_tokens,
-            },
-        }
-
-    hard_usd = float(key_obj.hard_limit_usd) if key_obj.hard_limit_usd is not None else None
-    if hard_usd is not None and projected_usd_high is not None:
-        if (used_usd + float(projected_usd_high)) >= hard_usd:
-            return {
-                "blocked": True,
-                "code": "QUOTA_HARD_LIMIT",
-                "http_status": 403,
-                "message": (
-                    f"已用量加上本次預估費用（${used_usd:.4f} + ${projected_usd_high:.4f}）"
-                    f"將超過當月費用硬上限（${hard_usd:.4f} USD），已拒絕執行。"
-                ),
-                "warnings": [],
-                "used_tokens": used_tokens,
-                "used_usd": used_usd,
-                "details": {
-                    "limit_type": "usd",
-                    "used": round(used_usd, 6),
-                    "projected": round(float(projected_usd_high), 6),
-                    "limit": hard_usd,
-                },
-            }
-
-    return base_res
 
 
 @router.post(
@@ -367,9 +302,10 @@ async def estimate_attachment(
         if not key_obj:
             _raise_api_error(409, "KEY_UNUSABLE", "此金鑰不存在或已被刪除，無法預估")
 
-    req_base_url = (req.base_url or "").strip() or None
-    key_base_url = (key_obj.base_url or "").strip() if key_obj and key_obj.base_url else None
-    effective_base_url = req_base_url or key_base_url
+    try:
+        effective_base_url = resolve_effective_base_url(key_obj, req.base_url)
+    except BaseUrlOverrideError as exc:
+        _raise_api_error(409, "KEY_UNUSABLE", str(exc))
 
     if key_obj is None and not effective_base_url:
         _raise_api_error(409, "KEY_UNUSABLE", "請先選擇可用 API 金鑰，或設定自架 API 位置")

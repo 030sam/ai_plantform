@@ -32,4 +32,4 @@ class Conversation(Base):
     )
 
     mode = relationship("ChatMode", back_populates="conversations", lazy="selectin")
-    messages = relationship("Message", back_populates="conversation", cascade="all, delete-orphan", lazy="selectin")
+    messages = relationship("Message", back_populates="conversation", cascade="all, delete-orphan", lazy="noload")

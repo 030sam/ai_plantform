@@ -131,6 +131,10 @@ describe('ChatView.vue HTTP 403 額度阻擋與軟上限警告顯示 (F-09 / P1-
     expect(alertBanner.exists()).toBe(true);
     expect(alertBanner.text()).toContain('PRICE_UNKNOWN');
     expect(alertBanner.text()).toContain('無法確認金額上限');
+    const gotoBtn = wrapper.find('[data-testid="goto-pricing-btn"]');
+    expect(gotoBtn.exists()).toBe(true);
+    await gotoBtn.trigger('click');
+    expect(wrapper.emitted('navigate-tab')).toEqual([['keys']]);
   });
 
   it('收到 SSE QUOTA_SOFT_LIMIT warning 事件時顯示軟上限警告橫幅', async () => {

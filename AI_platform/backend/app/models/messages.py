@@ -18,7 +18,7 @@ class Message(Base):
         nullable=False
     )
     role: Mapped[str] = mapped_column(String(16), nullable=False)  # 'user' | 'assistant' | 'system'
-    status: Mapped[str] = mapped_column(String(16), default="completed", nullable=False)  # 'completed' | 'aborted' | 'failed'
+    status: Mapped[str] = mapped_column(String(16), default="completed", nullable=False)  # 'streaming' | 'completed' | 'aborted' | 'failed'
     
     # 結構化內容塊 [{type: "text", text: "..."}]
     content_blocks: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
@@ -28,7 +28,7 @@ class Message(Base):
         ForeignKey("api_keys.id", ondelete="RESTRICT"),
         nullable=True
     )
-    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(255), nullable=True)
     
     # 用量資訊 {input_tokens, output_tokens, is_estimated}
     usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)

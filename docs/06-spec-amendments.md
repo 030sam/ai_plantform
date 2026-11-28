@@ -237,3 +237,15 @@ LiteLLM 會用「公開定價」計算費用，即使該請求實際落在免費
 3. **輸入框直傳與直接生成 PDF**
    - 除既有展開式 PDF 工作區抽屜外，對話輸入區支援直接點選「上傳 PDF」或拖放至對話區掛載附件並顯示上傳／解析進度，無作用中對話時自動建立新對話。
    - 送出時依輸入內容自動選擇 `custom`（<= 500 字）或 `summary`（留空）並執行 `/estimate`：單次呼叫（`direct`）自動開始 `/pdf-run` 串流；多區塊（`map_reduce`）展開預估確認卡待確認（遵守規範 #23）；掃描疑似檔封鎖送出。
+
+---
+
+## I. 串流穩定性、狀態與資料庫安全修訂（2026-11-28，D-030，經 PO 拍板）
+
+1. **訊息佔位狀態新增 `"streaming"`（P-04）**：
+   - `/chat` 與 `/pdf-run` 建立 assistant 佔位列時初始寫入 `status="streaming"`，完成或中止／失敗時轉為 `completed`／`aborted`／`failed`。
+   - `MessageNormalizer` 過濾 `streaming` 狀態；後端 `app/main.py` 啟動（`lifespan`）自動將意外殘留的 `streaming` 訊息轉標為 `aborted`。
+2. **模型名稱欄位放寬（P-05）**：
+   - 透過 Alembic `0003_widen_model_columns` 將 `messages.model`、`usage_logs.model`、`chat_modes.default_model`、`model_pricing.model`、`rate_limit_profiles.model` 由 `String(64)` 放寬為 `String(255)`，以容納長名稱自架模型。
+3. **端點與額度預檢強化（P-06、P-09）**：
+   - 綁定 `api_key_id` 時禁止請求夾帶與該金鑰設定不相符之 `base_url`；一般聊天 `/chat` 改與 PDF 路徑相同，送出前以 `check_projected_quota` 納入本次輸入預估。

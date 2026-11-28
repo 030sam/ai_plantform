@@ -18,6 +18,22 @@
 
 ## 紀錄
 
+### D-030　HANDOFF 已知問題全面修復（`P-01 ~ P-10`）與資料庫欄位遷移 `0003`
+- 日期：2026-11-28
+- 角色：【BE 小核】、【BE 小料】、【FE 小介】、【QA 小測】、【PM 小專】
+- 關聯：`handoff/HANDOFF.md` P-01 ~ P-11、硬性規範 #5 / #6 / #15、CLAUDE.md §8
+- 決定：依 PO 於 2026-11-28 明確確認，一次完成下列修復並全數以測試驗證：
+  1. **聊天串流斷線與取消完整防護（P-01 ~ P-03）**：`api/chat.py` 新增獨立背景斷線監看任務（`0.05s`）搭配 `asyncio.wait`，上游卡住無 chunk（`FakeProvider` 新增 `scenario="hang"`）亦可即時中斷；捕捉 `(asyncio.CancelledError, GeneratorExit)` 標記 `aborted`；於 `finally` 以 `asyncio.shield(stream.aclose())` 強制關閉上游生成器，並以 `asyncio.shield` 安全寫入 `aborted` 訊息與 `usage_logs`。
+  2. **`status="streaming"` 佔位與啟動清理（P-04，經 PO 拍板同意）**：`api/chat.py` 與 `api/pdf_run.py` 建立 assistant 占位訊息時初始寫入 `status="streaming"`；`MessageNormalizer` 過濾未完成之 `streaming` 狀態；`app/main.py` 透過 `lifespan` 呼叫 `cleanup_stale_streaming_messages()` 於啟動時將殘留之 `streaming` 訊息標為 `aborted`；前端 `MessageHistory.vue` 相容顯示該狀態。
+  3. **模型欄位擴至 `String(255)` 與遷移（P-05）**：放寬 `messages.model`、`usage_logs.model`、`chat_modes.default_model`、`model_pricing.model`、`rate_limit_profiles.model` 至 `String(255)`，並新增 Alembic 遷移 `0003_widen_model_columns.py`（向下相容既有用戶資料庫）。
+  4. **金鑰端點安全防呆（P-06）**：於 `services/keys_repository.py` 抽離共用函式 `resolve_effective_base_url()` 接入 `/chat`、`/attachments/{id}/estimate` 與 `/pdf-run`；指定已儲存 `api_key_id` 時若請求端夾帶不相符之 `base_url` 一律拒絕（HTTP `409 KEY_UNUSABLE`），杜絕雲端金鑰外洩至外部或自架網址。
+  5. **ORM 查詢最佳化與連動刪除（P-07）**：`Conversation.messages` 改為 `lazy="noload"` 避免讀寫對話時自動載入全段歷史，`delete_conversation()` 明確清除關聯附件與訊息以兼容無 FK pragma 之測試庫與 MySQL。
+  6. **未知單價引導與聊天預估額度（P-08、P-09）**：`ChatView.vue` 於 `PRICE_UNKNOWN` 錯誤橫幅顯示「前往「金鑰管理」設定單價 →」直達按鈕；將 `check_projected_quota()` 統一抽至 `services/quota.py`，一般聊天 `/chat` 送出前即先執行歷史滑動視窗與本次輸入預估 Token／費用計算並納入硬上限檢查，未通過前不建訊息、不呼叫上游。
+  7. **文件整併與舊副本清理（P-10）**：將 `phase2/README.md` 歸檔為 `docs/notes/phase2-overview.md`、確認 `docs/` 已完整收錄各階段最新文件後刪除重複之 `phase2/` 與 `phase2.zip`，並同步將 `docs/00-system-plan.md` 納入版控。
+- 理由：全面消除一般聊天串流斷線漏關上游／誤標 completed／卡死風險、修正長模型名截斷與金鑰端點覆蓋漏洞，同時統一各階段文件主檔於 `docs/`。
+- 替代方案：保留 `status="completed"` 占位或不清理 `phase2/`（PO 已於 2026-11-28 明確選擇採用 `streaming` 與清整 `docs/`）。
+- PO 狀態：✅ 已確認並實作驗證完成（後端 `101 passed`、前端 `12 files / 57 tests passed`）
+
 ### D-029　PO 完成真實 Key 手動驗證（Q21 結案）
 - 日期：2026-11-28
 - 角色：【QA 小測】、【PM 小專】

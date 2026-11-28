@@ -107,7 +107,7 @@ onMounted(async () => {
 
     <!-- 主頁面視圖 -->
     <main class="main-body">
-      <ChatView v-if="currentTab === 'chat'" />
+      <ChatView v-if="currentTab === 'chat'" @navigate-tab="handleNavigateTab" />
       <DashboardView v-else-if="currentTab === 'dashboard'" />
       <KeysView v-else-if="currentTab === 'keys'" />
       <ModesView v-else-if="currentTab === 'modes'" />

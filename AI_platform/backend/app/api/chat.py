@@ -15,10 +15,10 @@ from app.models.conversations import Conversation
 from app.models.chat_modes import ChatMode
 from app.models.messages import Message
 from app.models.api_keys import APIKey
-from app.services.keys_repository import KeysRepository
+from app.services.keys_repository import BaseUrlOverrideError, KeysRepository, resolve_effective_base_url
 from app.services.llm import LLMService
-from app.services.usage import UsageService
-from app.services.quota import check_key_quota
+from app.services.usage import UsageService, resolve_model_pricing
+from app.services.quota import check_projected_quota
 from app.services.fake_provider import FakeProviderError
 
 logger = logging.getLogger("app.api.chat")
@@ -265,9 +265,13 @@ async def chat_stream(
                 detail={"error": {"code": "KEY_UNUSABLE", "message": "此金鑰不存在或已被刪除，無法發送訊息"}}
             )
 
-    req_base_url = (req_body.base_url or "").strip() or None
-    key_base_url = (key_obj.base_url or "").strip() if key_obj and key_obj.base_url else None
-    effective_base_url = req_base_url or key_base_url
+    try:
+        effective_base_url = resolve_effective_base_url(key_obj, req_body.base_url)
+    except BaseUrlOverrideError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": {"code": "KEY_UNUSABLE", "message": str(exc)}},
+        )
 
     if key_obj is None and not effective_base_url:
         raise HTTPException(
@@ -275,10 +279,76 @@ async def chat_stream(
             detail={"error": {"code": "KEY_UNUSABLE", "message": "請先選擇可用 API Key，或設定自架 API 位置"}}
         )
 
-    # 3. 送上游前檢查付費 Key 軟／硬上限與未知單價防呆 (P1-25)
-    quota_res = await check_key_quota(db, key_obj, req_body.model)
+    # 3. 載入對話歷史並依序執行：滑動視窗 -> MessageNormalizer (P2-10 / Q31-A)
+    #    並於送往額度預檢前估算本次請求 Token（P-09）
+    from app.services.context_window import ContextWindowService
+    from app.normalizer.message_normalizer import MessageNormalizer
+
+    user_text_parts = [b.text for b in req_body.content_blocks if isinstance(b, TextContentBlock)]
+    user_text = "".join(user_text_parts)
+    stored_user_blocks = [b.model_dump() for b in req_body.content_blocks]
+    model_name = req_body.model
+
+    effective_mode_id = req_body.mode_id if req_body.mode_id is not None else conv.mode_id
+    mode_system_prompt: Optional[str] = None
+    if effective_mode_id is not None:
+        mode_obj = await db.get(ChatMode, effective_mode_id)
+        if mode_obj and mode_obj.system_prompt and mode_obj.system_prompt.strip():
+            mode_system_prompt = mode_obj.system_prompt.strip()
+
+    hist_stmt = (
+        select(Message)
+        .where(Message.conversation_id == conv_id)
+        .order_by(Message.id.asc())
+    )
+    hist_res = await db.execute(hist_stmt)
+    history_rows = hist_res.scalars().all()
+
+    raw_history = [
+        {
+            "role": m.role,
+            "status": m.status,
+            "content": m.content_blocks,
+        }
+        for m in history_rows
+    ]
+    raw_history.append({
+        "role": "user",
+        "status": "completed",
+        "content": stored_user_blocks,
+    })
+
+    window_service = ContextWindowService()
+    windowed = window_service.apply_sliding_window(
+        raw_history,
+        model_name=model_name,
+        system_prompt=mode_system_prompt,
+        base_url=effective_base_url,
+    )
+    normalized_messages = MessageNormalizer.normalize(windowed)
+
+    # 4. 送上游前檢查付費 Key 軟／硬上限（含本次預估輸入用量 P-09）與未知單價防呆 (P1-25)
+    llm_est_svc = LLMService()
+    projected_tokens_high = sum(
+        llm_est_svc.estimate_text_tokens(model_name, str(m.get("content") or ""), base_url=effective_base_url) + 4
+        for m in normalized_messages
+    )
+    projected_usd_high: Optional[float] = None
+    if key_obj is not None and (key_obj.billing_mode or "free").lower() == "paid":
+        if key_obj.hard_limit_usd is not None or key_obj.soft_limit_usd is not None:
+            pricing = await resolve_model_pricing(db, model_name)
+            if pricing is not None:
+                projected_usd_high = (projected_tokens_high / 1_000_000.0) * float(pricing["input_price_per_m"])
+
+    quota_res = await check_projected_quota(
+        db,
+        key_obj,
+        model_name,
+        projected_tokens_high=projected_tokens_high,
+        projected_usd_high=projected_usd_high,
+    )
     if quota_res["blocked"]:
-        err_provider = LLMService().get_model_info(req_body.model, base_url=effective_base_url).get("provider", "unknown")
+        err_provider = llm_est_svc.get_model_info(model_name, base_url=effective_base_url).get("provider", "unknown")
         raise HTTPException(
             status_code=quota_res.get("http_status", 403),
             detail={
@@ -286,7 +356,7 @@ async def chat_stream(
                     "code": quota_res["code"],
                     "http_status": quota_res.get("http_status", 403),
                     "provider": err_provider,
-                    "model": req_body.model,
+                    "model": model_name,
                     "api_key_alias": key_obj.alias if key_obj else "自架 API",
                     "message": quota_res["message"],
                     "upstream_message": None,
@@ -298,7 +368,7 @@ async def chat_stream(
             },
         )
 
-    # 4. 解密金鑰（若為無金鑰之本機自架服務，帶入預設佔位字串）
+    # 5. 解密金鑰（若為無金鑰之本機自架服務，帶入預設佔位字串）
     if key_obj is not None:
         crypto = get_crypto_service()
         try:
@@ -308,29 +378,25 @@ async def chat_stream(
     else:
         decrypted_key = "local-no-key"
 
-    # 4. 建立 user 訊息
-    user_text_parts = [b.text for b in req_body.content_blocks if isinstance(b, TextContentBlock)]
-    user_text = "".join(user_text_parts)
-    stored_user_blocks = [b.model_dump() for b in req_body.content_blocks]
+    # 6. 建立 user 訊息與 assistant 佔位訊息（P-04：初始 status="streaming"）
     user_msg = Message(
         conversation_id=conv_id,
         role="user",
         status="completed",
         content_blocks=stored_user_blocks,
         api_key_id=key_obj.id if key_obj else None,
-        model=req_body.model,
+        model=model_name,
         created_at=datetime.datetime.now(datetime.timezone.utc)
     )
     db.add(user_msg)
 
-    # 5. 建立 assistant 占位訊息 (供串流中途有 ID 可更新狀態)
     asst_msg = Message(
         conversation_id=conv_id,
         role="assistant",
-        status="completed",
+        status="streaming",
         content_blocks=[{"type": "text", "text": ""}],
         api_key_id=key_obj.id if key_obj else None,
-        model=req_body.model,
+        model=model_name,
         created_at=datetime.datetime.now(datetime.timezone.utc)
     )
     db.add(asst_msg)
@@ -352,44 +418,6 @@ async def chat_stream(
     api_key_id_val = key_obj.id if key_obj else None
     api_key_alias = key_obj.alias if key_obj else "自架 API"
     api_key_billing = key_obj.billing_mode if key_obj else "free"
-    model_name = req_body.model
-
-    # 6. 載入對話歷史並依序執行：滑動視窗 -> MessageNormalizer (P2-10 / Q31-A)
-    from app.services.context_window import ContextWindowService
-    from app.normalizer.message_normalizer import MessageNormalizer
-
-    effective_mode_id = req_body.mode_id if req_body.mode_id is not None else conv.mode_id
-    mode_system_prompt: Optional[str] = None
-    if effective_mode_id is not None:
-        mode_obj = await db.get(ChatMode, effective_mode_id)
-        if mode_obj and mode_obj.system_prompt and mode_obj.system_prompt.strip():
-            mode_system_prompt = mode_obj.system_prompt.strip()
-
-    hist_stmt = (
-        select(Message)
-        .where(Message.conversation_id == conv_id, Message.id != asst_msg_id)
-        .order_by(Message.id.asc())
-    )
-    hist_res = await db.execute(hist_stmt)
-    history_rows = hist_res.scalars().all()
-
-    raw_history = [
-        {
-            "role": m.role,
-            "status": m.status,
-            "content": m.content_blocks,
-        }
-        for m in history_rows
-    ]
-
-    window_service = ContextWindowService()
-    windowed = window_service.apply_sliding_window(
-        raw_history,
-        model_name=model_name,
-        system_prompt=mode_system_prompt,
-        base_url=effective_base_url,
-    )
-    normalized_messages = MessageNormalizer.normalize(windowed)
 
     async def event_generator():
         accumulated_text = ""
@@ -410,6 +438,23 @@ async def chat_stream(
             yield sse_format("warning", warning_evt)
 
         llm_service = LLMService()
+        stream = None
+        disconnect_event = asyncio.Event()
+
+        async def _watch_disconnect() -> None:
+            while not disconnect_event.is_set():
+                try:
+                    if await request.is_disconnected():
+                        disconnect_event.set()
+                        return
+                except Exception:
+                    return
+                try:
+                    await asyncio.wait_for(disconnect_event.wait(), timeout=0.05)
+                except asyncio.TimeoutError:
+                    pass
+
+        watch_task = asyncio.create_task(_watch_disconnect())
 
         try:
             stream = llm_service.stream_chat(
@@ -419,11 +464,33 @@ async def chat_stream(
                 base_url=effective_base_url,
                 scenario=req_body.scenario or "normal"
             )
+            stream_iter = stream.__aiter__()
 
-            async for chunk in stream:
-                # 依硬性規範 #5：偵測客戶端是否中斷連線
-                if await request.is_disconnected():
+            while True:
+                if disconnect_event.is_set() or await request.is_disconnected():
                     is_aborted = True
+                    break
+
+                next_task = asyncio.create_task(stream_iter.__anext__())
+                disc_task = asyncio.create_task(disconnect_event.wait())
+                done, pending = await asyncio.wait(
+                    {next_task, disc_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+
+                for p in pending:
+                    p.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+
+                if disc_task in done and next_task not in done:
+                    # 上游尚未吐出下一個 chunk 時客戶端已斷線 (P-03)
+                    is_aborted = True
+                    break
+
+                try:
+                    chunk = next_task.result()
+                except StopAsyncIteration:
                     break
 
                 choices = chunk.get("choices") or []
@@ -455,6 +522,10 @@ async def chat_stream(
                 })
                 yield sse_format("done", {"status": "completed"})
 
+        except (asyncio.CancelledError, GeneratorExit):
+            # P-02：必須捕捉 CancelledError / GeneratorExit，否則半截串流會被誤記成 completed
+            is_aborted = True
+            raise
         except Exception as e:
             is_failed = True
             real_estimate: Optional[Dict[str, int]] = None
@@ -504,68 +575,83 @@ async def chat_stream(
             yield sse_format("done", {"status": "failed"})
 
         finally:
-            # 依硬性規範 #5：finally 收尾更新 assistant 訊息與 usage_logs
-            # 建立獨立 session 避免因外部斷線取消交易
+            # 依硬性規範 #5：立即停止斷線監看、明確 aclose() 上游串流 (P-01)，並以 asyncio.shield 安全寫入最終狀態與用量
+            disconnect_event.set()
+            watch_task.cancel()
             try:
-                async with AsyncSessionLocal() as post_session:
-                    msg_to_update = await post_session.get(Message, asst_msg_id)
-                    status_str = "aborted" if is_aborted else ("failed" if is_failed else "completed")
-                    
-                    in_tok, out_tok, tok_is_est = resolve_usage_tokens(
-                        llm_service=llm_service,
-                        model_name=model_name,
-                        normalized_messages=normalized_messages,
-                        accumulated_text=accumulated_text,
-                        final_usage=final_usage,
-                        base_url=effective_base_url,
-                    )
-                    effective_is_estimated = bool(is_aborted or is_failed or tok_is_est)
+                await asyncio.shield(asyncio.gather(watch_task, return_exceptions=True))
+            except Exception:
+                pass
 
-                    if msg_to_update:
-                        msg_to_update.status = status_str
-                        msg_to_update.content_blocks = [{"type": "text", "text": accumulated_text}]
-                        msg_to_update.usage = {
-                            "input_tokens": in_tok,
-                            "output_tokens": out_tok,
-                            "is_estimated": effective_is_estimated,
-                        }
-                        await post_session.commit()
+            if stream is not None:
+                try:
+                    await asyncio.shield(stream.aclose())
+                except Exception:
+                    pass
 
-                    # 寫入 usage_logs (依 06-spec-amendments.md §C)
-                    usage_service = UsageService(post_session)
-                    key_in_db = await post_session.get(APIKey, api_key_id_val) if api_key_id_val is not None else None
-                    latency = int((datetime.datetime.now() - start_time).total_seconds() * 1000)
+            async def _finalize_chat() -> None:
+                try:
+                    async with AsyncSessionLocal() as post_session:
+                        msg_to_update = await post_session.get(Message, asst_msg_id)
+                        status_str = "aborted" if is_aborted else ("failed" if is_failed else "completed")
 
-                    usage_status = "aborted" if is_aborted else ("failed" if is_failed else "success")
+                        in_tok, out_tok, tok_is_est = resolve_usage_tokens(
+                            llm_service=llm_service,
+                            model_name=model_name,
+                            normalized_messages=normalized_messages,
+                            accumulated_text=accumulated_text,
+                            final_usage=final_usage,
+                            base_url=effective_base_url,
+                        )
+                        effective_is_estimated = bool(is_aborted or is_failed or tok_is_est)
 
-                    http_status_val = 200
-                    error_code_val = None
-                    error_msg_val = None
-                    retry_after_val = None
+                        if msg_to_update:
+                            msg_to_update.status = status_str
+                            msg_to_update.content_blocks = [{"type": "text", "text": accumulated_text}]
+                            msg_to_update.usage = {
+                                "input_tokens": in_tok,
+                                "output_tokens": out_tok,
+                                "is_estimated": effective_is_estimated,
+                            }
+                            await post_session.commit()
 
-                    if is_failed and failed_error_info:
-                        http_status_val = failed_error_info.get("http_status") or 500
-                        error_code_val = failed_error_info.get("code")
-                        error_msg_val = failed_error_info.get("upstream_message")
-                        retry_after_val = failed_error_info.get("retry_after_seconds")
-                    elif is_aborted:
-                        http_status_val = 499
+                        # 寫入 usage_logs (依 06-spec-amendments.md §C)
+                        usage_service = UsageService(post_session)
+                        key_in_db = await post_session.get(APIKey, api_key_id_val) if api_key_id_val is not None else None
+                        latency = int((datetime.datetime.now() - start_time).total_seconds() * 1000)
 
-                    await usage_service.record_usage(
-                        api_key=key_in_db,
-                        model=model_name,
-                        input_tokens=in_tok,
-                        output_tokens=out_tok,
-                        is_estimated=effective_is_estimated,
-                        status=usage_status,
-                        http_status=http_status_val,
-                        error_code=error_code_val,
-                        error_message=error_msg_val,
-                        retry_after_seconds=retry_after_val,
-                        latency_ms=latency
-                    )
-            except Exception as finally_err:
-                logger.exception("Error during chat stream cleanup in finally block: %s", finally_err)
+                        usage_status = "aborted" if is_aborted else ("failed" if is_failed else "success")
+
+                        http_status_val = 200
+                        error_code_val = None
+                        error_msg_val = None
+                        retry_after_val = None
+
+                        if is_failed and failed_error_info:
+                            http_status_val = failed_error_info.get("http_status") or 500
+                            error_code_val = failed_error_info.get("code")
+                            error_msg_val = failed_error_info.get("upstream_message")
+                            retry_after_val = failed_error_info.get("retry_after_seconds")
+                        elif is_aborted:
+                            http_status_val = 499
+
+                        await usage_service.record_usage(
+                            api_key=key_in_db,
+                            model=model_name,
+                            input_tokens=in_tok,
+                            output_tokens=out_tok,
+                            is_estimated=effective_is_estimated,
+                            status=usage_status,
+                            http_status=http_status_val,
+                            error_code=error_code_val,
+                            error_message=error_msg_val,
+                            retry_after_seconds=retry_after_val,
+                            latency_ms=latency
+                        )
+                except Exception as finally_err:
+                    logger.exception("Error during chat stream cleanup in finally block: %s", finally_err)
+
+            await asyncio.shield(_finalize_chat())
 
     return StreamingResponse(
         event_generator(),
