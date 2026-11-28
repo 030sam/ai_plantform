@@ -15,6 +15,9 @@ import {
   Moon,
   Paperclip,
   ChevronUp,
+  Upload,
+  Loader2,
+  Ban,
 } from 'lucide-vue-next';
 import MessageHistory, { ChatMessage } from '../components/MessageHistory.vue';
 import StreamingMessage, { type PdfStreamingProgress } from '../components/StreamingMessage.vue';
@@ -30,6 +33,7 @@ import {
   type SSEUsageData,
 } from '../api/sse';
 import {
+  uploadAttachment,
   estimateAttachment,
   parseApiErrorResponse,
   AttachmentApiError,
@@ -340,6 +344,16 @@ const estimatesByAction = ref<Record<string, { calls?: number; disabledReason?: 
 const lastEstimateDocTokens = ref<number | null>(null);
 const isLongDocForQa = ref(false);
 
+// ---- 輸入框直覺式 PDF 上傳與夾帶生成狀態 ----
+const composerFileInputEl = ref<HTMLInputElement | null>(null);
+const composerAttachment = ref<AttachmentItem | null>(null);
+const composerUploadState = ref<'idle' | 'uploading' | 'analyzing'>('idle');
+const composerUploadProgress = ref(0);
+const composerUploadingFilename = ref('');
+const isChatDragOver = ref(false);
+let composerUploadAbort: AbortController | null = null;
+let dragEnterCounter = 0;
+
 const selectedKeyObj = computed(() => keys.value.find(k => k.id === selectedKeyId.value) ?? null);
 const effectiveKeyObj = computed(() => {
   const { effectiveApiKeyId } = getRequestKeyContext();
@@ -350,7 +364,9 @@ function resetPdfFlowState(clearAttachments = false) {
   if (clearAttachments) {
     pdfAttachments.value = [];
     selectedAttachment.value = null;
+    composerAttachment.value = null;
   }
+  cancelComposerUpload();
   selectedAction.value = null;
   selectedActionParams.value = {};
   lastEstimatedParams.value = {};
@@ -362,6 +378,127 @@ function resetPdfFlowState(clearAttachments = false) {
   estimatesByAction.value = {};
   lastEstimateDocTokens.value = null;
   isLongDocForQa.value = false;
+}
+
+function triggerComposerFilePicker() {
+  if (isStreaming.value || composerUploadState.value !== 'idle' || isEstimating.value) return;
+  composerFileInputEl.value?.click();
+}
+
+function onComposerFileChange(evt: Event) {
+  const input = evt.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (file) {
+    handleQuickPdfUpload(file);
+  }
+}
+
+function hasDragFiles(evt: DragEvent): boolean {
+  const dt = evt.dataTransfer;
+  if (!dt) return false;
+  if (Array.from(dt.types ?? []).includes('Files')) return true;
+  return (dt.files?.length ?? 0) > 0;
+}
+
+function onChatDragEnter(evt: DragEvent) {
+  if (!hasDragFiles(evt)) return;
+  evt.preventDefault();
+  dragEnterCounter++;
+  isChatDragOver.value = true;
+}
+
+function onChatDragOver(evt: DragEvent) {
+  if (!hasDragFiles(evt)) return;
+  evt.preventDefault();
+  isChatDragOver.value = true;
+}
+
+function onChatDragLeave(evt: DragEvent) {
+  if (!hasDragFiles(evt)) return;
+  dragEnterCounter = Math.max(0, dragEnterCounter - 1);
+  if (dragEnterCounter === 0) {
+    isChatDragOver.value = false;
+  }
+}
+
+function onChatDrop(evt: DragEvent) {
+  evt.preventDefault();
+  dragEnterCounter = 0;
+  isChatDragOver.value = false;
+  if (isStreaming.value || composerUploadState.value !== 'idle' || isEstimating.value) return;
+  const file = evt.dataTransfer?.files?.[0];
+  if (file) {
+    handleQuickPdfUpload(file);
+  }
+}
+
+function cancelComposerUpload() {
+  if (composerUploadAbort) {
+    composerUploadAbort.abort();
+    composerUploadAbort = null;
+  }
+  composerUploadState.value = 'idle';
+  composerUploadProgress.value = 0;
+  composerUploadingFilename.value = '';
+}
+
+function detachComposerAttachment() {
+  composerAttachment.value = null;
+}
+
+async function handleQuickPdfUpload(file: File) {
+  if (composerUploadState.value !== 'idle') return;
+  if (!activeConvId.value) {
+    await createNewConversation();
+    if (!activeConvId.value) return;
+  }
+  const targetConvId = activeConvId.value;
+
+  setConvError(targetConvId, '');
+  globalErrorBanner.value = '';
+  composerUploadState.value = 'uploading';
+  composerUploadProgress.value = 0;
+  composerUploadingFilename.value = file.name;
+  composerUploadAbort = new AbortController();
+
+  try {
+    const uploaded = await uploadAttachment(targetConvId, file, {
+      signal: composerUploadAbort.signal,
+      onProgress: (pct) => {
+        composerUploadProgress.value = pct;
+        if (pct >= 100) {
+          composerUploadState.value = 'analyzing';
+        }
+      },
+    });
+    if (activeConvId.value !== targetConvId) return;
+
+    composerAttachment.value = uploaded;
+    selectedAttachment.value = uploaded;
+    const existsIdx = pdfAttachments.value.findIndex(a => a.id === uploaded.id);
+    pdfAttachments.value =
+      existsIdx >= 0
+        ? pdfAttachments.value.map((a, idx) => (idx === existsIdx ? uploaded : a))
+        : [...pdfAttachments.value, uploaded];
+    resetPdfFlowState(false);
+    composerAttachment.value = uploaded;
+    nextTick(() => {
+      textareaEl.value?.focus();
+    });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') return;
+    const msg =
+      err instanceof AttachmentApiError
+        ? err.friendlyMessage
+        : err?.message || 'PDF 上傳失敗，請確認格式後重試';
+    setConvError(targetConvId, msg);
+  } finally {
+    composerUploadAbort = null;
+    composerUploadState.value = 'idle';
+    composerUploadProgress.value = 0;
+    composerUploadingFilename.value = '';
+  }
 }
 
 watch([selectedKeyId, selectedModel, customBaseUrl], () => {
@@ -401,17 +538,22 @@ function onPdfAttachmentsUpdated(list: AttachmentItem[]) {
 
 function onPdfUploaded(att: AttachmentItem) {
   selectedAttachment.value = att;
+  composerAttachment.value = att;
   resetPdfFlowState(false);
 }
 
 function onPdfSelected(att: AttachmentItem | null) {
   if (selectedAttachment.value?.id !== att?.id) {
     selectedAttachment.value = att;
+    composerAttachment.value = att;
     resetPdfFlowState(false);
   }
 }
 
 function onPdfDeleted(attId: number) {
+  if (composerAttachment.value?.id === attId) {
+    composerAttachment.value = null;
+  }
   if (selectedAttachment.value?.id === attId) {
     selectedAttachment.value = null;
     resetPdfFlowState(false);
@@ -634,6 +776,11 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
   }
   const targetConvId = activeConvId.value;
   if (streamSessions.value[targetConvId]?.isStreaming) return;
+
+  const wasComposerAttached = composerAttachment.value?.id === att.id;
+  if (wasComposerAttached) {
+    composerAttachment.value = null;
+  }
 
   const { effectiveApiKeyId, trimmedCustomBaseUrl } = getRequestKeyContext();
   if (!effectiveApiKeyId && !trimmedCustomBaseUrl) {
@@ -1107,9 +1254,96 @@ async function selectConversation(id: number) {
   await reloadConversationMessages(id);
 }
 
+async function sendWithComposerAttachment(att: AttachmentItem, text: string) {
+  if (isEstimating.value || isStreaming.value) return;
+  if (!activeConvId.value) {
+    await createNewConversation();
+    if (!activeConvId.value) return;
+  }
+  const targetConvId = activeConvId.value;
+
+  if (att.analysis?.is_scanned_suspected) {
+    selectedAttachment.value = att;
+    setConvError(targetConvId, '此檔案疑似掃描型 PDF（無足夠可抽取文字），系統不支援 OCR，無法送出模型處理。');
+    showPdfPanel.value = true;
+    return;
+  }
+
+  if (text.length > 500) {
+    setConvError(targetConvId, '針對 PDF 的指令不可超過 500 字，請精簡後再送出。');
+    return;
+  }
+
+  const { effectiveApiKeyId, trimmedCustomBaseUrl } = getRequestKeyContext();
+  if (!effectiveApiKeyId && !trimmedCustomBaseUrl) {
+    setConvError(targetConvId, '請先在上方選擇可用的 API Key，或於右下角「自架 API」設定自架端點位置');
+    return;
+  }
+
+  const actionId = text ? 'custom' : 'summary';
+  const params: Record<string, string> = text ? { instruction: text } : {};
+  const actionObj: PdfActionItem = {
+    id: actionId,
+    label: text ? '自訂指令' : '摘要',
+    pattern: 'map_reduce',
+    params: [],
+  };
+
+  setConvError(targetConvId, '');
+  globalErrorBanner.value = '';
+  selectedAttachment.value = att;
+  selectedAction.value = actionObj;
+  selectedActionParams.value = { ...params };
+  isEstimating.value = true;
+  estimateError.value = null;
+  estimateStale.value = false;
+
+  try {
+    const est = await estimateAttachment(att.id, {
+      api_key_id: effectiveApiKeyId,
+      model: selectedModel.value,
+      base_url: trimmedCustomBaseUrl || undefined,
+      action_id: actionId,
+      params,
+    });
+    currentEstimate.value = est;
+    lastEstimatedParams.value = { ...params };
+    lastEstimateDocTokens.value = est.tokens.document;
+    estimatesByAction.value = {
+      ...estimatesByAction.value,
+      [actionId]: { calls: est.calls.total },
+    };
+    isEstimating.value = false;
+
+    inputText.value = '';
+    if (!est.requires_confirmation) {
+      // 單次呼叫（direct）免二次確認，直接進入 SSE 生成回答
+      await onConfirmPdfRun(est);
+    } else {
+      // 多分塊 Map-Reduce 依硬性規範 #23 必須經預估卡確認後方可執行
+      showPdfPanel.value = true;
+    }
+  } catch (err: any) {
+    isEstimating.value = false;
+    currentEstimate.value = null;
+    if (err instanceof AttachmentApiError) {
+      setConvError(targetConvId, err.friendlyMessage);
+      estimateError.value = err.payload;
+      showPdfPanel.value = true;
+    } else {
+      setConvError(targetConvId, err?.message || 'PDF 預估失敗');
+    }
+  }
+}
+
 async function sendMessage() {
   const text = inputText.value.trim();
-  if (!text || isStreaming.value) return;
+  if (isStreaming.value || isEstimating.value) return;
+  if (composerAttachment.value) {
+    await sendWithComposerAttachment(composerAttachment.value, text);
+    return;
+  }
+  if (!text) return;
 
   if (!activeConvId.value) {
     await createNewConversation();
@@ -1212,6 +1446,7 @@ function stopGeneration() {
 }
 
 onUnmounted(() => {
+  cancelComposerUpload();
   for (const sess of Object.values(streamSessions.value)) {
     if (sess.flushTimer) {
       clearTimeout(sess.flushTimer);
@@ -1253,7 +1488,21 @@ onMounted(() => {
     />
 
     <!-- 右側對話區域 -->
-    <section class="chat-main">
+    <section
+      class="chat-main"
+      @dragenter="onChatDragEnter"
+      @dragover="onChatDragOver"
+      @dragleave="onChatDragLeave"
+      @drop="onChatDrop"
+    >
+      <!-- 全域拖放上傳 PDF 遮罩 -->
+      <div v-if="isChatDragOver" class="chat-drop-overlay" data-testid="chat-drop-overlay">
+        <div class="chat-drop-box">
+          <Upload :size="28" />
+          <strong>放開滑鼠即可上傳 PDF 至目前對話</strong>
+          <span>支援 20 MB／500 頁以內文字型 PDF</span>
+        </div>
+      </div>
       <!-- 頂部標題、模型、Key 與主題切換 -->
       <header class="chat-header">
         <div class="conv-heading">
@@ -1422,11 +1671,82 @@ onMounted(() => {
 
       <!-- 底部輸入列 -->
       <footer class="chat-input-area">
+        <input
+          ref="composerFileInputEl"
+          type="file"
+          accept=".pdf,application/pdf"
+          class="sr-only-input"
+          data-testid="composer-pdf-file-input"
+          @change="onComposerFileChange"
+        />
+
         <div class="input-wrapper">
+          <!-- 上傳中即時進度列 -->
+          <div
+            v-if="composerUploadState !== 'idle'"
+            class="composer-upload-bar"
+            data-testid="composer-upload-progress"
+            role="status"
+          >
+            <Loader2 :size="14" class="spin-icon" />
+            <span class="composer-upload-name">{{ composerUploadingFilename }}</span>
+            <span class="composer-upload-pct">
+              {{ composerUploadState === 'uploading' ? `上傳中 ${composerUploadProgress}%` : '解析抽取文字中…' }}
+            </span>
+            <button
+              type="button"
+              class="composer-cancel-upload-btn"
+              @click="cancelComposerUpload"
+            >
+              取消
+            </button>
+          </div>
+
+          <!-- 已夾帶 PDF 附件膠囊（可直接打字＋按 Enter 生成） -->
+          <div
+            v-else-if="composerAttachment"
+            :class="['composer-pdf-bar', { scanned: composerAttachment.analysis?.is_scanned_suspected }]"
+            data-testid="composer-pdf-pill"
+          >
+            <div class="composer-pdf-meta">
+              <Ban v-if="composerAttachment.analysis?.is_scanned_suspected" :size="15" class="scanned-icon" />
+              <FileText v-else :size="15" class="pdf-icon" />
+              <span class="composer-pdf-name">{{ composerAttachment.original_filename }}</span>
+              <span class="composer-pdf-stats">
+                {{ composerAttachment.analysis?.page_count ?? 0 }} 頁
+                <template v-if="composerAttachment.analysis?.is_scanned_suspected">
+                  · ⚠️ 疑似掃描檔（無文字，不支援 OCR）
+                </template>
+                <template v-else>
+                  · 已就緒，輸入問題或留空直接送出即可生成
+                </template>
+              </span>
+            </div>
+            <div class="composer-pdf-actions">
+              <button
+                type="button"
+                class="composer-more-btn"
+                data-testid="composer-open-workspace-btn"
+                @click="showPdfPanel = true"
+              >
+                7 項功能 / 預估
+              </button>
+              <button
+                type="button"
+                class="composer-detach-btn"
+                data-testid="composer-detach-pdf-btn"
+                title="從本次提問移除夾帶（仍保留於 PDF 工作區）"
+                @click="detachComposerAttachment"
+              >
+                <X :size="14" />
+              </button>
+            </div>
+          </div>
+
           <textarea
             ref="textareaEl"
             v-model="inputText"
-            placeholder="輸入訊息…"
+            :placeholder="composerAttachment ? '輸入針對這份 PDF 的指令（留空直接按發送＝自動產生摘要）…' : '輸入訊息，或拖曳 PDF 到此處上傳…'"
             rows="1"
             @keydown.enter.exact.prevent="sendMessage"
           ></textarea>
@@ -1435,14 +1755,25 @@ onMounted(() => {
             <div class="input-bar-left">
               <button
                 type="button"
+                class="quick-upload-btn"
+                data-testid="quick-upload-pdf-btn"
+                :disabled="isStreaming || isEstimating || composerUploadState !== 'idle'"
+                title="直接選擇 PDF 檔案上傳並夾帶到對話送出"
+                @click="triggerComposerFilePicker"
+              >
+                <Upload :size="14" />
+                <span>上傳 PDF</span>
+              </button>
+              <button
+                type="button"
                 :class="['pdf-toggle-btn', { active: showPdfPanel }]"
                 data-testid="toggle-pdf-panel-btn"
                 :disabled="isStreaming"
-                title="附加與分析 PDF 文件"
+                title="展開 PDF 快速功能選單、檔案管理與預估卡"
                 @click="togglePdfPanel"
               >
                 <Paperclip :size="15" />
-                <span>PDF</span>
+                <span>PDF 功能</span>
               </button>
               <span class="input-hint"><kbd>Enter</kbd> 發送　<kbd>Shift</kbd> + <kbd>Enter</kbd> 換行</span>
             </div>
@@ -1460,11 +1791,12 @@ onMounted(() => {
               v-else
               type="button"
               class="send-btn"
-              :disabled="!inputText.trim()"
-              title="發送"
+              :disabled="isEstimating || (!inputText.trim() && !(composerAttachment && !composerAttachment.analysis?.is_scanned_suspected))"
+              :title="isEstimating ? '正在預估費用…' : '發送'"
               @click="sendMessage"
             >
-              <ArrowUp :size="18" :stroke-width="2.6" />
+              <Loader2 v-if="isEstimating" :size="17" class="spin-icon" />
+              <ArrowUp v-else :size="18" :stroke-width="2.6" />
             </button>
           </div>
         </div>
@@ -2102,5 +2434,174 @@ onMounted(() => {
 .pdf-toggle-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.sr-only-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+.chat-drop-overlay {
+  position: absolute;
+  inset: 12px;
+  z-index: 30;
+  border-radius: 20px;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(6px);
+  border: 2px dashed var(--t-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.chat-drop-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 32px;
+  border-radius: 16px;
+  background: var(--t-surface);
+  color: var(--t-text);
+  box-shadow: var(--t-shadow-pop);
+}
+
+.chat-drop-box span {
+  font-size: 0.8rem;
+  color: var(--t-text-muted);
+}
+
+.quick-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--t-border-accent);
+  background: var(--t-primary-soft);
+  color: var(--t-primary-text);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.2s;
+}
+
+.quick-upload-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px -4px var(--t-primary-shadow);
+}
+
+.quick-upload-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.composer-upload-bar,
+.composer-pdf-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 11px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  background: var(--t-surface-2);
+  border: 1px solid var(--t-border-strong);
+  font-size: 0.8rem;
+}
+
+.composer-pdf-bar.scanned {
+  background: var(--t-warn-bg);
+  border-color: var(--t-warn-border);
+  color: var(--t-warn-fg);
+}
+
+.composer-pdf-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.composer-pdf-name,
+.composer-upload-name {
+  font-weight: 600;
+  color: var(--t-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-pdf-stats,
+.composer-upload-pct {
+  font-size: 0.74rem;
+  color: var(--t-text-muted);
+  white-space: nowrap;
+}
+
+.composer-pdf-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.composer-more-btn,
+.composer-cancel-upload-btn {
+  padding: 3px 9px;
+  border-radius: 9999px;
+  border: 1px solid var(--t-border-strong);
+  background: var(--t-surface);
+  color: var(--t-primary-text);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.composer-detach-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--t-text-muted);
+  cursor: pointer;
+}
+
+.composer-detach-btn:hover {
+  background: var(--t-hover-fill);
+  color: var(--t-text);
+}
+
+.pdf-icon {
+  color: var(--t-primary);
+  flex-shrink: 0;
+}
+
+.scanned-icon {
+  color: var(--t-warn-fg);
+  flex-shrink: 0;
+}
+
+.spin-icon {
+  animation: spinAnim 0.9s linear infinite;
+}
+
+@keyframes spinAnim {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 </style>
