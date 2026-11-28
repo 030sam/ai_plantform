@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, nextTick } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import {
   KeyRound,
   ArrowUp,
@@ -23,7 +23,6 @@ import ConversationSidebar, { SidebarConversationItem } from '../components/Conv
 import PdfUploadZone from '../components/pdf/PdfUploadZone.vue';
 import PdfQuickActions from '../components/pdf/PdfQuickActions.vue';
 import PdfEstimateCard from '../components/pdf/PdfEstimateCard.vue';
-import { useThrottledStream } from '../composables/useThrottledStream';
 import {
   fetchSSE,
   fetchPdfRunSSE,
@@ -51,10 +50,194 @@ interface APIKeyItem {
   base_url?: string | null;
 }
 
+interface ConvStreamSession {
+  convId: number;
+  isStreaming: boolean;
+  isPdfRunning: boolean;
+  modelName: string;
+  abortController: AbortController;
+  pendingUserMsg: ChatMessage | null;
+  displayedText: string;
+  pendingBuffer: string;
+  flushTimer: ReturnType<typeof setTimeout> | null;
+  pdfProgress: PdfStreamingProgress | null;
+  lastProgressSnapshot: Record<string, any> | null;
+  receivedMeta: SSEMetaData | null;
+  receivedUsage: SSEUsageData | null;
+  streamErrorPayload: StructuredErrorPayload | null;
+}
+
+const STREAM_THROTTLE_MS = 50;
+
 const conversations = ref<ConversationItem[]>([]);
 const activeConvId = ref<number | null>(null);
 const activeConvTitle = ref('新對話');
-const messages = ref<ChatMessage[]>([]);
+const messagesByConv = ref<Record<number, ChatMessage[]>>({});
+const streamSessions = ref<Record<number, ConvStreamSession>>({});
+const convErrorBanners = ref<Record<number, string>>({});
+const convWarningBanners = ref<Record<number, string>>({});
+const globalErrorBanner = ref('');
+const fetchSeqByConv: Record<number, number> = {};
+
+const messages = computed(() =>
+  activeConvId.value !== null ? (messagesByConv.value[activeConvId.value] ?? []) : []
+);
+const activeStream = computed<ConvStreamSession | null>(() =>
+  activeConvId.value !== null ? (streamSessions.value[activeConvId.value] ?? null) : null
+);
+const isStreaming = computed(() => Boolean(activeStream.value?.isStreaming));
+const isPdfRunning = computed(() => Boolean(activeStream.value?.isPdfRunning));
+const displayedText = computed(() => activeStream.value?.displayedText ?? '');
+const pdfStreamingProgress = computed(() => activeStream.value?.pdfProgress ?? null);
+const errorBanner = computed(() =>
+  activeConvId.value !== null
+    ? (convErrorBanners.value[activeConvId.value] || globalErrorBanner.value)
+    : globalErrorBanner.value
+);
+const warningBanner = computed(() =>
+  activeConvId.value !== null ? (convWarningBanners.value[activeConvId.value] || '') : ''
+);
+const streamingConvIds = computed(() =>
+  Object.values(streamSessions.value)
+    .filter(s => s.isStreaming)
+    .map(s => s.convId)
+);
+
+function setConvError(convId: number | null, msg: string) {
+  if (convId === null) {
+    globalErrorBanner.value = msg;
+    return;
+  }
+  if (!msg) {
+    const { [convId]: _, ...rest } = convErrorBanners.value;
+    convErrorBanners.value = rest;
+  } else {
+    convErrorBanners.value = { ...convErrorBanners.value, [convId]: msg };
+  }
+}
+
+function setConvWarning(convId: number | null, msg: string) {
+  if (convId === null) return;
+  if (!msg) {
+    const { [convId]: _, ...rest } = convWarningBanners.value;
+    convWarningBanners.value = rest;
+  } else {
+    convWarningBanners.value = { ...convWarningBanners.value, [convId]: msg };
+  }
+}
+
+function clearActiveError() {
+  globalErrorBanner.value = '';
+  if (activeConvId.value !== null) {
+    setConvError(activeConvId.value, '');
+  }
+}
+
+function clearActiveWarning() {
+  if (activeConvId.value !== null) {
+    setConvWarning(activeConvId.value, '');
+  }
+}
+
+function appendConvMessage(convId: number, msg: ChatMessage) {
+  const prev = messagesByConv.value[convId] ?? [];
+  messagesByConv.value = {
+    ...messagesByConv.value,
+    [convId]: [...prev, msg],
+  };
+}
+
+function startStreamSession(
+  convId: number,
+  options: {
+    modelName: string;
+    isPdfRunning: boolean;
+    pendingUserMsg: ChatMessage;
+    pdfProgress?: PdfStreamingProgress | null;
+    lastProgressSnapshot?: Record<string, any> | null;
+  }
+): ConvStreamSession {
+  const prev = streamSessions.value[convId];
+  if (prev?.flushTimer) {
+    clearTimeout(prev.flushTimer);
+  }
+  const session: ConvStreamSession = {
+    convId,
+    isStreaming: true,
+    isPdfRunning: options.isPdfRunning,
+    modelName: options.modelName,
+    abortController: new AbortController(),
+    pendingUserMsg: options.pendingUserMsg,
+    displayedText: '',
+    pendingBuffer: '',
+    flushTimer: null,
+    pdfProgress: options.pdfProgress ?? null,
+    lastProgressSnapshot: options.lastProgressSnapshot ?? null,
+    receivedMeta: null,
+    receivedUsage: null,
+    streamErrorPayload: null,
+  };
+  streamSessions.value = { ...streamSessions.value, [convId]: session };
+  return streamSessions.value[convId];
+}
+
+function appendChunkToSession(convId: number, chunk: string) {
+  const sess = streamSessions.value[convId];
+  if (!sess || !sess.isStreaming) return;
+  sess.pendingBuffer += chunk;
+  if (!sess.flushTimer) {
+    sess.flushTimer = setTimeout(() => {
+      const cur = streamSessions.value[convId];
+      if (!cur) return;
+      if (cur.pendingBuffer) {
+        cur.displayedText += cur.pendingBuffer;
+        cur.pendingBuffer = '';
+      }
+      cur.flushTimer = null;
+    }, STREAM_THROTTLE_MS);
+  }
+}
+
+function flushStreamSession(convId: number): string {
+  const sess = streamSessions.value[convId];
+  if (!sess) return '';
+  if (sess.flushTimer) {
+    clearTimeout(sess.flushTimer);
+    sess.flushTimer = null;
+  }
+  if (sess.pendingBuffer) {
+    sess.displayedText += sess.pendingBuffer;
+    sess.pendingBuffer = '';
+  }
+  return sess.displayedText;
+}
+
+function finishStreamSession(convId: number): string {
+  const finalText = flushStreamSession(convId);
+  const sess = streamSessions.value[convId];
+  if (sess) {
+    sess.isStreaming = false;
+    sess.isPdfRunning = false;
+    sess.pdfProgress = null;
+  }
+  return finalText;
+}
+
+function removeStreamSession(convId: number) {
+  const sess = streamSessions.value[convId];
+  if (sess) {
+    if (sess.flushTimer) {
+      clearTimeout(sess.flushTimer);
+    }
+    try {
+      sess.abortController.abort();
+    } catch {
+      // ignore
+    }
+    const { [convId]: _, ...rest } = streamSessions.value;
+    streamSessions.value = rest;
+  }
+}
 
 const keys = ref<APIKeyItem[]>([]);
 const selectedKeyId = ref<number | null>(null);
@@ -139,12 +322,6 @@ function onModelQuickSelect(newModelId: string, newBaseUrl?: string) {
 }
 
 const inputText = ref('');
-const isStreaming = ref(false);
-const errorBanner = ref('');
-const warningBanner = ref('');
-let abortController: AbortController | null = null;
-
-const { displayedText, appendChunk, flush, reset } = useThrottledStream(50);
 const messagesContainer = ref<HTMLElement | null>(null);
 
 // ---- 第二階段 PDF 分析與快速功能狀態 ----
@@ -162,8 +339,6 @@ const quickActionsError = ref<string | null>(null);
 const estimatesByAction = ref<Record<string, { calls?: number; disabledReason?: string }>>({});
 const lastEstimateDocTokens = ref<number | null>(null);
 const isLongDocForQa = ref(false);
-const isPdfRunning = ref(false);
-const pdfStreamingProgress = ref<PdfStreamingProgress | null>(null);
 
 const selectedKeyObj = computed(() => keys.value.find(k => k.id === selectedKeyId.value) ?? null);
 const effectiveKeyObj = computed(() => {
@@ -395,6 +570,7 @@ function normalizeSseErrorPayload(
 }
 
 function syncReloadedAssistantPdfState(
+  targetConvId: number,
   meta: SSEMetaData | null,
   status: 'completed' | 'aborted' | 'failed',
   partialText: string,
@@ -402,18 +578,19 @@ function syncReloadedAssistantPdfState(
   progressSnapshot: Record<string, any>,
   errorPayload: StructuredErrorPayload | null
 ) {
+  const convMsgs = [...(messagesByConv.value[targetConvId] ?? [])];
   const targetIdx = meta?.assistant_message_id
-    ? messages.value.findIndex(m => m.id === meta.assistant_message_id)
+    ? convMsgs.findIndex(m => m.id === meta.assistant_message_id)
     : (() => {
-        for (let i = messages.value.length - 1; i >= 0; i--) {
-          if (messages.value[i].role === 'assistant') return i;
+        for (let i = convMsgs.length - 1; i >= 0; i--) {
+          if (convMsgs[i].role === 'assistant') return i;
         }
         return -1;
       })();
 
   if (targetIdx >= 0) {
-    const existing = messages.value[targetIdx];
-    messages.value[targetIdx] = {
+    const existing = convMsgs[targetIdx];
+    convMsgs[targetIdx] = {
       ...existing,
       status: status === 'aborted' || status === 'failed' ? status : existing.status,
       usage: existing.usage ?? (usage || (status === 'aborted' ? { input_tokens: 0, output_tokens: 0, is_estimated: true } : undefined)),
@@ -423,17 +600,18 @@ function syncReloadedAssistantPdfState(
         ...(errorPayload && !existing.metadata?.error ? { error: errorPayload } : {}),
       },
     };
+    messagesByConv.value = { ...messagesByConv.value, [targetConvId]: convMsgs };
     return;
   }
 
   if (status === 'aborted' || status === 'failed' || partialText) {
-    messages.value.push({
+    convMsgs.push({
       id: meta?.assistant_message_id ?? Date.now() + 1,
-      conversation_id: activeConvId.value!,
+      conversation_id: targetConvId,
       role: 'assistant',
       status,
       content_blocks: partialText ? [{ type: 'text', text: partialText }] : [],
-      model: selectedModel.value,
+      model: streamSessions.value[targetConvId]?.modelName || selectedModel.value,
       usage: usage || (status === 'aborted' ? { input_tokens: 0, output_tokens: 0, is_estimated: true } : undefined),
       metadata: {
         pdf_progress: progressSnapshot,
@@ -441,6 +619,7 @@ function syncReloadedAssistantPdfState(
       },
       created_at: new Date().toISOString(),
     });
+    messagesByConv.value = { ...messagesByConv.value, [targetConvId]: convMsgs };
   }
 }
 
@@ -451,7 +630,11 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
 
   if (!activeConvId.value) {
     await createNewConversation();
+    if (!activeConvId.value) return;
   }
+  const targetConvId = activeConvId.value;
+  if (streamSessions.value[targetConvId]?.isStreaming) return;
+
   const { effectiveApiKeyId, trimmedCustomBaseUrl } = getRequestKeyContext();
   if (!effectiveApiKeyId && !trimmedCustomBaseUrl) {
     estimateError.value = {
@@ -470,13 +653,11 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
     return;
   }
 
-  errorBanner.value = '';
-  warningBanner.value = '';
+  const runModel = selectedModel.value;
+  setConvError(targetConvId, '');
+  setConvWarning(targetConvId, '');
   estimateError.value = null;
   quickActionsError.value = null;
-  isStreaming.value = true;
-  isPdfRunning.value = true;
-  reset();
 
   const initialPhase = estimate.strategy === 'direct' ? 'direct' : 'map';
   let completedMapCount = 0;
@@ -489,22 +670,10 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
     strategy: estimate.strategy,
   };
 
-  pdfStreamingProgress.value = {
-    strategy: estimate.strategy,
-    actionId: estimate.action_id,
-    actionLabel: selectedAction.value?.label ?? estimate.action_id,
-    phase: initialPhase,
-    index: 1,
-    total: estimate.chunk_count || 1,
-    status: 'start',
-    completedMapCount: 0,
-    chunkCount: estimate.chunk_count || 1,
-  };
-
   const tempUserId = Date.now();
   const tempUserMsg: ChatMessage = {
     id: tempUserId,
-    conversation_id: activeConvId.value!,
+    conversation_id: targetConvId,
     role: 'user',
     status: 'completed',
     content_blocks: [
@@ -519,11 +688,31 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
     ],
     created_at: new Date().toISOString(),
   };
-  messages.value.push(tempUserMsg);
-  showPdfPanel.value = false;
-  scrollToBottom();
 
-  abortController = new AbortController();
+  const session = startStreamSession(targetConvId, {
+    modelName: runModel,
+    isPdfRunning: true,
+    pendingUserMsg: tempUserMsg,
+    pdfProgress: {
+      strategy: estimate.strategy,
+      actionId: estimate.action_id,
+      actionLabel: selectedAction.value?.label ?? estimate.action_id,
+      phase: initialPhase,
+      index: 1,
+      total: estimate.chunk_count || 1,
+      status: 'start',
+      completedMapCount: 0,
+      chunkCount: estimate.chunk_count || 1,
+    },
+    lastProgressSnapshot,
+  });
+
+  appendConvMessage(targetConvId, tempUserMsg);
+  if (activeConvId.value === targetConvId) {
+    showPdfPanel.value = false;
+    scrollToBottom();
+  }
+
   let receivedMeta: SSEMetaData | null = null;
   let receivedUsage: SSEUsageData | null = null;
   let streamErrorPayload: StructuredErrorPayload | null = null;
@@ -531,11 +720,11 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
 
   try {
     await fetchPdfRunSSE(
-      activeConvId.value!,
+      targetConvId,
       {
         attachment_id: att.id,
         api_key_id: effectiveApiKeyId,
-        model: selectedModel.value,
+        model: runModel,
         base_url: trimmedCustomBaseUrl || undefined,
         action_id: estimate.action_id,
         params: selectedActionParams.value,
@@ -544,25 +733,27 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
       {
         onMeta: (metaData) => {
           receivedMeta = metaData;
-          if (pdfStreamingProgress.value) {
-            pdfStreamingProgress.value = {
-              ...pdfStreamingProgress.value,
-              strategy: metaData.strategy ?? pdfStreamingProgress.value.strategy,
-              chunkCount: metaData.chunk_count ?? pdfStreamingProgress.value.chunkCount,
+          session.receivedMeta = metaData;
+          if (session.pdfProgress) {
+            session.pdfProgress = {
+              ...session.pdfProgress,
+              strategy: metaData.strategy ?? session.pdfProgress.strategy,
+              chunkCount: metaData.chunk_count ?? session.pdfProgress.chunkCount,
             };
           }
           lastProgressSnapshot.strategy = metaData.strategy ?? lastProgressSnapshot.strategy;
           lastProgressSnapshot.chunk_count = metaData.chunk_count ?? lastProgressSnapshot.chunk_count;
+          session.lastProgressSnapshot = lastProgressSnapshot;
         },
         onWarning: (warnData) => {
-          warningBanner.value = warnData?.message || `[${warnData?.code || 'WARNING'}] 額度警示`;
+          setConvWarning(targetConvId, warnData?.message || `[${warnData?.code || 'WARNING'}] 額度警示`);
         },
         onProgress: (prog) => {
           if (prog.phase === 'map' && prog.status === 'done') {
             completedMapCount = Math.max(completedMapCount, prog.index || 0);
           }
-          pdfStreamingProgress.value = {
-            ...pdfStreamingProgress.value,
+          session.pdfProgress = {
+            ...(session.pdfProgress || {}),
             phase: prog.phase,
             index: prog.index,
             total: prog.total,
@@ -578,14 +769,20 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
             total: prog.total,
             completed_chunks: completedMapCount,
           };
-          scrollToBottom();
+          session.lastProgressSnapshot = lastProgressSnapshot;
+          if (activeConvId.value === targetConvId) {
+            scrollToBottom();
+          }
         },
         onDelta: (data) => {
-          appendChunk(data.text);
-          scrollToBottom();
+          appendChunkToSession(targetConvId, data.text);
+          if (activeConvId.value === targetConvId) {
+            scrollToBottom();
+          }
         },
         onUsage: (usageData) => {
           receivedUsage = usageData;
+          session.receivedUsage = usageData;
         },
         onError: (errData) => {
           streamErrorPayload = normalizeSseErrorPayload(
@@ -593,20 +790,17 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
             lastProgressSnapshot.phase,
             lastProgressSnapshot.index
           );
+          session.streamErrorPayload = streamErrorPayload;
           const upstream = streamErrorPayload.upstream_message
             ? `：${streamErrorPayload.upstream_message}`
             : '';
-          errorBanner.value = `[${streamErrorPayload.code}] ${streamErrorPayload.message || 'PDF 分析失敗'}${upstream}`;
+          setConvError(targetConvId, `[${streamErrorPayload.code}] ${streamErrorPayload.message || 'PDF 分析失敗'}${upstream}`);
         },
         onDone: async (doneData) => {
           doneHandled = true;
-          flush();
-          const finalText = displayedText.value;
-          isStreaming.value = false;
-          isPdfRunning.value = false;
-          pdfStreamingProgress.value = null;
+          const finalText = finishStreamSession(targetConvId);
           await loadConversations();
-          await selectConversation(activeConvId.value!);
+          await reloadConversationMessages(targetConvId);
           const finalStatus =
             doneData?.status === 'failed' || streamErrorPayload
               ? 'failed'
@@ -614,6 +808,7 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
                 ? 'aborted'
                 : 'completed';
           syncReloadedAssistantPdfState(
+            targetConvId,
             receivedMeta,
             finalStatus,
             finalText,
@@ -623,17 +818,14 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
           );
         },
       },
-      abortController.signal
+      session.abortController.signal
     );
 
     if (!doneHandled) {
-      flush();
-      const finalText = displayedText.value;
-      isStreaming.value = false;
-      isPdfRunning.value = false;
-      pdfStreamingProgress.value = null;
-      await selectConversation(activeConvId.value!);
+      const finalText = finishStreamSession(targetConvId);
+      await reloadConversationMessages(targetConvId);
       syncReloadedAssistantPdfState(
+        targetConvId,
         receivedMeta,
         streamErrorPayload ? 'failed' : 'completed',
         finalText,
@@ -643,15 +835,12 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
       );
     }
   } catch (err: any) {
-    flush();
-    const partialText = displayedText.value;
-    isStreaming.value = false;
-    isPdfRunning.value = false;
-    pdfStreamingProgress.value = null;
+    const partialText = finishStreamSession(targetConvId);
 
     if (err?.name === 'AbortError') {
-      await selectConversation(activeConvId.value!);
+      await reloadConversationMessages(targetConvId);
       syncReloadedAssistantPdfState(
+        targetConvId,
         receivedMeta,
         'aborted',
         partialText,
@@ -661,32 +850,38 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
       );
     } else if (!receivedMeta) {
       // SSE 尚未建立即被後端 JSON 拒絕（例如 403 QUOTA_HARD_LIMIT / PRICE_UNKNOWN / 409 ESTIMATE_STALE）
-      messages.value = messages.value.filter(m => m.id !== tempUserId);
+      messagesByConv.value = {
+        ...messagesByConv.value,
+        [targetConvId]: (messagesByConv.value[targetConvId] ?? []).filter(m => m.id !== tempUserId),
+      };
       const structured = err?.errorDetail
         ? normalizeSseErrorPayload({ error: err.errorDetail })
         : parseApiErrorResponse(err?.status || 500, { detail: err?.message });
-      estimateError.value = structured;
-      if (structured.code === 'ESTIMATE_STALE' || structured.code === 'ESTIMATE_NOT_CONFIRMED') {
-        estimateStale.value = true;
+      setConvError(targetConvId, err?.message || 'PDF 分析請求被拒絕');
+      if (activeConvId.value === targetConvId) {
+        estimateError.value = structured;
+        if (structured.code === 'ESTIMATE_STALE' || structured.code === 'ESTIMATE_NOT_CONFIRMED') {
+          estimateStale.value = true;
+        }
+        if (structured.code === 'ACTION_DOC_TOO_LONG' && estimate.action_id === 'qa') {
+          isLongDocForQa.value = true;
+          estimatesByAction.value = {
+            ...estimatesByAction.value,
+            qa: { disabledReason: '文件過長，目前只支援短文件問答' },
+          };
+        }
+        showPdfPanel.value = true;
       }
-      if (structured.code === 'ACTION_DOC_TOO_LONG' && estimate.action_id === 'qa') {
-        isLongDocForQa.value = true;
-        estimatesByAction.value = {
-          ...estimatesByAction.value,
-          qa: { disabledReason: '文件過長，目前只支援短文件問答' },
-        };
-      }
-      errorBanner.value = err?.message || 'PDF 分析請求被拒絕';
-      showPdfPanel.value = true;
     } else {
       const structured = normalizeSseErrorPayload(
         { error: err?.errorDetail || { code: err?.errorCode || 'NETWORK_ERROR', message: err?.message } },
         lastProgressSnapshot.phase,
         lastProgressSnapshot.index
       );
-      errorBanner.value = err?.message || '連線錯誤';
-      await selectConversation(activeConvId.value!);
+      setConvError(targetConvId, err?.message || '連線錯誤');
+      await reloadConversationMessages(targetConvId);
       syncReloadedAssistantPdfState(
+        targetConvId,
         receivedMeta,
         'failed',
         partialText,
@@ -696,7 +891,10 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
       );
     }
   } finally {
-    abortController = null;
+    if (streamSessions.value[targetConvId] === session) {
+      const { [targetConvId]: _, ...rest } = streamSessions.value;
+      streamSessions.value = rest;
+    }
   }
 }
 
@@ -761,6 +959,43 @@ async function loadKeys() {
   }
 }
 
+async function reloadConversationMessages(targetId: number) {
+  const mySeq = (fetchSeqByConv[targetId] = (fetchSeqByConv[targetId] || 0) + 1);
+  try {
+    const res = await fetch(`/api/conversations/${targetId}/messages`);
+    if (!res.ok) return;
+    const fetched: ChatMessage[] = await res.json();
+    if (mySeq !== fetchSeqByConv[targetId]) return;
+
+    const sess = streamSessions.value[targetId];
+    let normalized = fetched;
+    if (sess?.isStreaming) {
+      const placeholderId = sess.receivedMeta?.assistant_message_id ?? null;
+      if (placeholderId !== null) {
+        normalized = normalized.filter(m => m.id !== placeholderId);
+      }
+      const metaUserId = sess.receivedMeta?.user_message_id ?? null;
+      if (
+        sess.pendingUserMsg &&
+        (metaUserId === null || !normalized.some(m => m.id === metaUserId)) &&
+        !normalized.some(m => m.id === sess.pendingUserMsg!.id)
+      ) {
+        normalized = [...normalized, sess.pendingUserMsg];
+      }
+    }
+
+    messagesByConv.value = {
+      ...messagesByConv.value,
+      [targetId]: normalized,
+    };
+    if (activeConvId.value === targetId) {
+      scrollToBottom();
+    }
+  } catch (err) {
+    console.error('載入訊息失敗:', err);
+  }
+}
+
 async function createNewConversation() {
   try {
     const res = await fetch('/api/conversations', {
@@ -769,9 +1004,22 @@ async function createNewConversation() {
       body: JSON.stringify({ title: '新對話' }),
     });
     if (res.ok) {
-      const newConv = await res.json();
+      const newConv: ConversationItem = await res.json();
+      messagesByConv.value = { ...messagesByConv.value, [newConv.id]: [] };
+      activeConvId.value = newConv.id;
+      activeConvTitle.value = newConv.title || '新對話';
+      globalErrorBanner.value = '';
+      showPdfPanel.value = false;
+      resetPdfFlowState(true);
+      conversations.value = [
+        newConv,
+        ...conversations.value.filter(c => c.id !== newConv.id),
+      ];
       await loadConversations();
-      selectConversation(newConv.id);
+      if (!conversations.value.some(c => c.id === newConv.id)) {
+        conversations.value = [newConv, ...conversations.value];
+      }
+      await reloadConversationMessages(newConv.id);
     }
   } catch (err) {
     console.error('建立對話失敗:', err);
@@ -822,6 +1070,11 @@ async function deleteConversation(id: number) {
       method: 'DELETE',
     });
     if (res.ok || res.status === 204) {
+      removeStreamSession(id);
+      const { [id]: _m, ...restMsgs } = messagesByConv.value;
+      messagesByConv.value = restMsgs;
+      setConvError(id, '');
+      setConvWarning(id, '');
       conversations.value = conversations.value.filter(c => c.id !== id);
       if (activeConvId.value === id) {
         if (conversations.value.length > 0) {
@@ -829,7 +1082,6 @@ async function deleteConversation(id: number) {
         } else {
           activeConvId.value = null;
           activeConvTitle.value = '新對話';
-          messages.value = [];
         }
       }
     }
@@ -841,21 +1093,18 @@ async function deleteConversation(id: number) {
 async function selectConversation(id: number) {
   const isSwitching = activeConvId.value !== id;
   activeConvId.value = id;
+  globalErrorBanner.value = '';
   const found = conversations.value.find(c => c.id === id);
-  activeConvTitle.value = found ? found.title : '對話';
+  if (found) {
+    activeConvTitle.value = found.title;
+  } else if (isSwitching) {
+    activeConvTitle.value = '對話';
+  }
   if (isSwitching) {
+    showPdfPanel.value = false;
     resetPdfFlowState(true);
   }
-
-  try {
-    const res = await fetch(`/api/conversations/${id}/messages`);
-    if (res.ok) {
-      messages.value = await res.json();
-      scrollToBottom();
-    }
-  } catch (err) {
-    console.error('載入訊息失敗:', err);
-  }
+  await reloadConversationMessages(id);
 }
 
 async function sendMessage() {
@@ -864,86 +1113,112 @@ async function sendMessage() {
 
   if (!activeConvId.value) {
     await createNewConversation();
+    if (!activeConvId.value) return;
   }
+  const targetConvId = activeConvId.value;
+  if (streamSessions.value[targetConvId]?.isStreaming) return;
+
   if (!selectedKeyId.value && !customBaseUrl.value.trim()) {
-    errorBanner.value = '請先在上方選擇可用的 API Key，或於右下角「自架 API」設定自架端點位置';
+    setConvError(targetConvId, '請先在上方選擇可用的 API Key，或於右下角「自架 API」設定自架端點位置');
     return;
   }
 
-  errorBanner.value = '';
-  warningBanner.value = '';
+  const sendModel = selectedModel.value;
+  setConvError(targetConvId, '');
+  setConvWarning(targetConvId, '');
+  globalErrorBanner.value = '';
   inputText.value = '';
-  isStreaming.value = true;
-  reset();
 
-  // 樂觀加入使用者訊息
+  // 樂觀加入使用者訊息到發問所屬對話
   const tempUserMsg: ChatMessage = {
     id: Date.now(),
-    conversation_id: activeConvId.value!,
+    conversation_id: targetConvId,
     role: 'user',
     status: 'completed',
     content_blocks: [{ type: 'text', text }],
     created_at: new Date().toISOString(),
   };
-  messages.value.push(tempUserMsg);
-  scrollToBottom();
+  const session = startStreamSession(targetConvId, {
+    modelName: sendModel,
+    isPdfRunning: false,
+    pendingUserMsg: tempUserMsg,
+  });
 
-  abortController = new AbortController();
+  appendConvMessage(targetConvId, tempUserMsg);
+  if (activeConvId.value === targetConvId) {
+    scrollToBottom();
+  }
 
   try {
     const { trimmedCustomBaseUrl, effectiveApiKeyId } = getRequestKeyContext();
 
     await fetchSSE(
-      `/api/conversations/${activeConvId.value}/chat`,
+      `/api/conversations/${targetConvId}/chat`,
       {
         content_blocks: [{ type: 'text', text }],
         api_key_id: effectiveApiKeyId,
-        model: selectedModel.value,
+        model: sendModel,
         base_url: trimmedCustomBaseUrl || undefined,
       },
       {
+        onMeta: (metaData) => {
+          session.receivedMeta = metaData;
+        },
         onDelta: (data) => {
-          appendChunk(data.text);
-          scrollToBottom();
+          appendChunkToSession(targetConvId, data.text);
+          if (activeConvId.value === targetConvId) {
+            scrollToBottom();
+          }
         },
         onWarning: (warnData) => {
-          warningBanner.value = warnData?.message || `[${warnData?.code || 'WARNING'}] 額度警示`;
+          setConvWarning(targetConvId, warnData?.message || `[${warnData?.code || 'WARNING'}] 額度警示`);
         },
         onError: (errData) => {
           const err = errData?.error;
           const upstream = err?.upstream_message ? `：${err.upstream_message}` : '';
-          errorBanner.value = `[${err?.code || 'ERROR'}] ${err?.message || '發生錯誤'}${upstream}`;
+          setConvError(targetConvId, `[${err?.code || 'ERROR'}] ${err?.message || '發生錯誤'}${upstream}`);
         },
         onDone: async () => {
-          flush();
-          isStreaming.value = false;
-          // 重新載入最新狀態與標題
+          finishStreamSession(targetConvId);
+          // 重新載入清單與該對話專屬訊息（絕不誤寫入目前切換中的其他對話）
           await loadConversations();
-          await selectConversation(activeConvId.value!);
+          await reloadConversationMessages(targetConvId);
         },
       },
-      abortController.signal
+      session.abortController.signal
     );
   } catch (err: any) {
     if (err.name === 'AbortError') {
       console.log('使用者手動中止生成');
     } else {
-      errorBanner.value = err.message || '連線錯誤';
+      setConvError(targetConvId, err.message || '連線錯誤');
     }
-    flush();
-    isStreaming.value = false;
-    await selectConversation(activeConvId.value!);
+    finishStreamSession(targetConvId);
+    await reloadConversationMessages(targetConvId);
   } finally {
-    abortController = null;
+    if (streamSessions.value[targetConvId] === session) {
+      const { [targetConvId]: _, ...rest } = streamSessions.value;
+      streamSessions.value = rest;
+    }
   }
 }
 
 function stopGeneration() {
-  if (abortController) {
-    abortController.abort();
-    abortController = null;
+  if (activeConvId.value === null) return;
+  const sess = streamSessions.value[activeConvId.value];
+  if (sess) {
+    sess.abortController.abort();
   }
 }
+
+onUnmounted(() => {
+  for (const sess of Object.values(streamSessions.value)) {
+    if (sess.flushTimer) {
+      clearTimeout(sess.flushTimer);
+      sess.flushTimer = null;
+    }
+  }
+});
 
 onMounted(() => {
   try {
@@ -969,6 +1244,7 @@ onMounted(() => {
     <ConversationSidebar
       :conversations="conversations"
       :active-conv-id="activeConvId"
+      :streaming-conv-ids="streamingConvIds"
       @select="selectConversation"
       @create="createNewConversation"
       @rename="renameConversation"
@@ -1029,7 +1305,7 @@ onMounted(() => {
       <div v-if="errorBanner" class="error-banner" role="alert">
         <CircleAlert :size="16" />
         <span>{{ errorBanner }}</span>
-        <button class="banner-close" type="button" title="關閉" @click="errorBanner = ''">
+        <button class="banner-close" type="button" title="關閉" @click="clearActiveError">
           <X :size="15" />
         </button>
       </div>
@@ -1038,7 +1314,7 @@ onMounted(() => {
       <div v-if="warningBanner" class="warning-banner" role="status">
         <CircleAlert :size="16" />
         <span>{{ warningBanner }}</span>
-        <button class="banner-close" type="button" title="關閉" @click="warningBanner = ''">
+        <button class="banner-close" type="button" title="關閉" @click="clearActiveWarning">
           <X :size="15" />
         </button>
       </div>
@@ -1077,7 +1353,7 @@ onMounted(() => {
           <StreamingMessage
             v-if="isStreaming"
             :text="displayedText"
-            :model-name="selectedModel"
+            :model-name="activeStream?.modelName || selectedModel"
             :pdf-progress="isPdfRunning ? pdfStreamingProgress : null"
           />
         </div>

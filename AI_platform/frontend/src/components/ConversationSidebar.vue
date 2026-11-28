@@ -24,7 +24,10 @@ export interface SidebarConversationItem {
 const props = defineProps<{
   conversations: SidebarConversationItem[];
   activeConvId: number | null;
+  streamingConvIds?: number[];
 }>();
+
+const streamingSet = computed(() => new Set(props.streamingConvIds ?? []));
 
 const emit = defineEmits<{
   (e: 'select', id: number): void;
@@ -267,7 +270,10 @@ onUnmounted(() => {
 
             <div v-else class="conv-text-wrap">
               <span class="conv-title" :title="c.title">{{ c.title }}</span>
-              <span v-if="c.updated_at" class="conv-meta">
+              <span v-if="streamingSet.has(c.id)" class="conv-streaming-pill" title="正在背景生成回覆">
+                <span class="streaming-dot"></span>生成中
+              </span>
+              <span v-else-if="c.updated_at" class="conv-meta">
                 {{ formatRelativeTime(c.updated_at) }}
               </span>
             </div>
@@ -415,7 +421,10 @@ onUnmounted(() => {
 
             <div v-else class="conv-text-wrap">
               <span class="conv-title" :title="c.title">{{ c.title }}</span>
-              <span v-if="c.updated_at" class="conv-meta">
+              <span v-if="streamingSet.has(c.id)" class="conv-streaming-pill" title="正在背景生成回覆">
+                <span class="streaming-dot"></span>生成中
+              </span>
+              <span v-else-if="c.updated_at" class="conv-meta">
                 {{ formatRelativeTime(c.updated_at) }}
               </span>
             </div>
@@ -782,6 +791,30 @@ onUnmounted(() => {
   font-size: 0.7rem;
   color: var(--t-text-subtle, #64748b);
   line-height: 1.25;
+}
+
+.conv-streaming-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--t-stream, #38bdf8);
+  line-height: 1.25;
+}
+
+.streaming-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--t-stream, #38bdf8);
+  box-shadow: 0 0 6px var(--t-stream, #38bdf8);
+  animation: convPulse 1.1s infinite;
+}
+
+@keyframes convPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
 }
 
 .rename-inline {
