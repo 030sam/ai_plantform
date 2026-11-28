@@ -35,7 +35,7 @@
 
 | 檢查項目 | 執行指令 | 最新實測結果 | 備註 |
 |---|---|---|---|
-| **後端全量測試** | `..\.venv\Scripts\python.exe -m pytest --all-tests` | **101 passed in 20.97s** | 0 failed / 0 skipped；`conftest.py` 強制封鎖外網，只用 `_test` 資料庫 |
+| **後端全量測試** | `..\.venv\Scripts\python.exe -m pytest --all-tests` | **103 passed in 31.31s** | 0 failed / 0 skipped；新增 `test_backup_script.py` 驗證 `.bat` CRLF 與備份流程；`conftest.py` 強制封鎖外網 |
 | **前端型別檢查** | `.\node_modules\.bin\vue-tsc.cmd --noEmit` | **Exit code 0（通過）** | — |
 | **前端全量測試** | `npm.cmd run test:all` | **12 Test Files / 57 Tests passed in 31.17s** | 含 `ChatQuotaError.spec.ts`、`ChatMultiConvStream.spec.ts`、`ChatQuickUploadGenerate.spec.ts`、`ChatPdfFlow.spec.ts` 等 |
 

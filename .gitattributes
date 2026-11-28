@@ -1,2 +1,4 @@
 # 統一 JSON 參考資料檔換行字元為 LF，避免 Windows CRLF 造成整檔差異誤判
 *.json text eol=lf
+# Windows 批次檔必須維持 CRLF 換行，確保 cmd.exe 穩定解析
+*.bat text eol=crlf
