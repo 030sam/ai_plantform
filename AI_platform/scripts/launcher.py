@@ -65,8 +65,40 @@ def kill_proc_tree(pid: int):
     except Exception:
         pass
 
-def release_port(port: int):
-    """檢查指定連接埠是否被佔用，若是則自動終止該殘留程序以釋放通訊埠"""
+def get_process_command_line(pid: str) -> str:
+    """以 PowerShell 取得指定 PID 的完整命令列（取得失敗回傳空字串）"""
+    try:
+        res = subprocess.run(
+            [
+                "powershell", "-NoProfile", "-Command",
+                f"(Get-CimInstance Win32_Process -Filter \"ProcessId={int(pid)}\").CommandLine",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        return (res.stdout or "").strip()
+    except Exception:
+        return ""
+
+
+def is_own_project_process(cmdline: str) -> bool:
+    """判斷命令列是否屬於本專案的後端 / 前端程序（P-19）"""
+    if not cmdline:
+        return False
+    lowered = cmdline.lower()
+    return str(BASE_DIR).lower() in lowered or "app.main:app" in lowered
+
+
+def release_port(port: int) -> bool:
+    """
+    檢查指定連接埠是否被佔用（P-19）：
+    - 佔用者為本專案殘留的後端 / 前端程序：自動終止以釋放通訊埠
+    - 佔用者為其他程式：不強制關閉，印出 PID 與命令列後回傳 False，由使用者自行處理
+    回傳 True 表示連接埠可用。
+    """
     try:
         res = subprocess.run(
             f'netstat -ano | findstr ":{port} "',
@@ -74,17 +106,50 @@ def release_port(port: int):
             capture_output=True,
             text=True
         )
-        if res.stdout:
-            for line in res.stdout.strip().splitlines():
-                if "LISTENING" in line:
-                    parts = line.split()
-                    pid = parts[-1]
-                    if pid.isdigit() and int(pid) > 0 and int(pid) != os.getpid():
-                        print(f">> 偵測到連接埠 {port} 被殘留背景程序 (PID: {pid}) 佔用，正在自動釋放...")
-                        subprocess.run(f"taskkill /F /PID {pid}", shell=True, capture_output=True)
-                        time.sleep(0.5)
+    except Exception:
+        return True
+    if not res.stdout:
+        return True
+
+    port_ok = True
+    seen = set()
+    for line in res.stdout.strip().splitlines():
+        if "LISTENING" not in line:
+            continue
+        parts = line.split()
+        if len(parts) < 2 or not parts[1].endswith(f":{port}"):
+            continue
+        pid = parts[-1]
+        if not pid.isdigit() or int(pid) <= 0 or int(pid) == os.getpid() or pid in seen:
+            continue
+        seen.add(pid)
+        cmdline = get_process_command_line(pid)
+        if is_own_project_process(cmdline):
+            print(f">> 偵測到連接埠 {port} 被本專案殘留程序 (PID: {pid}) 佔用，正在自動釋放...")
+            print(f"   指令：taskkill /F /T /PID {pid}")
+            subprocess.run(["taskkill", "/F", "/T", "/PID", pid], capture_output=True)
+            time.sleep(0.5)
+        else:
+            port_ok = False
+            shown = cmdline if cmdline else "（無法取得命令列）"
+            print(f">> [錯誤] 連接埠 {port} 被其他程式佔用 (PID: {pid})，為避免誤關，啟動器不會強制關閉它。")
+            print(f"   命令列：{shown}")
+            print(f"   請先自行關閉該程式，或在確認後手動執行：taskkill /PID {pid}")
+    return port_ok
+
+
+def read_env_llm_mode() -> str:
+    """讀取 AI_platform/.env 中的 LLM_MODE（只讀這一個值，不輸出任何其他內容）"""
+    env_file = BASE_DIR / ".env"
+    try:
+        for raw in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if line.startswith("LLM_MODE") and "=" in line:
+                return line.split("=", 1)[1].strip().strip('"').strip("'").lower()
     except Exception:
         pass
+    return "mock"
+
 
 def main():
     parser = argparse.ArgumentParser(description="AI 綜合平台 一鍵啟動器")
@@ -210,9 +275,12 @@ def main():
     print(f"  日誌檔案: {log_file}")
     print("=" * 62)
 
-    # 檢查並自動釋放可能被殘留佔用的通訊埠
-    release_port(8000)
-    release_port(5173)
+    # 檢查並釋放被本專案殘留程序佔用的通訊埠；其他程式佔用時停止啟動（P-19）
+    ports_ok = release_port(8000)
+    ports_ok = release_port(5173) and ports_ok
+    if not ports_ok:
+        print("\n>> 啟動中止：通訊埠 8000 / 5173 被其他程式佔用，請處理後再重新執行 start.bat。")
+        return 1
 
     env_overrides = os.environ.copy()
     if args.live:
@@ -222,11 +290,22 @@ def main():
         env_overrides["LLM_MODE"] = "mock"
         print(">> 模式通知：已啟用 LLM_MODE=mock (本機模擬測試模式)")
 
+    # P-20：真實模式（live）不啟用 --reload，避免程式檔案變動時重啟後端、中斷進行中的串流
+    if args.live:
+        effective_mode = "live"
+    elif args.mock:
+        effective_mode = "mock"
+    else:
+        effective_mode = (env_overrides.get("LLM_MODE") or read_env_llm_mode() or "mock").lower()
+
     be_cmd = [
         target_python, "-m", "uvicorn", "app.main:app",
         "--host", "127.0.0.1", "--port", "8000",
-        "--reload"
     ]
+    if effective_mode == "mock":
+        be_cmd.append("--reload")
+    else:
+        print(">> 真實模式：後端不啟用 --reload（修改程式後請重新執行啟動腳本）")
     fe_cmd = ["npm.cmd", "run", "dev", "--", "--host", "127.0.0.1"]
 
     print(f"\n>> 啟動後端：{' '.join(be_cmd)}")

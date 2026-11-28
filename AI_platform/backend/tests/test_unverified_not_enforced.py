@@ -106,7 +106,12 @@ async def test_unverified_reference_not_enforced_t21():
     # -------------------------------------------------------------------------
     # 測試情境 4: 上游 429 發生時，unverified 依然保持 reference_only
     # -------------------------------------------------------------------------
-    mock_429_event = MagicMock(created_at="2026-11-24T10:00:00Z")
+    # P-17：只有明確為每日額度的 429 才會標記 rpd
+    mock_429_event = MagicMock(
+        created_at="2026-11-24T10:00:00Z",
+        error_code="QUOTA_EXHAUSTED",
+        error_message="Quota exceeded for quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+    )
     mock_with_429 = MagicMock(scalars=lambda: MagicMock(first=lambda: mock_429_event))
 
     mock_db.execute.side_effect = [

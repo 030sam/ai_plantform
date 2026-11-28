@@ -1,7 +1,7 @@
 # PROJECT-STATUS — 專案總進度總覽（活文件）
 
 > **更新日期**：2026-11-28  
-> **最新提交基準**：`deabc32`＋`D-030`（`P-01 ~ P-10` 修復於 2026-11-28 驗證全量測試通過）  
+> **最新提交基準**：`940d1ff`＋`D-030`（`P-01 ~ P-10` 修復於 2026-11-28 驗證全量測試通過）；`D-031`（`P-15 ~ P-25`）已修改，**PO 於 2026-11-28 執行自動化測試全部通過**，**真實模式手動驗證（P-15、P-16、P-19、P-20）亦全部通過**；尚未提交  
 > **目前定位**：**Phase 1（MVP＋缺口修正）、Phase 2（PDF 分析與快速功能＋體驗強化）與 HANDOFF 健檢修復（`P-01 ~ P-10`）已全部完成並通過 Mock 全量測試；尚未進入 Phase 3。**
 
 ---
@@ -28,6 +28,7 @@
 | 2026-11-28 | `91a6535` | 修復多對話併發串流錯亂：點擊「新增對話」立即切回空白新對話；每個對話維護獨立 SSE 串流 session 與中止／訊息寫入目標，背景對話完成時正確回填原對話而不覆蓋當前畫面 | `ChatMultiConvStream.spec.ts` (2 passed) |
 | 2026-11-28 | `9643299` | 升級輸入框 PDF 上傳與生成體驗：輸入列直接點「上傳 PDF」與全對話區拖放遮罩、內聯進度列與掛載藥丸；單次呼叫（`direct`）送出免二次確認直通 SSE（留空自動摘要），多區塊（`map_reduce`）仍強制打開確認卡（#23），掃描檔禁用送出 | `ChatQuickUploadGenerate.spec.ts` (4 passed) |
 | 2026-11-28 | `D-030` | 完成 `HANDOFF.md` §6 `P-01 ~ P-10` 全面修復：聊天斷線 `aclose()`＋`CancelledError/GeneratorExit`＋上游卡住監看、`status="streaming"` 佔位與啟動清理、Alembic `0003` 模型欄位放寬為 255、金鑰 `base_url` 禁覆蓋防呆、`lazy="noload"`、聊天預估額度檢查、`PRICE_UNKNOWN` 導向按鈕與 `phase2/` 歸檔清理 | `test_handoff_fixes.py` (7 passed)、`ChatQuotaError.spec.ts` (3 passed) |
+| 2026-11-28 | `D-031` | 第二輪健檢修復 `P-15 ~ P-25`：前端金鑰／端點送出規則（修正 P-06 回歸）、Live 模式測試連線改回報「未驗證」、429 依訊息判斷 RPM/TPM/RPD、PDF 解析名額上限、啟動器只釋放本專案程序並於 Live 停用 `--reload`、測試預設封鎖正式資料庫 session、預設模型改為 `gemini-3.5-flash-lite` | ✅ **PO 執行全部通過**（2026-11-28）：`test_round2_fixes.py`、`test_unverified_not_enforced.py`、`test_dashboard_limits.py`、後端全量、`vue-tsc`、前端全量（含 `ChatKeyBaseUrl.spec.ts`）；✅ Live 實機驗證通過：自架 Key 聊天、測試連線回報未驗證、連接埠不誤關、Live 不啟用 `--reload` |
 
 ---
 

@@ -215,6 +215,30 @@ AI_AGENT_PlANT/
 
 ---
 
+## 6.1 第二輪健檢（2026-11-28 晚）：P-15 ~ P-25
+
+> 以下在 D-030 修復後的版本上找到，已於 **D-031** 修改程式。AI 未執行測試；**PO 已於 2026-11-28 執行自動化測試全部通過，真實模式手動驗證（P-15、P-16、P-19、P-20）也全部通過。**
+
+| 編號 | 問題 | 位置 | 處理 | 狀態 |
+|---|---|---|---|---|
+| P-15 | 前端選了已綁網址的自架金鑰時，仍附上輸入框（localStorage 殘留）的網址，被 P-06 防呆拒絕 | `frontend/src/views/ChatView.vue` `getRequestKeyContext()`、`services/keys_repository.py` | 金鑰有網址只送 ID；自架類型金鑰未綁網址可用輸入框網址；雲端金鑰維持禁止覆蓋 | ✅ 已修改，測試通過 |
+| P-16 | 「測試連線」在 Live 模式也用 FakeProvider，永遠顯示成功 | `backend/app/api/keys.py` | Live 模式回傳 `unverified` 並說明 | ✅ 已修改，測試通過 |
+| P-17 | 任何一次 429 都讓 RPD 顯示「今日用完」一整天 | `backend/app/services/rate_limiter.py` | 新增 `classify_429_window()` 依訊息判斷視窗 | ✅ 已修改，測試通過 |
+| P-18 | PDF 解析逾時後執行緒仍在跑，可能耗盡執行緒池 | `backend/app/services/pdf.py` | 執行中解析數上限 3，滿額回 `PDF_PARSER_BUSY` | ✅ 已修改，測試通過 |
+| P-19 | 啟動器強制關閉任何占用 8000 / 5173 的程式 | `scripts/launcher.py` `release_port()` | 只關本專案程序；其他程式佔用則中止啟動並提示 | ✅ 已修改，測試通過 |
+| P-20 | Live 模式也開 `--reload` | `scripts/launcher.py` | Live 不加 `--reload` | ✅ 已修改，測試通過 |
+| P-21 | 測試隔離靠每個測試手動 patch，忘了就會碰正式資料庫 | `tests/conftest.py`、`app/main.py` | autouse fixture 預設封鎖全域 `AsyncSessionLocal` | ✅ 已修改，測試通過 |
+| P-22 | pytest 快取有 `test_dashboard_limits_gemini_active_model_and_paid_tier` 失敗紀錄 | `backend/.pytest_cache` | 不改程式，PO 單獨執行通過 | ✅ 判定為快取殘留 |
+| P-23 | 前端預設模型為 `gemini-2.5-flash`，與 D-002 不符 | `ChatView.vue` | 改為 `gemini-3.5-flash-lite` | ✅ 已修改，測試通過 |
+| P-24 | `0003` 沒有 downgrade | `migrations/versions/0003_widen_model_columns.py` | 刻意不縮回，加註原因 | 已處理 |
+| P-25 | 離開聊天頁不中止串流 | `ChatView.vue` `onUnmounted` | 採預設：維持背景完成並寫入資料庫（見 D-031 第 10 點） | 行為決策，未改程式 |
+
+**PO 需要執行的測試**（在 `AI_platform` 底下）：
+- 後端：`cd backend` 後執行 `..\.venv\Scripts\python.exe -m pytest tests/test_round2_fixes.py tests/test_unverified_not_enforced.py tests/test_dashboard_limits.py -v`，通過後再跑 `..\.venv\Scripts\python.exe -m pytest --all-tests`
+- 前端：`cd frontend` 後執行 `npm.cmd run test:all`（或只跑 `npx.cmd vitest run src/views/__tests__/ChatKeyBaseUrl.spec.ts`），以及 `.\node_modules\.bin\vue-tsc.cmd --noEmit`
+
+---
+
 ## 7. 若要變成多人使用：缺口與困難
 
 > 目前定位是單人本機工具（`CLAUDE.md` 第 7 行），以下是要走向多人服務時會遇到的事。

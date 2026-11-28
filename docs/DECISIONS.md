@@ -18,6 +18,27 @@
 
 ## 紀錄
 
+### D-031　第二輪健檢修復（`P-15 ~ P-25`）：端點送出規則、測試連線、429 視窗判斷、PDF 解析名額、啟動器與測試隔離
+- 日期：2026-11-28
+- 角色：【FE 小介】、【BE 小核】、【BE 小料】、【QA 小測】、【PM 小專】
+- 關聯：`handoff/HANDOFF.md` §6.1 P-15 ~ P-25、硬性規範 #5 / #14 / #15 / #19 / #20、D-030（P-06）
+- 決定（依 PO 於 2026-11-28 明確要求「直接修改相關程式，但測試由 PO 親自執行」；**AI 未執行任何測試**）：
+  1. **P-15 前端端點送出規則**：`ChatView.vue` `getRequestKeyContext()` 改為：金鑰已綁定 `base_url` 時只送金鑰 ID、不送輸入框網址；自架類型金鑰（custom / openai）未綁網址時送金鑰 ID＋輸入框網址；雲端金鑰配輸入框網址時視為無金鑰自架。後端 `resolve_effective_base_url()` 同步放行「自架類型且未綁網址」的金鑰使用請求端網址，雲端金鑰維持 P-06 禁止覆蓋。
+  2. **P-16 測試連線**：`api/keys.py` 在 Live 模式回傳 `status="unverified"` 並說明「不會實際呼叫供應商」，不再以 Mock 結果冒充成功；Mock 模式行為不變。依 #14 不在此端點發出真實請求。
+  3. **P-17 429 視窗判斷**：`rate_limiter.py` 新增 `classify_429_window()`，依錯誤訊息（PerDay / PerMinute / tokens per minute）判斷視窗；只有明確每日額度（或無法判斷但 `QUOTA_EXHAUSTED`）才把 RPD 標為 exhausted；無法判斷的 429 只在 60 秒內視為 RPM。
+  4. **P-18 PDF 解析名額**：`services/pdf.py` 以「仍在執行中的解析數」計數（含已逾時但執行緒尚未結束者），上限 `MAX_CONCURRENT_PDF_PARSES = 3`，滿額時回 `PDF_PARSER_BUSY`（422）。名額在執行緒結束時才釋放；若執行緒尚未開始就被取消，由呼叫端釋放。
+  5. **P-19 啟動器釋放連接埠**：`launcher.py` `release_port()` 只自動終止命令列屬於本專案（含專案路徑或 `app.main:app`）的程序；其他程式佔用時印出 PID 與命令列並中止啟動，不再強制關閉。
+  6. **P-20 Live 不啟用 `--reload`**：`--live` 或 `.env` 的 `LLM_MODE` 非 mock 時，後端不加 `--reload`。
+  7. **P-21 測試隔離**：`tests/conftest.py` 新增 autouse fixture `forbid_production_db_sessions`，把 `app.core.database`、`app.main`、`app.api.chat`、`app.api.pdf_run`、`app.api.models`、`app.services.map_reduce` 的全域 `AsyncSessionLocal` 換成會直接報錯的守門物件；測試內既有的 `patch(...)` 仍可覆寫。`main.cleanup_stale_streaming_messages()` 改為呼叫時才解析預設 factory。
+  8. **P-23 預設模型**：`ChatView.vue` 預設模型改為 `gemini-3.5-flash-lite`（D-002）。
+  9. **P-24**：`0003` 的 `downgrade()` 刻意不縮回欄位長度，加註原因（避免截斷長模型名稱）。
+  10. **P-25（行為取捨，採預設）**：離開聊天頁時**不中止**進行中的串流，維持現行行為：前端讀取迴圈繼續，後端完成後照常寫入資料庫，回到聊天頁重新載入即可看到完整回覆。理由：中止會讓已花費的用量白費，且使用者多半只是暫時切去看儀表板。若 PO 偏好離頁即中止，再改為 `onUnmounted` 內 `abort()`。
+  11. **P-22**：不修改程式；請 PO 單獨執行 `test_dashboard_limits.py` 確認是否為殘留或不穩定測試。
+- 新增／更新測試（**未執行**）：`backend/tests/test_round2_fixes.py`（新）、`backend/tests/test_unverified_not_enforced.py`（429 情境補上每日額度訊息）、`frontend/src/views/__tests__/ChatKeyBaseUrl.spec.ts`（新）。
+- 理由：修正 P-06 引入的前端回歸、避免 Live 模式誤判金鑰有效與誤判每日額度、防止解析執行緒耗盡、避免啟動器誤殺其他程式，並把正式資料庫隔離從「靠每個測試自律」改為預設封鎖。
+- 替代方案：P-16 改為真實最小請求（違反 #14 的 AI 不得發起真實呼叫精神，暫不採用）；P-18 改用子行程解析（Windows 下 spawn 成本高、影響較大，暫不採用）。
+- PO 狀態：已授權修改；✅ **PO 於 2026-11-28 回報自動化測試全部通過**（後端相關測試與全量、`vue-tsc`、前端全量）；P-22 的 `test_dashboard_limits.py` 單獨執行亦通過，判定為快取殘留。✅ 真實模式手動驗證亦於 2026-11-28 由 PO 執行通過：P-15 有綁網址的自架 Key 正常聊天、P-16 測試連線顯示「未驗證」說明、P-19 其他程式佔用 5173 時啟動器不誤關並中止啟動、P-20 Live 啟動顯示不啟用 `--reload`。
+
 ### D-030　HANDOFF 已知問題全面修復（`P-01 ~ P-10`）與資料庫欄位遷移 `0003`
 - 日期：2026-11-28
 - 角色：【BE 小核】、【BE 小料】、【FE 小介】、【QA 小測】、【PM 小專】

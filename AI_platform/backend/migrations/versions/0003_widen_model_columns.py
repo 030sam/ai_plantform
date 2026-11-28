@@ -49,4 +49,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # P-24：刻意不縮回 String(64)。
+    # 縮短欄位會讓既有的長模型名稱（例如 LM Studio 的 org/xxx-GGUF）被截斷或使 ALTER 失敗，造成資料遺失；
+    # 放寬到 255 對舊版程式完全相容，因此回退版本時保留較寬的欄位即可，不需要任何資料庫變更。
     pass

@@ -5,6 +5,7 @@ from app.core.database import get_db
 from app.schemas.key_schemas import KeyCreateRequest, KeyUpdateRequest, KeyResponse
 from app.services.keys_repository import KeysRepository
 from app.services.fake_provider import FakeProvider
+from app.core.config import settings
 
 router = APIRouter(prefix="/api/keys", tags=["API Keys"])
 
@@ -122,7 +123,18 @@ async def test_key_connection(
     if not key_obj:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該金鑰或已刪除")
 
-    # 模擬連線測試
+    # P-16：Live 模式下不得以 Mock 結果冒充真實連線成功。
+    # 依硬性規範 #14 本端點不主動發出真實上游請求，改回報「未驗證」並引導使用者以實際對話確認。
+    if (settings.LLM_MODE or "mock").lower() != "mock":
+        return {
+            "status": "unverified",
+            "message": (
+                "目前為真實模式（Live），此按鈕不會實際呼叫供應商，無法驗證金鑰是否有效；"
+                "請直接送出一則簡短訊息確認，錯誤時會顯示完整的錯誤分類。"
+            ),
+        }
+
+    # 模擬連線測試（僅 Mock 模式）
     fake = FakeProvider()
     try:
         async for _ in fake.acompletion(

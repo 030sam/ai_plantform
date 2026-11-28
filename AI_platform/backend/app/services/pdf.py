@@ -12,6 +12,7 @@ PDF 文字抽取與掃描檔偵測服務 (P2-04, P2-05)
 
 import asyncio
 import logging
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -50,6 +51,75 @@ class PDFTooManyPagesError(PDFError):
             "PDF_TOO_MANY_PAGES",
             f"PDF 頁數（{page_count} 頁）超過上限（{max_pages} 頁）",
         )
+
+
+class PDFParserBusyError(PDFError):
+    def __init__(self, active: int, limit: int):
+        self.active = active
+        self.limit = limit
+        super().__init__(
+            "PDF_PARSER_BUSY",
+            f"目前已有 {active} 個 PDF 正在解析（上限 {limit} 個），請稍後再試",
+        )
+
+
+# P-18：asyncio.wait_for 逾時後，threadpool 內的 PyMuPDF 執行緒無法被中止，仍會繼續執行。
+# 以「仍在執行中的解析數量」計數（含已逾時但尚未結束者），超過上限時直接拒絕新的解析，
+# 避免連續上傳異常檔案耗盡執行緒池、拖慢整個後端。
+MAX_CONCURRENT_PDF_PARSES = 3
+_active_parses_lock = threading.Lock()
+_active_parses = 0
+
+
+def get_active_pdf_parses() -> int:
+    with _active_parses_lock:
+        return _active_parses
+
+
+def _try_acquire_parse_slot() -> bool:
+    global _active_parses
+    with _active_parses_lock:
+        if _active_parses >= MAX_CONCURRENT_PDF_PARSES:
+            return False
+        _active_parses += 1
+        return True
+
+
+def _release_parse_slot() -> None:
+    global _active_parses
+    with _active_parses_lock:
+        _active_parses = max(_active_parses - 1, 0)
+
+
+def _extract_pdf_sync_with_slot(
+    file_path: Path,
+    max_pages: int,
+    scan_avg_chars: int,
+    call_state: Dict[str, bool],
+) -> Dict[str, Any]:
+    """
+    在執行緒內執行抽取；不論成功、失敗或已被呼叫端放棄（逾時），結束時都釋放名額。
+    若呼叫端在執行緒真正開始前就已放棄（取消），名額已由呼叫端釋放，這裡直接結束不再解析。
+    """
+    with _active_parses_lock:
+        if call_state.get("abandoned"):
+            raise PDFUnreadableError("PDF 解析已被取消")
+        call_state["started"] = True
+    try:
+        return extract_pdf_sync(file_path, max_pages, scan_avg_chars)
+    finally:
+        _release_parse_slot()
+
+
+def _release_if_not_started(call_state: Dict[str, bool]) -> None:
+    """呼叫端放棄等待時：若執行緒尚未開始，由呼叫端釋放名額（避免名額永久遺失）。"""
+    release = False
+    with _active_parses_lock:
+        if not call_state.get("started"):
+            call_state["abandoned"] = True
+            release = True
+    if release:
+        _release_parse_slot()
 
 
 def analyze_extracted_pages(pages: List[Dict[str, Any]], scan_avg_chars: int) -> Dict[str, Any]:
@@ -160,17 +230,32 @@ async def extract_pdf(
     resolved_scan_avg = scan_avg_chars if scan_avg_chars is not None else int(settings.PDF_SCAN_AVG_CHARS)
     resolved_timeout = timeout_seconds if timeout_seconds is not None else int(settings.PDF_PARSE_TIMEOUT_SECONDS)
 
+    if not _try_acquire_parse_slot():
+        active = get_active_pdf_parses()
+        logger.warning(
+            "PDF 解析名額已滿，拒絕新的解析: sha256=%s active=%d limit=%d",
+            (sha256 or "")[:8],
+            active,
+            MAX_CONCURRENT_PDF_PARSES,
+        )
+        raise PDFParserBusyError(active=active, limit=MAX_CONCURRENT_PDF_PARSES)
+
+    call_state: Dict[str, bool] = {"started": False, "abandoned": False}
     try:
         result = await asyncio.wait_for(
             run_in_threadpool(
-                extract_pdf_sync,
+                _extract_pdf_sync_with_slot,
                 file_path,
                 resolved_max_pages,
                 resolved_scan_avg,
+                call_state,
             ),
             timeout=resolved_timeout,
         )
-    except asyncio.TimeoutError as exc:
+    except BaseException as exc:
+        _release_if_not_started(call_state)
+        if not isinstance(exc, asyncio.TimeoutError):
+            raise
         logger.warning(
             "PDF 解析逾時: sha256=%s timeout=%ss",
             (sha256 or "")[:8],

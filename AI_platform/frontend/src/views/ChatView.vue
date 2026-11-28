@@ -249,7 +249,8 @@ function removeStreamSession(convId: number) {
 
 const keys = ref<APIKeyItem[]>([]);
 const selectedKeyId = ref<number | null>(null);
-const selectedModel = ref('gemini-2.5-flash');
+// P-23：預設模型與 PO 決定（D-002）一致：Gemini 主力為 gemini-3.5-flash-lite
+const selectedModel = ref('gemini-3.5-flash-lite');
 const customBaseUrl = ref('');
 
 watch(selectedKeyId, (newVal) => {
@@ -512,13 +513,28 @@ watch([selectedKeyId, selectedModel, customBaseUrl], () => {
 });
 
 function getRequestKeyContext() {
-  const trimmedCustomBaseUrl = customBaseUrl.value.trim();
+  // P-15：配合後端 P-06 防呆（已選金鑰時不得以不同網址覆蓋其端點），決定實際送出的 api_key_id 與 base_url：
+  // 1. 金鑰本身已綁定 base_url → 只送金鑰 ID，不再附上輸入框（或 localStorage 殘留）的網址，由後端使用金鑰自己的端點
+  // 2. 自架類型金鑰（custom / openai）但未綁定網址 → 送金鑰 ID + 輸入框網址
+  // 3. 雲端金鑰（gemini / anthropic）但輸入框有網址 → 視為「無金鑰自架 API」，不送雲端金鑰 ID，避免金鑰被送到自架端點
+  // 4. 輸入框沒有網址 → 送目前選取的金鑰 ID
+  const inputBaseUrl = customBaseUrl.value.trim();
   const keyObj = selectedKeyObj.value;
-  const effectiveApiKeyId = trimmedCustomBaseUrl
-    ? (keyObj && (['custom', 'openai'].includes(keyObj.provider.toLowerCase()) || Boolean(keyObj.base_url))
-        ? keyObj.id
-        : null)
-    : selectedKeyId.value;
+  const keyOwnBaseUrl = (keyObj?.base_url || '').trim();
+  const isSelfHostedKey = Boolean(keyObj && ['custom', 'openai'].includes(keyObj.provider.toLowerCase()));
+
+  let effectiveApiKeyId: number | null;
+  let trimmedCustomBaseUrl: string;
+  if (keyObj && keyOwnBaseUrl) {
+    effectiveApiKeyId = keyObj.id;
+    trimmedCustomBaseUrl = '';
+  } else if (inputBaseUrl) {
+    effectiveApiKeyId = keyObj && isSelfHostedKey ? keyObj.id : null;
+    trimmedCustomBaseUrl = inputBaseUrl;
+  } else {
+    effectiveApiKeyId = selectedKeyId.value;
+    trimmedCustomBaseUrl = '';
+  }
   return { trimmedCustomBaseUrl, effectiveApiKeyId };
 }
 

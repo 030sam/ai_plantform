@@ -19,9 +19,11 @@ from app.api.pdf_run import router as pdf_run_router
 logger = logging.getLogger("app.main")
 
 
-async def cleanup_stale_streaming_messages(session_factory=AsyncSessionLocal) -> int:
+async def cleanup_stale_streaming_messages(session_factory=None) -> int:
     """P-04：啟動時將非預期終止遺留的 status='streaming' 訊息轉標為 'aborted'。"""
-    async with session_factory() as session:
+    # P-21：於呼叫時才解析預設 session factory，讓測試可以統一替換 app.main.AsyncSessionLocal
+    factory = session_factory or AsyncSessionLocal
+    async with factory() as session:
         stmt = (
             update(Message)
             .where(Message.status == "streaming")

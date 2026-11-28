@@ -229,6 +229,48 @@ def guard_test_database_url():
         pytest.fail(f"安全性防護觸發：測試資料庫名稱必須包含或以 '_test' 結尾！目前設定: {db_url}")
 
 
+_PRODUCTION_SESSION_MODULES = (
+    "app.core.database",
+    "app.main",
+    "app.api.chat",
+    "app.api.pdf_run",
+    "app.api.models",
+    "app.services.map_reduce",
+)
+
+
+class _ForbiddenProductionSession:
+    """
+    P-21：測試中若有程式碼路徑在未替換的情況下使用全域 AsyncSessionLocal（連到 DATABASE_URL 正式庫），
+    立即失敗並說明原因，避免測試意外讀寫正式資料庫（硬性規範 #15）。
+    """
+
+    def __init__(self, module_name: str):
+        self.module_name = module_name
+
+    def __call__(self, *args: Any, **kwargs: Any):
+        raise RuntimeError(
+            f"測試中禁止使用正式資料庫 session（{self.module_name}.AsyncSessionLocal）；"
+            "請在測試內以 patch(\"<模組>.AsyncSessionLocal\", side_effect=<測試 session_maker>) 替換，"
+            "或以 app.dependency_overrides[get_db] 覆寫。"
+        )
+
+
+@pytest.fixture(autouse=True)
+def forbid_production_db_sessions(monkeypatch):
+    """P-21：所有測試預設封鎖全域正式資料庫 session；測試內的 patch(...) 仍可在區塊內覆寫。"""
+    import importlib
+
+    for module_name in _PRODUCTION_SESSION_MODULES:
+        try:
+            module = importlib.import_module(module_name)
+        except Exception:
+            continue
+        if hasattr(module, "AsyncSessionLocal"):
+            monkeypatch.setattr(module, "AsyncSessionLocal", _ForbiddenProductionSession(module_name))
+    yield
+
+
 def _is_loopback_host(host: Any) -> bool:
     if host is None:
         return True

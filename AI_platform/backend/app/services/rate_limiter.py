@@ -144,11 +144,17 @@ class RateLimiterService:
         tpm_status, tpm_rem = compute_status(tpm_used, tpm_limit, tpm_override)
         rpd_status, rpd_rem = compute_status(rpd_used, rpd_limit, rpd_override)
 
-        suspected = []
+        suspected: List[str] = []
         if last_429:
-            suspected.append("rpd")
-            if rpd_status != "reference_only":
-                rpd_status = "exhausted"
+            # P-17：不再把任何一次 429 都視為「每日額度用完」。
+            # 依錯誤內容判斷是哪個視窗被觸發；只有明確為每日額度時才把 RPD 標為 exhausted。
+            window_429 = self.classify_429_window(last_429, now_utc)
+            if window_429 == "rpd":
+                suspected.append("rpd")
+                if rpd_status != "reference_only":
+                    rpd_status = "exhausted"
+            elif window_429 in ("rpm", "tpm"):
+                suspected.append(window_429)
 
         next_reset_utc = self.get_next_pacific_midnight()
         tz_local = ZoneInfo("Asia/Taipei")
@@ -184,6 +190,39 @@ class RateLimiterService:
             "suspected_exhausted": suspected,
             "profile_tier": profile.tier if profile else None
         }
+
+    @staticmethod
+    def classify_429_window(last_429: Any, now_utc: Optional[datetime.datetime] = None) -> Optional[str]:
+        """
+        判斷最近一次 429 觸發的是哪個限流視窗（P-17）：
+        - 錯誤訊息明確提到每日（PerDay / per day / daily）→ "rpd"
+        - 明確提到每分鐘 Token（tokens per minute）→ "tpm"
+        - 明確提到每分鐘（PerMinute / per minute）→ "rpm"
+        - 無法判斷時：error_code 為 QUOTA_EXHAUSTED 視為 "rpd"（保守）；
+          其餘只有發生在最近 60 秒內才視為 "rpm"，否則回傳 None（不影響任何視窗狀態）
+        """
+        now = now_utc or datetime.datetime.now(datetime.timezone.utc)
+        code = str(getattr(last_429, "error_code", "") or "").upper()
+        raw_msg = getattr(last_429, "error_message", "") or ""
+        msg = raw_msg.lower() if isinstance(raw_msg, str) else ""
+        compact = msg.replace(" ", "").replace("_", "").replace("-", "")
+
+        if "perday" in compact or "daily" in msg or "requestsperday" in compact:
+            return "rpd"
+        if "tokensperminute" in compact or "inputtokensperminute" in compact:
+            return "tpm"
+        if "perminute" in compact:
+            return "rpm"
+        if code == "QUOTA_EXHAUSTED":
+            return "rpd"
+
+        created_at = getattr(last_429, "created_at", None)
+        if isinstance(created_at, datetime.datetime):
+            if created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=datetime.timezone.utc)
+            if (now - created_at) <= datetime.timedelta(seconds=60):
+                return "rpm"
+        return None
 
     @staticmethod
     def should_block(limits_result: Dict[str, Any], preblock_enabled: bool = False) -> bool:

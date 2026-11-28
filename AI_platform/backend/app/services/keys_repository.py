@@ -11,6 +11,9 @@ class BaseUrlOverrideError(ValueError):
     """使用已儲存金鑰時，禁止請求端以不符的 base_url 覆蓋金鑰端點（P-06）。"""
 
 
+SELF_HOSTED_PROVIDERS = ("custom", "openai")
+
+
 def resolve_effective_base_url(
     key_obj: Optional[APIKey],
     raw_req_base_url: Optional[str],
@@ -26,6 +29,11 @@ def resolve_effective_base_url(
         return req_url
 
     key_url = (key_obj.base_url or "").strip() or None
+    provider = (getattr(key_obj, "provider", "") or "").strip().lower()
+    if req_url is not None and key_url is None and provider in SELF_HOSTED_PROVIDERS:
+        # P-15：自架類型（custom / openai 相容）且本身未綁定網址的金鑰，原本就是設計給使用者指定端點用，
+        # 允許採用請求端的 base_url；雲端供應商（gemini / anthropic）的金鑰仍一律禁止覆蓋（P-06）。
+        return req_url
     if req_url is not None:
         key_norm = key_url.rstrip("/") if key_url else None
         req_norm = req_url.rstrip("/")
