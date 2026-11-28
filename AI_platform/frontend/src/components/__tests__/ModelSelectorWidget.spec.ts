@@ -94,4 +94,35 @@ describe('ModelSelectorWidget.vue (自架 API 位置)', () => {
     expect(wrapper.emitted('update:baseUrl')).toEqual([['http://localhost:1235/v1']]);
     expect(wrapper.emitted('update:modelValue')).toEqual([['google/gemma-4-12b-qat']]);
   });
+
+  it('先點範本再搜尋模型時，若範本不在來源清單中會自動切換為運作中的非 Embedding 模型', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        base_url: 'http://127.0.0.1:11434/v1',
+        models: [
+          { id: 'nomic-embed-text:latest', status: 'available', model_type: 'embeddings' },
+          { id: 'llama3.2:latest', status: 'running', model_type: 'llm' },
+        ],
+      }),
+    } as Response);
+
+    const wrapper = mount(ModelSelectorWidget, {
+      props: {
+        modelValue: 'gemini-2.5-flash',
+        baseUrl: '',
+      },
+    });
+
+    await wrapper.find('.floating-trigger-btn').trigger('click');
+    await wrapper.find('[data-tab="custom"]').trigger('click');
+    // 先套用 Ollama 範本（預設填入 qwen2.5:14b）
+    await wrapper.findAll('.preset-chip')[0].trigger('click');
+    expect((wrapper.find('#custom-model-id').element as HTMLInputElement).value).toBe('qwen2.5:14b');
+
+    await wrapper.find('[data-testid="discover-models-btn"]').trigger('click');
+    await flushPromises();
+
+    expect((wrapper.find('#custom-model-id').element as HTMLInputElement).value).toBe('llama3.2:latest');
+  });
 });

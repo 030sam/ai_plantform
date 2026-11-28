@@ -166,6 +166,10 @@ const isPdfRunning = ref(false);
 const pdfStreamingProgress = ref<PdfStreamingProgress | null>(null);
 
 const selectedKeyObj = computed(() => keys.value.find(k => k.id === selectedKeyId.value) ?? null);
+const effectiveKeyObj = computed(() => {
+  const { effectiveApiKeyId } = getRequestKeyContext();
+  return effectiveApiKeyId !== null ? (keys.value.find(k => k.id === effectiveApiKeyId) ?? null) : null;
+});
 
 function resetPdfFlowState(clearAttachments = false) {
   if (clearAttachments) {
@@ -279,6 +283,7 @@ async function runEstimate(action: PdfActionItem, params: Record<string, string>
     const res = await estimateAttachment(selectedAttachment.value.id, {
       api_key_id: effectiveApiKeyId,
       model: selectedModel.value,
+      base_url: trimmedCustomBaseUrl || undefined,
       action_id: action.id,
       params,
     });
@@ -1127,8 +1132,8 @@ onMounted(() => {
           :loading="isEstimating"
           :action-label="selectedAction?.label || ''"
           :action-params="selectedActionParams"
-          :billing-mode="selectedKeyObj?.billing_mode || 'free'"
-          :key-alias="selectedKeyObj?.alias || ''"
+          :billing-mode="effectiveKeyObj?.billing_mode || 'free'"
+          :key-alias="effectiveKeyObj?.alias || (customBaseUrl.trim() ? '自架 API' : '')"
           :model-name="selectedModel"
           :stale="estimateStale"
           :error="estimateError"

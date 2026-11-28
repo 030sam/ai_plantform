@@ -387,6 +387,7 @@ async def chat_stream(
         raw_history,
         model_name=model_name,
         system_prompt=mode_system_prompt,
+        base_url=effective_base_url,
     )
     normalized_messages = MessageNormalizer.normalize(windowed)
 

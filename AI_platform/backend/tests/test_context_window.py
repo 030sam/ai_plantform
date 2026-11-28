@@ -28,3 +28,14 @@ def test_context_window_sliding():
     # 驗證最後一則為最新問題
     assert res[-1]["role"] == "user"
     assert res[-1]["content"] == "最新問題"
+
+
+def test_context_window_custom_base_url_limit():
+    """驗證指定自架 API base_url 時，無前綴的自建模型可取得 131072 * 0.8 上限而非退回 8000"""
+    service = ContextWindowService()
+
+    default_unknown = service.get_token_limit("my-local-model")
+    custom_limit = service.get_token_limit("qwen2.5:14b", base_url="http://127.0.0.1:11434/v1")
+
+    assert default_unknown == 8000
+    assert custom_limit == int(131072 * 0.8)

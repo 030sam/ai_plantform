@@ -482,4 +482,93 @@ describe('ChatView.vue 第二階段 PDF 對話整合流程 (P2-13)', () => {
 
     expect(chatCalled).toBe(true);
   });
+
+  it('選取自架 API 模型時，PDF 預估與 /pdf-run 皆帶入 base_url 並清為無金鑰佔位', async () => {
+    const encoder = new TextEncoder();
+    let estimateReqBody: any = null;
+    let pdfRunReqBody: any = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+
+      if (url === '/api/conversations' && method === 'GET') {
+        return jsonResponse([{ id: 1, title: '自架模型測試', is_pinned: false, updated_at: '2026-11-28T10:00:00Z' }]);
+      }
+      if (url === '/api/conversations/1/messages' && method === 'GET') {
+        return jsonResponse([]);
+      }
+      if (url === '/api/keys' && method === 'GET') {
+        return jsonResponse([
+          { id: 1, alias: 'Gemini Free', provider: 'gemini', billing_mode: 'free' },
+        ]);
+      }
+      if (url === '/api/conversations/1/attachments' && method === 'GET') {
+        return jsonResponse([MOCK_ATTACHMENT]);
+      }
+      if (url === '/api/pdf-actions' && method === 'GET') {
+        return jsonResponse({ actions: MOCK_ACTIONS });
+      }
+      if (url === '/api/attachments/7/estimate' && method === 'POST') {
+        estimateReqBody = JSON.parse(String(init?.body || '{}'));
+        return jsonResponse(MOCK_ESTIMATE_SUMMARY);
+      }
+      if (url === '/api/conversations/1/pdf-run' && method === 'POST') {
+        pdfRunReqBody = JSON.parse(String(init?.body || '{}'));
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                'event: meta\ndata: {"user_message_id":10,"assistant_message_id":11,"strategy":"direct","chunk_count":1}\n\n' +
+                  'event: delta\ndata: {"text":"自架模型摘要結果"}\n\n' +
+                  'event: done\ndata: {"status":"completed"}\n\n'
+              )
+            );
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return jsonResponse({});
+    });
+
+    const wrapper = mount(ChatView);
+    await flushPromises();
+
+    // 透過右下角模型選擇器切換至自架 API 模型
+    await wrapper.find('.floating-trigger-btn').trigger('click');
+    await wrapper.find('[data-tab="custom"]').trigger('click');
+    await wrapper.find('#custom-api-base-url').setValue('http://127.0.0.1:11434/v1');
+    await wrapper.find('#custom-model-id').setValue('qwen2.5:14b');
+    await wrapper.find('.apply-custom-btn').trigger('click');
+    await flushPromises();
+
+    await wrapper.find('[data-testid="toggle-pdf-panel-btn"]').trigger('click');
+    await flushPromises();
+    await wrapper.find('[data-testid="action-btn-summary"]').trigger('click');
+    await flushPromises();
+
+    expect(estimateReqBody).toMatchObject({
+      api_key_id: null,
+      model: 'qwen2.5:14b',
+      base_url: 'http://127.0.0.1:11434/v1',
+      action_id: 'summary',
+    });
+    expect(wrapper.find('[data-testid="pdf-estimate-card"]').text()).toContain('自架 API');
+
+    await wrapper.find('[data-testid="confirm-run-btn"]').trigger('click');
+    await flushPromises();
+
+    expect(pdfRunReqBody).toMatchObject({
+      attachment_id: 7,
+      api_key_id: null,
+      model: 'qwen2.5:14b',
+      base_url: 'http://127.0.0.1:11434/v1',
+      action_id: 'summary',
+      estimate_digest: MOCK_ESTIMATE_SUMMARY.estimate_digest,
+    });
+  });
 });

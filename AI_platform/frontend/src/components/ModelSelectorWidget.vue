@@ -60,6 +60,22 @@ const isNonLocalCustomUrl = computed(() => {
   }
 });
 
+watch(
+  [() => props.baseUrl, () => props.modelValue],
+  ([newUrl, newModel]) => {
+    if (!isOpen.value) {
+      if (newUrl) {
+        activeProviderTab.value = 'custom';
+        customBaseUrlInput.value = newUrl;
+        customModelInput.value = newModel;
+      } else {
+        customBaseUrlInput.value = '';
+        customModelInput.value = '';
+      }
+    }
+  }
+);
+
 watch(customBaseUrlInput, (newVal, oldVal) => {
   if (newVal.trim() !== oldVal.trim()) {
     discoveredModels.value = [];
@@ -531,10 +547,16 @@ async function discoverCustomModels() {
     discoveredModels.value = list;
     hasDiscovered.value = true;
 
-    if (!customModelInput.value.trim() && list.length > 0) {
-      const running = list.find(m => m.status === 'running' && m.model_type !== 'embeddings');
-      if (running) {
-        customModelInput.value = running.id;
+    if (list.length > 0) {
+      const currentInput = customModelInput.value.trim();
+      if (!currentInput || !list.some(m => m.id === currentInput)) {
+        const preferred =
+          list.find(m => m.status === 'running' && m.model_type !== 'embeddings') ||
+          list.find(m => m.model_type !== 'embeddings') ||
+          list[0];
+        if (preferred) {
+          customModelInput.value = preferred.id;
+        }
       }
     }
   } catch (err: any) {
@@ -944,13 +966,14 @@ function toggleWidget() {
   bottom: 60px;
   right: 0;
   width: 540px;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
   background: var(--t-pop-bg);
   border: 1px solid var(--t-border-strong);
   border-radius: 22px;
   box-shadow: var(--t-shadow-pop);
   padding: 20px;
   backdrop-filter: blur(16px);
-  overflow: hidden;
   color: var(--t-text);
 }
 
