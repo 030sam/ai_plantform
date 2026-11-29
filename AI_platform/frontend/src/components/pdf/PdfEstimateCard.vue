@@ -63,6 +63,12 @@ const isPriceUnknown = computed(() => {
   );
 });
 
+// D-034：長上下文階梯價（套用時必須按下同意才會執行）
+const tieredCost = computed(() => {
+  const t = props.estimate?.cost?.tiered;
+  return t && t.applies ? t : null;
+});
+
 const hasFreeTierNotice = computed(() => {
   if (props.billingMode === 'free') return true;
   return Boolean(props.estimate?.warnings.includes('FREE_TIER_DATA_POLICY'));
@@ -223,9 +229,33 @@ function formatUsd(val: number): string {
           </span>
           <span v-else class="metric-value mono">
             ~{{ formatUsd(estimate.cost.usd_low!) }} ~ ~{{ formatUsd(estimate.cost.usd_high!) }}
-            USD（本機估算，實際以帳單為準）
+            USD（本機估算，實際以帳單為準<template v-if="tieredCost">，已套用階梯價</template>）
           </span>
         </div>
+      </div>
+
+      <!-- D-034：長上下文階梯價說明（金額變化與差額） -->
+      <div v-if="tieredCost" class="tier-notice" data-testid="tiered-pricing-notice">
+        <div class="tier-notice-title">
+          <ShieldAlert :size="15" />
+          <strong>會套用長上下文階梯價</strong>
+        </div>
+        <ul class="tier-notice-list">
+          <li>
+            共 {{ tieredCost.tier_calls }} 次呼叫的輸入超過
+            {{ tieredCost.threshold_tokens.toLocaleString() }} Tokens 門檻，該次輸入與輸出皆改用階梯單價
+          </li>
+          <li>
+            輸入單價 {{ formatUsd(tieredCost.base_input_price_per_m) }} →
+            <strong>{{ formatUsd(tieredCost.tier_input_price_per_m) }}</strong>／1M；
+            輸出單價 {{ formatUsd(tieredCost.base_output_price_per_m) }} →
+            <strong>{{ formatUsd(tieredCost.tier_output_price_per_m) }}</strong>／1M
+          </li>
+          <li data-testid="tiered-pricing-diff">
+            基本價約 {{ formatUsd(tieredCost.base_usd_low) }} ~ {{ formatUsd(tieredCost.base_usd_high) }}，
+            套用後多 <strong>{{ formatUsd(tieredCost.extra_usd_low) }} ~ {{ formatUsd(tieredCost.extra_usd_high) }}</strong>
+          </li>
+        </ul>
       </div>
 
       <!-- 價格未知提示（付費 Key 或 price_unknown 時） -->
@@ -287,6 +317,9 @@ function formatUsd(val: number): string {
           <li v-if="estimate.strategy === 'map_only'">
             全文翻譯的輸出量與原文相近，費用與耗時約為摘要的數倍（重疊為 0，無 Reduce）。
           </li>
+          <li v-if="estimate.warnings.includes('TIERED_PRICING')">
+            {{ WARNING_CODE_MESSAGES.TIERED_PRICING }}
+          </li>
           <li v-if="estimate.warnings.includes('NEAR_SOFT_LIMIT')">
             {{ WARNING_CODE_MESSAGES.NEAR_SOFT_LIMIT }}
           </li>
@@ -334,9 +367,11 @@ function formatUsd(val: number): string {
           {{
             submitting
               ? '送出中…'
-              : estimate.requires_confirmation
-                ? '確認送出執行'
-                : '送出執行'
+              : tieredCost
+                ? '同意階梯價並執行'
+                : estimate.requires_confirmation
+                  ? '確認送出執行'
+                  : '送出執行'
           }}
         </button>
       </footer>
@@ -584,6 +619,28 @@ function formatUsd(val: number): string {
 .rl-title {
   color: var(--t-text);
   font-weight: 600;
+}
+
+.tier-notice {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--t-warn-bg);
+  border: 1px solid var(--t-warn-border);
+  color: var(--t-warn-fg);
+  font-size: 0.82rem;
+}
+
+.tier-notice-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.tier-notice-list {
+  margin: 0;
+  padding-left: 20px;
 }
 
 .warnings-box {

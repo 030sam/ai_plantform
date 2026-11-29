@@ -17,7 +17,7 @@ from app.models.messages import Message
 from app.models.api_keys import APIKey
 from app.services.keys_repository import BaseUrlOverrideError, KeysRepository, resolve_effective_base_url
 from app.services.llm import LLMService
-from app.services.usage import UsageService, resolve_model_pricing
+from app.services.usage import UsageService, compute_request_cost, describe_tier_impact, resolve_model_pricing
 from app.services.quota import check_projected_quota
 from app.services.fake_provider import FakeProviderError
 
@@ -211,6 +211,8 @@ class ChatRequest(BaseModel):
     base_url: Optional[str] = None
     mode_id: Optional[int] = None
     scenario: Optional[str] = "normal"  # 測試用：normal | 429 | mid_error
+    # D-034：使用者已在介面按下「同意」接受長上下文階梯價
+    confirm_tiered_pricing: bool = False
 
 
 def sse_format(event: str, data: dict) -> str:
@@ -334,11 +336,14 @@ async def chat_stream(
         for m in normalized_messages
     )
     projected_usd_high: Optional[float] = None
+    tier_impact: Optional[Dict[str, Any]] = None
     if key_obj is not None and (key_obj.billing_mode or "free").lower() == "paid":
-        if key_obj.hard_limit_usd is not None or key_obj.soft_limit_usd is not None:
-            pricing = await resolve_model_pricing(db, model_name)
-            if pricing is not None:
-                projected_usd_high = (projected_tokens_high / 1_000_000.0) * float(pricing["input_price_per_m"])
+        pricing = await resolve_model_pricing(db, model_name)
+        if pricing is not None:
+            # D-034：本次輸入超過階梯門檻時，預估改用階梯單價（輸出 Token 尚未知，僅估輸入）
+            if key_obj.hard_limit_usd is not None or key_obj.soft_limit_usd is not None:
+                projected_usd_high = compute_request_cost(pricing, projected_tokens_high, 0)
+            tier_impact = describe_tier_impact(pricing, [(projected_tokens_high, 0)])
 
     quota_res = await check_projected_quota(
         db,
@@ -364,6 +369,35 @@ async def chat_stream(
                     "suspected_windows": [],
                     "local_estimate": None,
                     "details": quota_res.get("details", {}),
+                }
+            },
+        )
+
+    # 4.1 D-034：長上下文階梯價必須經使用者同意才送出（未同意前不建訊息、不呼叫上游）
+    if tier_impact is not None and not req_body.confirm_tiered_pricing:
+        err_provider = llm_est_svc.get_model_info(model_name, base_url=effective_base_url).get("provider", "unknown")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "error": {
+                    "code": "TIERED_PRICE_CONFIRM_REQUIRED",
+                    "http_status": 409,
+                    "provider": err_provider,
+                    "model": model_name,
+                    "api_key_alias": key_obj.alias if key_obj else "自架 API",
+                    "message": (
+                        f"本次輸入約 {projected_tokens_high:,} Tokens，超過 {tier_impact['threshold_tokens']:,} Tokens 門檻，"
+                        f"將改用長上下文階梯價：輸入 ${tier_impact['base_input_price_per_m']:.4f} → "
+                        f"${tier_impact['tier_input_price_per_m']:.4f}／1M、輸出 ${tier_impact['base_output_price_per_m']:.4f} → "
+                        f"${tier_impact['tier_output_price_per_m']:.4f}／1M。"
+                        f"輸入費用約 ${tier_impact['tiered_usd']:.4f}（基本價 ${tier_impact['base_usd']:.4f}，"
+                        f"多 ${tier_impact['extra_usd']:.4f}），輸出費用另計。請按「同意並送出」後才會執行。"
+                    ),
+                    "upstream_message": None,
+                    "retry_after_seconds": None,
+                    "suspected_windows": [],
+                    "local_estimate": None,
+                    "details": {**tier_impact, "input_tokens": projected_tokens_high},
                 }
             },
         )

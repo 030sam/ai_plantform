@@ -68,8 +68,12 @@ def failsafe_session():
 
 
 @pytest.mark.asyncio
-async def test_unknown_price_failsafe_and_allow_override(failsafe_session):
+async def test_unknown_price_failsafe_and_allow_override(failsafe_session, monkeypatch):
     """P1-25: 付費 Key + USD 上限 + 查無單價 -> 403 PRICE_UNKNOWN 且上游呼叫 0 次；設定單價或 allow_unknown_price=True 後可送出。"""
+    # D-032：LiteLLM 1.109.3 內建價格表已收錄 claude-sonnet-5-5。本測試要驗證「完全查無單價」的情境，
+    # 因此暫時清空 LiteLLM 價格表，避免結果取決於套件版本。
+    import litellm
+    monkeypatch.setattr(litellm, "model_cost", {})
     session, session_maker = failsafe_session
 
     async def override_get_db():

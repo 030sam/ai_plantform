@@ -80,10 +80,27 @@ export interface EstimateTokens {
   is_estimated: boolean;
 }
 
+export interface EstimateTieredCost {
+  applies: boolean;
+  threshold_tokens: number;
+  tier_calls: number;
+  base_usd_low: number;
+  base_usd_high: number;
+  extra_usd_low: number;
+  extra_usd_high: number;
+  base_input_price_per_m: number;
+  base_output_price_per_m: number;
+  tier_input_price_per_m: number;
+  tier_output_price_per_m: number;
+  source?: string | null;
+}
+
 export interface EstimateCost {
   usd_low: number | null;
   usd_high: number | null;
   reason: string | null;
+  /** D-034：套用長上下文階梯價時才會出現 */
+  tiered?: EstimateTieredCost | null;
 }
 
 export interface EstimateRateLimitHint {
@@ -95,7 +112,7 @@ export interface EstimateRateLimitHint {
   note?: string | null;
 }
 
-export type WarningCode = 'MAP_REDUCE_OVERHEAD' | 'FREE_TIER_DATA_POLICY' | 'NEAR_SOFT_LIMIT' | string;
+export type WarningCode = 'MAP_REDUCE_OVERHEAD' | 'FREE_TIER_DATA_POLICY' | 'NEAR_SOFT_LIMIT' | 'TIERED_PRICING' | string;
 
 export interface EstimateResponse {
   action_id: string;
@@ -137,6 +154,7 @@ export const ERROR_CODE_MESSAGES: Record<string, string> = {
   ACTION_DOC_TOO_LONG: '此文件長度超過單次直接處理功能的限制，請改用摘要、重點整理等分塊功能。',
   ESTIMATE_NOT_CONFIRMED: '尚未完成或缺少費用預估確認，請先執行預估並按下確認。',
   ESTIMATE_STALE: '預估結果已過期（附件、模型、金鑰、功能或參數已變更），請重新預估。',
+  TIERED_PRICE_CONFIRM_REQUIRED: '本次輸入超過長上下文門檻，將改用較高的階梯單價，請確認金額並按下同意後再執行。',
   KEY_UNUSABLE: '所選 API 金鑰不存在、已刪除或目前不可用，請重新選擇有效金鑰。',
   QUOTA_HARD_LIMIT: '已達當月用量或費用硬上限（含本次預估），系統已拒絕送出以避免超額。',
   PRICE_UNKNOWN: '付費金鑰查無此模型單價，請先於「金鑰管理」設定單價，或開啟「允許未知單價模型照常送出」。',
@@ -189,6 +207,7 @@ export const WARNING_CODE_MESSAGES: Record<string, string> = {
   MAP_REDUCE_OVERHEAD: '分塊 Map-Reduce 總輸入 Token 消耗通常約為原文的 1.2～1.6 倍。',
   FREE_TIER_DATA_POLICY: '免費層提示：依供應商（例如 Google Gemini 免費層）條款，輸入內容可能被用於改善產品與服務。',
   NEAR_SOFT_LIMIT: '本機估算已接近設定的軟上限或配額警戒線，請留意呼叫次數與費用消耗。',
+  TIERED_PRICING: '本次有呼叫的輸入超過長上下文門檻，該次呼叫的輸入與輸出都會改用較高的階梯單價。',
 };
 
 export function getFriendlyErrorMessage(code?: string | null, serverMessage?: string | null): string {

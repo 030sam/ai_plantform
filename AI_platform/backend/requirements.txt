@@ -1,35 +1,38 @@
 # ==============================================================
-# 後端套件依賴清單 (鎖定穩定相容版本，相容 Python 3.10+)
+# Backend dependencies (pinned compatible ranges, Python 3.10+)
+# NOTE: keep this file ASCII-only so pip works under Windows cp950 locale.
 # ==============================================================
 
-# Web 框架與伺服器
+# Web framework and server
 fastapi>=0.115.0,<0.116.0
 uvicorn[standard]>=0.32.0,<0.35.0
-pydantic>=2.9.0,<2.11.0
-pydantic-settings>=2.6.0,<2.8.0
+# D-032: >=2.12 needed by litellm 1.109.3 (Field exclude_if, ReadOnly TypedDict); checked with fastapi 0.115
+pydantic>=2.12.0,<2.13.0
+pydantic-settings>=2.14.1,<3.0.0
 sse-starlette>=2.1.0,<2.3.0
 python-multipart>=0.0.12,<0.1.0
 
-# PDF 解析 (Phase 2，依 D-021：PyMuPDF 為 AGPL-3.0 / 商業雙授權，本專案限單機自用不對外散布)
+# PDF parsing (Phase 2, D-021: PyMuPDF is AGPL-3.0 / commercial; local single-user use only)
 pymupdf>=1.24.0,<2.0.0
 
-# LLM 調度 (統一介面)
-litellm>=1.52.0,<1.56.0
+# LLM routing (unified interface)
+# D-032: exact pin (replaces D-017 <1.56); re-check llm_patches and stream tests before upgrading
+litellm==1.109.3
 
-# 資料庫與 ORM
+# Database and ORM
 sqlalchemy>=2.0.35,<2.1.0
 aiomysql>=0.2.0,<0.3.0
 aiosqlite>=0.20.0,<0.22.0
 alembic>=1.13.0,<1.15.0
 cryptography>=43.0.0,<45.0.0
 
-# Windows 時區相容性與環境設定
+# Windows timezone data and env settings
 tzdata>=2024.1
 python-dotenv>=1.0.1
 
-# 測試套件
+# Test tools
 pytest>=8.3.0,<8.4.0
 pytest-asyncio>=0.24.0,<0.26.0
-httpx>=0.27.0,<0.29.0
+httpx>=0.28.0,<1.0.0
 pytest-mock>=3.14.0
 pytest-socket>=0.7.0

@@ -29,7 +29,7 @@ from app.services.limit_reference import LimitReferenceService
 from app.services.llm import LLMService
 from app.services.pdf_actions import get_action_definition, validate_action_params
 from app.services.quota import get_taipei_month_start_utc
-from app.services.usage import resolve_model_pricing
+from app.services.usage import compute_request_cost, describe_tier_impact, resolve_model_pricing
 
 DEFAULT_CHUNK_TARGET_TOKENS = 3500
 DEFAULT_CHUNK_OVERLAP_TOKENS = 200
@@ -103,8 +103,10 @@ def count_text_tokens(
         tok = int(litellm.token_counter(model=target_model, text=text))
         if tok > 0:
             return tok, False
-    except Exception:
-        pass
+    except Exception as exc:
+        from app.services.llm import warn_token_counter_failure
+
+        warn_token_counter_failure(exc)
 
     return estimate_text_tokens_cjk_heuristic(text), True
 
@@ -301,6 +303,25 @@ def _estimate_reduce_layers(
     return total_calls, layers
 
 
+def _split_per_call(
+    chunks: List[Dict[str, Any]],
+    output_low: int,
+    output_high: int,
+    used_heuristic: bool,
+) -> Tuple[List[Tuple[int, int]], List[Tuple[int, int]]]:
+    """D-034：map_only 逐塊呼叫的 (輸入, 輸出) 拆分；輸出依各塊 Token 比例分配。"""
+    factor = 1.2 if used_heuristic else 1.0
+    total = sum(int(c["tokens"]) for c in chunks) or 1
+    low: List[Tuple[int, int]] = []
+    high: List[Tuple[int, int]] = []
+    for c in chunks:
+        tok = int(c["tokens"])
+        share = tok / total
+        low.append((tok + PROMPT_OVERHEAD_TOKENS, int(output_low * share)))
+        high.append((int(math.ceil((tok + PROMPT_OVERHEAD_TOKENS) * factor)), int(math.ceil(output_high * share))))
+    return low, high
+
+
 def compute_estimate_digest(
     attachment_sha256: str,
     api_key_id: Optional[int],
@@ -419,6 +440,8 @@ async def build_pdf_estimate(
         input_high = int(math.ceil(input_low * (1.2 if used_heuristic else 1.0)))
         output_low = 150
         output_high = 1000
+        calls_low = [(input_low, output_low)]
+        calls_high = [(input_high, output_high)]
     else:
         chunks = chunk_pages(
             pages,
@@ -449,6 +472,9 @@ async def build_pdf_estimate(
             # 13-phase2-quick-actions.md §5：翻譯輸出與原文相近，高估取 1.5x D
             output_low = max(int(doc_tokens * 0.8), 100)
             output_high = max(int(math.ceil(doc_tokens * 1.5)), 200)
+            calls_low, calls_high = _split_per_call(
+                chunks, output_low, output_high, used_heuristic
+            )
         elif chunk_count <= 1:
             # map_reduce 功能遇短文件自動降為 direct
             strategy = "direct"
@@ -457,6 +483,8 @@ async def build_pdf_estimate(
             input_high = int(math.ceil(input_low * (1.2 if used_heuristic else 1.0)))
             output_low = 300
             output_high = REDUCE_OUTPUT_MAX_TOKENS
+            calls_low = [(input_low, output_low)]
+            calls_high = [(input_high, output_high)]
         else:
             strategy = "map_reduce"
             reduce_calls, _ = _estimate_reduce_layers(
@@ -472,6 +500,15 @@ async def build_pdf_estimate(
             input_high = int(math.ceil((map_input + reduce_in_high) * (1.2 if used_heuristic else 1.0)))
             output_low = chunk_count * 150 + 500
             output_high = chunk_count * MAP_SUMMARY_MAX_TOKENS + REDUCE_OUTPUT_MAX_TOKENS
+            # D-034：逐呼叫拆分，供階梯價判斷（多層 Reduce 保守視為一次 Reduce 呼叫，容易高估、不會低估）
+            factor = 1.2 if used_heuristic else 1.0
+            calls_low = [(int(c["tokens"]) + PROMPT_OVERHEAD_TOKENS, 150) for c in chunks]
+            calls_low.append((reduce_in_low, 500))
+            calls_high = [
+                (int(math.ceil((int(c["tokens"]) + PROMPT_OVERHEAD_TOKENS) * factor)), MAP_SUMMARY_MAX_TOKENS)
+                for c in chunks
+            ]
+            calls_high.append((int(math.ceil(reduce_in_high * factor)), REDUCE_OUTPUT_MAX_TOKENS))
 
     # 費用計算
     billing_mode = (key_obj.billing_mode or "free").lower() if key_obj else "free"
@@ -487,6 +524,32 @@ async def build_pdf_estimate(
             usd_low = round((input_low / 1_000_000) * in_pm + (output_low / 1_000_000) * out_pm, 6)
             usd_high = round((input_high / 1_000_000) * in_pm + (output_high / 1_000_000) * out_pm, 6)
             cost_info = {"usd_low": usd_low, "usd_high": usd_high, "reason": None}
+            # D-034：任一次呼叫的輸入超過階梯門檻時，改用逐呼叫階梯價，並附上與基本價的差額
+            tier_high = describe_tier_impact(pricing, calls_high)
+            if tier_high is not None:
+                tiered_low = round(sum(compute_request_cost(pricing, i, o) for i, o in calls_low), 6)
+                tiered_high = round(sum(compute_request_cost(pricing, i, o) for i, o in calls_high), 6)
+                tiered_low = max(tiered_low, usd_low)
+                tiered_high = max(tiered_high, usd_high)
+                cost_info = {
+                    "usd_low": tiered_low,
+                    "usd_high": tiered_high,
+                    "reason": None,
+                    "tiered": {
+                        "applies": True,
+                        "threshold_tokens": tier_high["threshold_tokens"],
+                        "tier_calls": tier_high["tier_calls"],
+                        "base_usd_low": usd_low,
+                        "base_usd_high": usd_high,
+                        "extra_usd_low": round(tiered_low - usd_low, 6),
+                        "extra_usd_high": round(tiered_high - usd_high, 6),
+                        "base_input_price_per_m": tier_high["base_input_price_per_m"],
+                        "base_output_price_per_m": tier_high["base_output_price_per_m"],
+                        "tier_input_price_per_m": tier_high["tier_input_price_per_m"],
+                        "tier_output_price_per_m": tier_high["tier_output_price_per_m"],
+                        "source": tier_high["source"],
+                    },
+                }
 
     # 確認門檻 (Q27)
     if strategy in ("map_reduce", "map_only"):
@@ -495,8 +558,14 @@ async def build_pdf_estimate(
         threshold = settings.DIRECT_CONFIRM_TOKEN_THRESHOLD
         requires_confirmation = bool(threshold is not None and input_high >= int(threshold))
 
+    # D-034：套用階梯價時一律要求使用者確認
+    if cost_info.get("tiered"):
+        requires_confirmation = True
+
     # 警示代碼
     warnings: List[str] = []
+    if cost_info.get("tiered"):
+        warnings.append("TIERED_PRICING")
     if strategy in ("map_reduce", "map_only"):
         warnings.append("MAP_REDUCE_OVERHEAD")
     if key_obj is not None and billing_mode == "free":

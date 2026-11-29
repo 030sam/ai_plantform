@@ -1,7 +1,7 @@
 import datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +16,18 @@ class PricingUpsertRequest(BaseModel):
     input_price_per_m: float = Field(..., ge=0)
     output_price_per_m: float = Field(..., ge=0)
     source_note: Optional[str] = Field(None, max_length=255)
+    # D-034：長上下文階梯價（選填；三欄需同時填寫或同時留空）
+    tier_threshold_tokens: Optional[int] = Field(None, gt=0)
+    input_price_per_m_above: Optional[float] = Field(None, ge=0)
+    output_price_per_m_above: Optional[float] = Field(None, ge=0)
+
+    @model_validator(mode="after")
+    def _tier_all_or_none(self):
+        vals = (self.tier_threshold_tokens, self.input_price_per_m_above, self.output_price_per_m_above)
+        filled = [v is not None for v in vals]
+        if any(filled) and not all(filled):
+            raise ValueError("階梯價需同時填寫門檻 Token 數、超過門檻後的輸入與輸出單價，或全部留空")
+        return self
 
 
 class PricingResponse(BaseModel):
@@ -25,6 +37,9 @@ class PricingResponse(BaseModel):
     input_price_per_m: float
     output_price_per_m: float
     source_note: Optional[str]
+    tier_threshold_tokens: Optional[int] = None
+    input_price_per_m_above: Optional[float] = None
+    output_price_per_m_above: Optional[float] = None
     updated_at: datetime.datetime
 
 
@@ -36,6 +51,9 @@ def _to_response(row: ModelPricing) -> PricingResponse:
         input_price_per_m=float(row.input_price_per_m),
         output_price_per_m=float(row.output_price_per_m),
         source_note=row.source_note,
+        tier_threshold_tokens=int(row.tier_threshold_tokens) if row.tier_threshold_tokens is not None else None,
+        input_price_per_m_above=float(row.input_price_per_m_above) if row.input_price_per_m_above is not None else None,
+        output_price_per_m_above=float(row.output_price_per_m_above) if row.output_price_per_m_above is not None else None,
         updated_at=row.updated_at,
     )
 
@@ -67,6 +85,9 @@ async def upsert_pricing(
         existing.input_price_per_m = req.input_price_per_m
         existing.output_price_per_m = req.output_price_per_m
         existing.source_note = req.source_note
+        existing.tier_threshold_tokens = req.tier_threshold_tokens
+        existing.input_price_per_m_above = req.input_price_per_m_above
+        existing.output_price_per_m_above = req.output_price_per_m_above
         existing.updated_at = now_utc
         await db.commit()
         await db.refresh(existing)
@@ -78,6 +99,9 @@ async def upsert_pricing(
         input_price_per_m=req.input_price_per_m,
         output_price_per_m=req.output_price_per_m,
         source_note=req.source_note,
+        tier_threshold_tokens=req.tier_threshold_tokens,
+        input_price_per_m_above=req.input_price_per_m_above,
+        output_price_per_m_above=req.output_price_per_m_above,
         updated_at=now_utc,
     )
     db.add(row)

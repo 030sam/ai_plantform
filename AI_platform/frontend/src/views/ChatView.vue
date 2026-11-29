@@ -331,6 +331,54 @@ function onModelQuickSelect(newModelId: string, newBaseUrl?: string) {
 }
 
 const inputText = ref('');
+
+// D-034：一般聊天超過長上下文門檻時，需使用者按「同意並送出」才會以階梯價執行
+interface PendingTierConfirm {
+  text: string;
+  model: string;
+  keyId: number | null;
+  detail: Record<string, any> | null;
+  message: string;
+}
+const pendingTierConfirms = ref<Record<number, PendingTierConfirm>>({});
+const activeTierConfirm = computed<PendingTierConfirm | null>(() =>
+  activeConvId.value !== null ? (pendingTierConfirms.value[activeConvId.value] ?? null) : null
+);
+let confirmTieredForNextSend = false;
+
+function clearTierConfirm(convId: number | null) {
+  if (convId === null) return;
+  if (!(convId in pendingTierConfirms.value)) return;
+  const next = { ...pendingTierConfirms.value };
+  delete next[convId];
+  pendingTierConfirms.value = next;
+}
+
+function formatTierUsd(val: unknown): string {
+  const n = Number(val);
+  return Number.isFinite(n) ? `$${n.toFixed(4)}` : '未提供';
+}
+
+async function agreeTierConfirm() {
+  const convId = activeConvId.value;
+  const pending = activeTierConfirm.value;
+  if (convId === null || !pending || isStreaming.value) return;
+  clearTierConfirm(convId);
+  inputText.value = pending.text;
+  // 若使用者在確認前換了模型或金鑰，同意不沿用；後端會依新設定重新判斷是否需要確認
+  confirmTieredForNextSend = pending.model === selectedModel.value && pending.keyId === selectedKeyId.value;
+  await sendMessage();
+}
+
+function cancelTierConfirm() {
+  const convId = activeConvId.value;
+  const pending = activeTierConfirm.value;
+  if (convId === null || !pending) return;
+  clearTierConfirm(convId);
+  if (!inputText.value.trim()) {
+    inputText.value = pending.text;
+  }
+}
 const messagesContainer = ref<HTMLElement | null>(null);
 
 // ---- 第二階段 PDF 分析與快速功能狀態 ----
@@ -350,7 +398,6 @@ const lastEstimateDocTokens = ref<number | null>(null);
 const isLongDocForQa = ref(false);
 
 // ---- 輸入框直覺式 PDF 上傳與夾帶生成狀態 ----
-const composerFileInputEl = ref<HTMLInputElement | null>(null);
 const composerAttachment = ref<AttachmentItem | null>(null);
 const composerUploadState = ref<'idle' | 'uploading' | 'analyzing'>('idle');
 const composerUploadProgress = ref(0);
@@ -358,6 +405,7 @@ const composerUploadingFilename = ref('');
 const isChatDragOver = ref(false);
 let composerUploadAbort: AbortController | null = null;
 let dragEnterCounter = 0;
+const pdfUploadZoneRef = ref<InstanceType<typeof PdfUploadZone> | null>(null);
 
 const selectedKeyObj = computed(() => keys.value.find(k => k.id === selectedKeyId.value) ?? null);
 const effectiveKeyObj = computed(() => {
@@ -383,20 +431,6 @@ function resetPdfFlowState(clearAttachments = false) {
   estimatesByAction.value = {};
   lastEstimateDocTokens.value = null;
   isLongDocForQa.value = false;
-}
-
-function triggerComposerFilePicker() {
-  if (isStreaming.value || composerUploadState.value !== 'idle' || isEstimating.value) return;
-  composerFileInputEl.value?.click();
-}
-
-function onComposerFileChange(evt: Event) {
-  const input = evt.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = '';
-  if (file) {
-    handleQuickPdfUpload(file);
-  }
 }
 
 function hasDragFiles(evt: DragEvent): boolean {
@@ -431,11 +465,16 @@ function onChatDrop(evt: DragEvent) {
   evt.preventDefault();
   dragEnterCounter = 0;
   isChatDragOver.value = false;
-  if (isStreaming.value || composerUploadState.value !== 'idle' || isEstimating.value) return;
   const file = evt.dataTransfer?.files?.[0];
-  if (file) {
-    handleQuickPdfUpload(file);
+  if (!file) return;
+  // D-035：PDF 功能面板開啟時，拖放一律交給面板上傳（加入面板清單並設為目前檔案），不走聊天快速上傳
+  if (showPdfPanel.value) {
+    if (isStreaming.value || isPdfRunning.value) return;
+    pdfUploadZoneRef.value?.uploadFile(file);
+    return;
   }
+  if (isStreaming.value || composerUploadState.value !== 'idle' || isEstimating.value) return;
+  handleQuickPdfUpload(file);
 }
 
 function cancelComposerUpload() {
@@ -896,6 +935,8 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
         action_id: estimate.action_id,
         params: selectedActionParams.value,
         estimate_digest: estimate.estimate_digest,
+        // D-034：只有預估套用階梯價（必經預估卡按下確認）時才帶同意旗標
+        ...(estimate.cost?.tiered?.applies ? { confirm_tiered_pricing: true } : {}),
       },
       {
         onMeta: (metaData) => {
@@ -1378,6 +1419,9 @@ async function sendMessage() {
   }
 
   const sendModel = selectedModel.value;
+  const confirmTiered = confirmTieredForNextSend;
+  confirmTieredForNextSend = false;
+  clearTierConfirm(targetConvId);
   setConvError(targetConvId, '');
   setConvWarning(targetConvId, '');
   globalErrorBanner.value = '';
@@ -1413,6 +1457,7 @@ async function sendMessage() {
         api_key_id: effectiveApiKeyId,
         model: sendModel,
         base_url: trimmedCustomBaseUrl || undefined,
+        ...(confirmTiered ? { confirm_tiered_pricing: true } : {}),
       },
       {
         onMeta: (metaData) => {
@@ -1444,6 +1489,18 @@ async function sendMessage() {
   } catch (err: any) {
     if (err.name === 'AbortError') {
       console.log('使用者手動中止生成');
+    } else if (err.errorCode === 'TIERED_PRICE_CONFIRM_REQUIRED') {
+      // D-034：尚未建立訊息、未呼叫模型；顯示階梯價確認面板，按「同意並送出」才會重送
+      pendingTierConfirms.value = {
+        ...pendingTierConfirms.value,
+        [targetConvId]: {
+          text,
+          model: sendModel,
+          keyId: selectedKeyId.value,
+          detail: (err.errorDetail?.details as Record<string, any>) ?? null,
+          message: err.errorDetail?.message || err.message || '本次輸入超過長上下文門檻，將改用階梯價',
+        },
+      };
     } else {
       setConvError(targetConvId, err.message || '連線錯誤');
     }
@@ -1519,8 +1576,14 @@ onMounted(() => {
       <div v-if="isChatDragOver" class="chat-drop-overlay" data-testid="chat-drop-overlay">
         <div class="chat-drop-box">
           <Upload :size="28" />
-          <strong>放開滑鼠即可上傳 PDF 至目前對話</strong>
-          <span>支援 20 MB／500 頁以內文字型 PDF</span>
+          <template v-if="showPdfPanel">
+            <strong>放開滑鼠即可上傳到 PDF 功能面板</strong>
+            <span>會加入面板的檔案清單並設為目前檔案；支援 20 MB／500 頁以內文字型 PDF</span>
+          </template>
+          <template v-else>
+            <strong>放開滑鼠即可上傳 PDF 至目前對話</strong>
+            <span>支援 20 MB／500 頁以內文字型 PDF</span>
+          </template>
         </div>
       </div>
       <!-- 頂部標題、模型、Key 與主題切換 -->
@@ -1586,6 +1649,55 @@ onMounted(() => {
         <button class="banner-close" type="button" title="關閉" @click="clearActiveError">
           <X :size="15" />
         </button>
+      </div>
+
+      <!-- D-034：長上下文階梯價確認（未按同意前不會送出、不會計費） -->
+      <div
+        v-if="activeTierConfirm"
+        class="tier-confirm-panel"
+        role="alertdialog"
+        aria-label="長上下文階梯價確認"
+        data-testid="tier-confirm-panel"
+      >
+        <div class="tier-confirm-title">
+          <CircleAlert :size="16" />
+          <strong>本次會套用長上下文階梯價，需要你同意才會送出</strong>
+        </div>
+        <ul v-if="activeTierConfirm.detail" class="tier-confirm-list">
+          <li>
+            本次輸入約 {{ Number(activeTierConfirm.detail.input_tokens || 0).toLocaleString() }} Tokens，
+            超過 {{ Number(activeTierConfirm.detail.threshold_tokens || 0).toLocaleString() }} Tokens 門檻
+          </li>
+          <li>
+            輸入單價：{{ formatTierUsd(activeTierConfirm.detail.base_input_price_per_m) }} →
+            <strong>{{ formatTierUsd(activeTierConfirm.detail.tier_input_price_per_m) }}</strong> ／ 1M Tokens
+          </li>
+          <li>
+            輸出單價：{{ formatTierUsd(activeTierConfirm.detail.base_output_price_per_m) }} →
+            <strong>{{ formatTierUsd(activeTierConfirm.detail.tier_output_price_per_m) }}</strong> ／ 1M Tokens
+          </li>
+          <li data-testid="tier-confirm-amount">
+            輸入費用約 <strong>{{ formatTierUsd(activeTierConfirm.detail.tiered_usd) }}</strong>
+            （基本價 {{ formatTierUsd(activeTierConfirm.detail.base_usd) }}，多
+            <strong>{{ formatTierUsd(activeTierConfirm.detail.extra_usd) }}</strong>）；輸出費用依實際長度另計
+          </li>
+          <li>本機估算，實際以帳單為準</li>
+        </ul>
+        <p v-else class="tier-confirm-text">{{ activeTierConfirm.message }}</p>
+        <div class="tier-confirm-actions">
+          <button type="button" class="btn-tier-cancel" data-testid="tier-cancel-btn" @click="cancelTierConfirm">
+            取消
+          </button>
+          <button
+            type="button"
+            class="btn-tier-agree"
+            data-testid="tier-agree-btn"
+            :disabled="isStreaming"
+            @click="agreeTierConfirm"
+          >
+            同意並送出
+          </button>
+        </div>
       </div>
 
       <!-- 軟上限 / 限流警告橫幅 (SSE warning 事件) -->
@@ -1655,6 +1767,7 @@ onMounted(() => {
         </header>
 
         <PdfUploadZone
+          ref="pdfUploadZoneRef"
           :conversation-id="activeConvId"
           :selected-attachment-id="selectedAttachment?.id ?? null"
           :disabled="isStreaming || isPdfRunning"
@@ -1700,15 +1813,6 @@ onMounted(() => {
 
       <!-- 底部輸入列 -->
       <footer class="chat-input-area">
-        <input
-          ref="composerFileInputEl"
-          type="file"
-          accept=".pdf,application/pdf"
-          class="sr-only-input"
-          data-testid="composer-pdf-file-input"
-          @change="onComposerFileChange"
-        />
-
         <div class="input-wrapper">
           <!-- 上傳中即時進度列 -->
           <div
@@ -1782,17 +1886,6 @@ onMounted(() => {
 
           <div class="input-bar">
             <div class="input-bar-left">
-              <button
-                type="button"
-                class="quick-upload-btn"
-                data-testid="quick-upload-pdf-btn"
-                :disabled="isStreaming || isEstimating || composerUploadState !== 'idle'"
-                title="直接選擇 PDF 檔案上傳並夾帶到對話送出"
-                @click="triggerComposerFilePicker"
-              >
-                <Upload :size="14" />
-                <span>上傳 PDF</span>
-              </button>
               <button
                 type="button"
                 :class="['pdf-toggle-btn', { active: showPdfPanel }]"
@@ -2048,6 +2141,69 @@ onMounted(() => {
 .error-banner span,
 .warning-banner span {
   flex: 1;
+}
+
+.tier-confirm-panel {
+  margin: 12px 24px 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--t-warn-bg);
+  border: 1px solid var(--t-warn-border);
+  color: var(--t-warn-fg);
+  font-size: 0.84rem;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tier-confirm-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tier-confirm-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tier-confirm-text {
+  margin: 0;
+}
+
+.tier-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.btn-tier-cancel,
+.btn-tier-agree {
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--t-warn-border);
+}
+
+.btn-tier-cancel {
+  background: transparent;
+  color: inherit;
+}
+
+.btn-tier-agree {
+  background: var(--t-warn-dot);
+  color: #fff;
+  border-color: transparent;
+}
+
+.btn-tier-agree:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .warning-banner {
@@ -2481,17 +2637,6 @@ onMounted(() => {
   cursor: not-allowed;
 }
 
-.sr-only-input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  border: 0;
-}
-
 .chat-drop-overlay {
   position: absolute;
   inset: 12px;
@@ -2521,32 +2666,6 @@ onMounted(() => {
 .chat-drop-box span {
   font-size: 0.8rem;
   color: var(--t-text-muted);
-}
-
-.quick-upload-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 11px;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--t-border-accent);
-  background: var(--t-primary-soft);
-  color: var(--t-primary-text);
-  font-family: inherit;
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.2s;
-}
-
-.quick-upload-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px -4px var(--t-primary-shadow);
-}
-
-.quick-upload-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .composer-upload-bar,

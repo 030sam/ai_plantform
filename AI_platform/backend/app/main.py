@@ -15,6 +15,7 @@ from app.api.models import router as models_router
 from app.api.pricing import router as pricing_router
 from app.api.attachments import router as attachments_router
 from app.api.pdf_run import router as pdf_run_router
+from app.services.llm import litellm_offline_status
 
 logger = logging.getLogger("app.main")
 
@@ -36,6 +37,12 @@ async def cleanup_stale_streaming_messages(session_factory=None) -> int:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    status = litellm_offline_status()
+    logger.warning(
+        "LiteLLM %s：%s",
+        status.get("litellm_version") or "未知版本",
+        status["message"],
+    )
     try:
         cleaned = await cleanup_stale_streaming_messages()
         if cleaned > 0:
@@ -83,7 +90,9 @@ async def health_check():
         "app": settings.APP_NAME,
         "version": settings.APP_VERSION,
         "llm_mode": settings.LLM_MODE,
-        "bind_host": settings.HOST
+        "bind_host": settings.HOST,
+        # D-034：LiteLLM 離線模式狀態（介面頂端顯示「離線模式」標示）
+        "litellm": litellm_offline_status(),
     }
 
 

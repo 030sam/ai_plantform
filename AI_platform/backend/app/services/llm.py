@@ -3,32 +3,95 @@ from typing import AsyncGenerator, Dict, Any, List, Optional
 
 # 依 expected-issues.md E1：停用遠端 GitHub 價格表，使用本機備援，避免連線逾時或阻塞
 os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+# D-034：LiteLLM 1.109.3 的離線模式。LiteLLM 自行抓取的價格表、檢查與 tokenizer 一律改用套件內附版本或略過，
+# 不會連外更新（實際的模型 API 呼叫不受影響）。必須在第一次 import litellm 之前設定。
+# 只有在啟動前於系統環境變數明確設為 false 才會關閉（不建議）。
+os.environ.setdefault("LITELLM_OFFLINE_MODE", "true")
+
+
+_litellm_version_cache: dict = {}
+
+
+def _installed_litellm_version():
+    """
+    查詢已安裝的 litellm 版本並快取（只查一次）。
+    importlib.metadata 每次呼叫都會掃描 site-packages 的套件資訊；/api/health 會被頻繁呼叫，
+    且在 PDF 解析執行緒佔用 GIL 時，這段同步檔案掃描會被放大成明顯延遲（T-P2-12 曾因此超過 250ms）。
+    """
+    if "v" not in _litellm_version_cache:
+        try:
+            from importlib.metadata import version as _pkg_version
+
+            _litellm_version_cache["v"] = _pkg_version("litellm")
+        except Exception:
+            _litellm_version_cache["v"] = None
+    return _litellm_version_cache["v"]
+
+
+def litellm_offline_status() -> dict:
+    """回傳 LiteLLM 離線狀態，供 /api/health 與介面提示使用（D-034）。"""
+    offline = os.environ.get("LITELLM_OFFLINE_MODE", "").strip().lower() == "true"
+    local_cost_map = os.environ.get("LITELLM_LOCAL_MODEL_COST_MAP", "").strip().lower() == "true"
+    version = _installed_litellm_version()
+    return {
+        "offline_mode": offline,
+        "local_cost_map": local_cost_map,
+        "litellm_version": version,
+        "message": (
+            "離線模式：不連外更新價格表，使用 LiteLLM 內附資料"
+            if (offline or local_cost_map)
+            else "LiteLLM 可能連外更新價格表"
+        ),
+    }
 
 from app.core.config import settings
 from app.services.fake_provider import FakeProvider
 
-# 模型註冊表 (依 D-002 與 expected-issues.md E1：不依賴 LiteLLM 內建表)
+
+_token_counter_warned = False
+
+
+def warn_token_counter_failure(exc: BaseException) -> None:
+    """litellm.token_counter 失敗而改用 CJK 估算時記錄一次警告（D-032：避免估算靜默偏低）。"""
+    global _token_counter_warned
+    if _token_counter_warned:
+        return
+    _token_counter_warned = True
+    import logging
+
+    logging.getLogger("app.services.llm").warning(
+        "litellm.token_counter 失敗，改用 CJK 啟發式估算（數值可能偏低）：%s: %s",
+        type(exc).__name__,
+        str(exc)[:300],
+    )
+
+# 模型註冊表 (依 D-002 與 expected-issues.md E1：執行時不依賴 LiteLLM 內建表)
+# D-034（2026-11-28）：數值已對照 LiteLLM 1.109.3 內附 model_prices_and_context_window_backup.json 校正；
+# LiteLLM 表中查無的模型維持原值。專案值若高於實際上限，滑動視窗可能送出超過上限的內容，故寧可保守。
 # 依官方發布時間由新到舊排序
 MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
     # === Google Gemini 4 系列 (最新) ===
     "gemini-4-hydrogen": {
+        # D-034：LiteLLM gemini/gemini-4-hydrogen 輸入 1,048,576；其輸出欄寫 1,048,576 疑為資料誤植，採 65,536
         "litellm_model": "gemini/gemini-4-hydrogen",
         "provider": "gemini",
-        "context_window": 2097152,
-        "max_output_tokens": 8192,
+        "context_window": 1048576,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     "gemini-4-argon": {
+        # D-034：同上（gemini/gemini-4-argon）
         "litellm_model": "gemini/gemini-4-argon",
         "provider": "gemini",
-        "context_window": 2097152,
-        "max_output_tokens": 8192,
+        "context_window": 1048576,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     "gemini-4-carbon": {
+        # D-034：LiteLLM 無資料；比照同系列取 1,048,576（原 2,097,152 無來源）
         "litellm_model": "gemini/gemini-4-carbon",
         "provider": "gemini",
-        "context_window": 2097152,
+        "context_window": 1048576,
         "max_output_tokens": 8192,
         "default_thinking": None,
     },
@@ -55,71 +118,80 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
     },
     # === Google Gemini 3.8 系列 ===
     "gemini-3.8-flash": {
+        # D-034：LiteLLM 1,048,576 / 65,536
         "litellm_model": "gemini/gemini-3.8-flash",
         "provider": "gemini",
         "context_window": 1048576,
-        "max_output_tokens": 8192,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     # === Google Gemini 3.6 系列 ===
     "gemini-3.6-flash": {
+        # D-034：LiteLLM 1,048,576 / 65,536
         "litellm_model": "gemini/gemini-3.6-flash",
         "provider": "gemini",
         "context_window": 1048576,
-        "max_output_tokens": 8192,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     # === Google Gemini 3.5 系列 ===
     "gemini-3.5-flash-lite": {
+        # D-034：LiteLLM 1,048,576 / 65,536
         "litellm_model": "gemini/gemini-3.5-flash-lite",
         "provider": "gemini",
         "context_window": 1048576,
-        "max_output_tokens": 8192,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     # === Google Gemini 3.1 系列 ===
     "gemini-3.1-flash-lite": {
+        # D-034：LiteLLM 1,048,576 / 65,536
         "litellm_model": "gemini/gemini-3.1-flash-lite",
         "provider": "gemini",
         "context_window": 1048576,
-        "max_output_tokens": 8192,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     "gemini-3.1-pro": {
+        # D-034：LiteLLM gemini/gemini-3.1-pro-preview 1,048,576 / 65,536（原 2,097,152）
         "litellm_model": "gemini/gemini-3.1-pro",
         "provider": "gemini",
-        "context_window": 2097152,
-        "max_output_tokens": 8192,
+        "context_window": 1048576,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     # === Google Gemini 3 系列 ===
     "gemini-3-flash": {
+        # D-034：LiteLLM gemini/gemini-3-flash-preview 1,048,576 / 65,536
         "litellm_model": "gemini/gemini-3-flash",
         "provider": "gemini",
         "context_window": 1048576,
-        "max_output_tokens": 8192,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     # === Google Gemini 2.5 系列 ===
     "gemini-2.5-pro": {
+        # D-034：LiteLLM 1,048,576 / 65,536（原 2,097,152）
         "litellm_model": "gemini/gemini-2.5-pro",
         "provider": "gemini",
-        "context_window": 2097152,
-        "max_output_tokens": 8192,
+        "context_window": 1048576,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     "gemini-2.5-flash": {
+        # D-034：LiteLLM 1,048,576 / 65,536
         "litellm_model": "gemini/gemini-2.5-flash",
         "provider": "gemini",
         "context_window": 1048576,
-        "max_output_tokens": 8192,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     "gemini-2.5-flash-lite": {
+        # D-034：LiteLLM 1,048,576 / 65,536
         "litellm_model": "gemini/gemini-2.5-flash-lite",
         "provider": "gemini",
         "context_window": 1048576,
-        "max_output_tokens": 8192,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     # === Google Gemini 2.0 系列 ===
@@ -161,10 +233,11 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "default_thinking": None,
     },
     "deep-research-pro-preview": {
+        # D-034：LiteLLM gemini/deep-research-pro-preview-12-2025 1,048,576 / 65,536（原 2,097,152）
         "litellm_model": "gemini/deep-research-pro-preview",
         "provider": "gemini",
-        "context_window": 2097152,
-        "max_output_tokens": 8192,
+        "context_window": 1048576,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     "gemini-decision-1": {
@@ -175,10 +248,11 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "default_thinking": None,
     },
     "gemini-robotics-er-2-preview": {
+        # D-034：LiteLLM 131,072 / 65,536（原 262,144）
         "litellm_model": "gemini/gemini-robotics-er-2-preview",
         "provider": "gemini",
-        "context_window": 262144,
-        "max_output_tokens": 4096,
+        "context_window": 131072,
+        "max_output_tokens": 65536,
         "default_thinking": None,
     },
     # === Anthropic Claude 系列 (由新到舊) ===
@@ -211,10 +285,11 @@ MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "default_thinking": None,
     },
     "claude-sonnet-5-5": {
+        # D-034：LiteLLM 輸入 1,000,000 / 輸出 128,000；context 刻意維持 200,000 以限制每次送出的歷史量與費用
         "litellm_model": "anthropic/claude-sonnet-5-5",
         "provider": "anthropic",
         "context_window": 200000,
-        "max_output_tokens": 8192,
+        "max_output_tokens": 128000,
         "default_thinking": None,
     }
 }
@@ -357,8 +432,8 @@ class LLMService:
             count = int(litellm.token_counter(model=target_model, messages=messages))
             if count > 0:
                 return count
-        except Exception:
-            pass
+        except Exception as exc:
+            warn_token_counter_failure(exc)
 
         total = 0
         for msg in messages:
@@ -382,8 +457,8 @@ class LLMService:
             count = int(litellm.token_counter(model=target_model, text=text))
             if count > 0:
                 return count
-        except Exception:
-            pass
+        except Exception as exc:
+            warn_token_counter_failure(exc)
         return _count_cjk_aware_text_tokens(text)
 
     async def stream_chat(

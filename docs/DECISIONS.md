@@ -18,6 +18,89 @@
 
 ## 紀錄
 
+### D-035　PDF 上傳入口整理：拖放不重複上傳、移除輸入列「上傳 PDF」按鈕
+- 日期：2026-11-28
+- 角色：【FE 小介】、【QA 小測】
+- 關聯：D-028（輸入框直傳直生成）、`PdfUploadZone.vue`、`ChatView.vue`
+- 決定（依 PO 2026-11-28 要求「直接修改，且補個測試」及決定卡選擇「移除按鈕，保留拖放」；AI 未執行測試）：
+  1. **拖放重複上傳修正**：`PdfUploadZone.vue` 的 dragenter／dragover／dragleave／drop 一律 `stopPropagation`，檔案丟在面板上傳區只由面板上傳，不再同時觸發 `ChatView` 的快速上傳與遮罩；停用時仍 `preventDefault`，不上傳也不交給聊天區。新增 2 項測試（`PdfUploadAndEstimate.spec.ts`）。PO 已執行前端全量 61 passed。
+  2. **移除輸入列「上傳 PDF」按鈕**：兩個入口上傳後都會把檔案掛到輸入框，功能重複。移除按鈕、隱藏的檔案輸入框與對應樣式；保留拖放上傳與「PDF 功能」面板（面板上傳區可點選選檔）。`ChatQuickUploadGenerate.spec.ts` 改以拖放掛載附件，並確認按鈕已不存在。
+  3. **面板開啟時拖放一律進面板**（PO 2026-11-28 要求）：`showPdfPanel` 為開啟時，丟在聊天區任何位置的檔案都轉交 `PdfUploadZone.uploadFile()` 上傳，不走聊天快速上傳；遮罩文字改為「放開滑鼠即可上傳到 PDF 功能面板」。面板已有附件（上傳區未顯示）時，**新檔加入面板清單並設為目前檔案，舊檔保留**（同檔案由後端去重）。面板關閉時維持聊天快速上傳。`ChatQuickUploadGenerate.spec.ts` 新增 2 項測試，並修正上一版第 3 項測試殘留的檔案輸入框參照。
+- 理由：減少重複入口造成的混淆，且不失去任何功能（只少一個一鍵選檔捷徑）。
+- 替代方案：保留兩個按鈕。
+- PO 狀態：✅ 已確認（PO 2026-11-28）；第 2 點待 PO 執行前端全量測試
+
+### D-034　LiteLLM 內建資料整合：模型上限校正、離線模式標示、長上下文階梯價與同意確認
+- 日期：2026-11-28
+- 角色：【BE 小核】、【BE 小料】、【FE 小介】、【QA 小測】、【PM 小專】
+- 關聯：D-032（LiteLLM `1.109.3`）、D-033（Q20）、D-019 / P1-25（`PRICE_UNKNOWN`）、P1-26、硬性規範 #14 / #23 / #24
+- 背景：升級後檢視套件內附 `model_prices_and_context_window_backup.json`（4,555 個模型、154 家供應商），發現專案 `MODEL_REGISTRY` 部分 context window 高於 LiteLLM 值、價格表含長上下文階梯價但專案只用單一價計算，且新版提供 `LITELLM_OFFLINE_MODE`。
+- PO 決定（2026-11-28）：
+  1. LiteLLM 內建價格**維持為備援**（自填單價優先，P1-26 原設計）。
+  2. Context window 與輸出上限「挑成你覺得正常的」。
+  3. 加上 `LITELLM_OFFLINE_MODE=true`，並讓使用者清楚看到提示。
+  4. 支援階梯價，必須讓使用者知道價格會變多少，且要按下同意按鈕才可執行。
+- 實作（**AI 未安裝套件、未執行測試、未發出真實請求**）：
+  1. **`MODEL_REGISTRY` 校正**（`services/llm.py`，來源：LiteLLM 1.109.3 內附表；每筆加註）：
+     - context window 調降至 1,048,576：`gemini-2.5-pro`、`gemini-3.1-pro`（表上為 `-preview`）、`gemini-4-hydrogen`、`gemini-4-argon`、`deep-research-pro-preview`（表上為 `-12-2025`），以及表上無資料的 `gemini-4-carbon`（比照同系列，原 2,097,152 無來源）。
+     - `gemini-robotics-er-2-preview` 調降至 131,072。
+     - 輸出上限改為 65,536：上列 Gemini 與 `gemini-3.8/3.6-flash`、`gemini-3.5/3.1-flash-lite`、`gemini-3-flash`、`gemini-2.5-flash(-lite)`。`gemini-4-hydrogen/argon` 在表上的輸出欄寫 1,048,576，判斷為資料誤植，採 65,536。
+     - `claude-sonnet-5-5`：輸出上限改為 128,000；context 刻意**維持 200,000**（LiteLLM 為 1,000,000），以限制滑動視窗每次送出的歷史量與費用。
+     - 表上查無的模型（claude-3.x、gemini-2.0／1.5、gemma-4 系列名稱不同、antigravity、gemini-decision-1、gemini-4-neon）維持原值。
+  2. **離線模式**：`llm.py` 在 import litellm 前設定 `LITELLM_OFFLINE_MODE=true`（`setdefault`，啟動前於系統環境變數設為 false 才會關閉）；`launcher.py` 啟動時印出「離線模式：不連外更新價格表…」；後端啟動 log 印出 LiteLLM 版本與狀態；`/api/health` 新增 `litellm` 欄位；`App.vue` 頂端顯示「離線模式：不連外更新價格表」標示（滑鼠停留顯示版本與說明）。模型 API 呼叫不受影響。
+  3. **階梯價計價**（`services/usage.py`）：
+     - `resolve_model_pricing()` 回傳新增 `tiers`。自填單價可選填三個新欄位（門檻 Token、超過後輸入／輸出單價）；自填時**只用自填的階梯價**，不混用 LiteLLM。LiteLLM 備援解析 `input/output_cost_per_token_above_{N}k_tokens`（只取標準價，不含 priority／batches／flex／快取價）。
+     - LiteLLM 備援查價改為先查帶供應商前綴的名稱（如 `gemini/gemini-2.5-pro`），再查原名，修正 Gemini API 與 Vertex 價格混用、`gemini-4-*` 查不到的不一致。
+     - 規則：**單次請求輸入 Token 嚴格大於門檻時，該次請求的輸入與輸出全部改用階梯單價**（與 Gemini 官方及 LiteLLM 計價方式一致）。`usage_logs.estimated_cost` 依實際 Token 套用。
+  4. **資料表**：`model_pricing` 新增 nullable 欄位 `tier_threshold_tokens`、`input_price_per_m_above`、`output_price_per_m_above`，Alembic `0004_model_pricing_tiers`（可回退）。`/api/pricing` PUT／GET 支援這三欄（需同時填寫或同時留空）；`KeysView.vue` 單價表單新增「階梯價（選填）」列。
+  5. **同意才執行**：
+     - 一般聊天（`/chat`）：付費 Key、本次預估輸入超過門檻且請求未帶 `confirm_tiered_pricing=true` 時，回 `409 TIERED_PRICE_CONFIRM_REQUIRED`（不建訊息、不呼叫上游），`details` 含門檻、輸入 Token、基本價／階梯價金額、差額與前後單價。前端顯示確認面板（單價變化、輸入費用與差額、「輸出費用另計」），按「同意並送出」才帶旗標重送；同意前若換了模型或金鑰，不沿用同意。
+     - PDF：`build_pdf_estimate()` 逐呼叫判斷（多層 Reduce 保守視為一次 Reduce，可能高估、不會低估）；套用時 `cost.usd_low/high` 改為階梯價金額，新增 `cost.tiered`（基本價、差額、前後單價），`requires_confirmation=true`、警示 `TIERED_PRICING`。預估卡顯示說明與差額，按鈕改為「同意階梯價並執行」；`/pdf-run` 未帶 `confirm_tiered_pricing=true` 時回 `409`。沿用既有預估卡確認流程（#23）。
+     - 免費 Key 費用恆為 0，不觸發確認。
+- 新增測試（**未執行**）：`backend/tests/test_tiered_pricing.py`（階梯解析、門檻邊界、差額、自填優先與前綴查價、聊天 409→同意後 200 且上游 0→1 次、health 離線欄位、registry 數值）。
+- 風險與已知限制：
+  - 輸出上限調高後，`max_tokens` 送出值變大（只影響允許的最大回覆長度，不會因此多收費）；若有測試斷言 `max_tokens == 8192` 需更新。
+  - 一般聊天確認時輸出 Token 未知，只估輸入費用並註明輸出另計。
+  - 快取價、批次價、priority 價未納入。
+  - LiteLLM 表資料只會隨套件升級更新（離線模式下不會自動更新）。
+- 回退方式：以 git 還原上述檔案；`alembic downgrade 0003_widen_model_columns` 移除三個欄位。
+- 替代方案：階梯價只在文件註明低估（PO 選擇實作）；context window 改由 LiteLLM 表即時讀取（違反 E1「執行時不依賴內建表」，暫不採用）。
+- PO 狀態：決定已確認（PO 2026-11-28）；**自動化測試與真實模式驗證待 PO 執行**
+
+### D-033　Q18、Q20、Q22 由 PO 決定（Cloud Billing、Claude 單價、免費層資料政策）
+- 日期：2026-11-28
+- 角色：【PM 小專】、【BE 小料】
+- 關聯：Q18、Q20、Q22、D-019（`PRICE_UNKNOWN` 防呆）
+- 決定（PO 2026-11-28 回覆「Q18：已關閉，Q20 已更新，Q22 知道」；本筆只改文件，不改程式）：
+  1. **Q18**：產生 Gemini Key 的 Google 專案已關閉 Cloud Billing。超過免費額度會被拒絕（429）而不會被收費。日後若綁定計費，該 Key 需改為 `paid` 並設定金額上限。
+  2. **Q20**：PO 已自行從 Anthropic 官方定價頁查得 Claude Sonnet 5.5 單價，填入介面「模型單價」（`model_pricing`）。數值存於資料庫，AI 未讀取，文件不重複記錄。填入後付費 Claude Key 不再被 `PRICE_UNKNOWN` 擋下，金額上限可生效。
+  3. **Q22**：PO 知悉免費層內容可能被用於改善服務；免費 Key 維持介面提示，敏感或實驗室內容改用付費 Key。
+- 理由：三項皆為 PO 本人才能確認的帳務與政策事項。
+- 替代方案：無
+- PO 狀態：✅ 已確認（PO 2026-11-28）
+
+### D-032　LiteLLM 升級至 `1.109.3`（P-14 / P1-31，取代 D-017）
+- 日期：2026-11-28
+- 角色：【BE 小核】、【QA 小測】
+- 關聯：HANDOFF P-14、P1-31、D-017、`services/llm_patches.py`、`tests/test_litellm_gemini_stream_patch.py`、硬性規範 #1 / #2 / #14 / #16
+- 背景（為何 D-017 鎖在 `<1.56`）：1.55.x 的 Gemini 串流解析有三個問題（串流中段多行 JSON 解析失敗、全文刪除 `data:`、200 串流內的錯誤物件未轉為例外），專案以 `llm_patches.py` 修補其內部類別 `ModelResponseIterator`。修補依賴內部結構，所以鎖版本避免被升級打壞。
+- 決定（依 PO 2026-11-28 要求「幫我更新」；**AI 未安裝套件、未執行測試、未發出真實請求**）：
+  1. `requirements.txt`：`litellm==1.109.3`（精確鎖定，2026-11-20 發布、Windows 有官方 wheel）；`pydantic>=2.11.0,<2.12.0`、`pydantic-settings>=2.14.1,<3.0.0`（新版 LiteLLM 的最低需求，pydantic 先不跨到 2.12 以配合 FastAPI 0.115）；測試用 `httpx>=0.28.0,<1.0.0`。
+  2. 已比對 1.109.3 原始碼：上述三個 Gemini 問題上游都已修正（`JSONFragmentAccumulator` 累積模式、`strip_sse_data_from_chunk` 只刪行首、`_check_streaming_error` 轉為 `VertexAIError`）。新版 `ModelResponseIterator.__init__` 新增必要參數 `logging_obj`，`chunk_parser` 改回傳 `ModelResponseStream`，舊修補若照套會讓串流壞掉。
+  3. `llm_patches.py` 改寫為「只檢查、不修改」：偵測到上游修正就回傳 True；找不到預期類別或方法時只記錄警告並回傳 False，不拋出例外。`llm.py` 呼叫方式不變。
+  4. `test_litellm_gemini_stream_patch.py` 改為直接驗證上游行為（多行 JSON、保留文字中的 `data:`、串流內 429 錯誤轉 `VertexAIError`、同步路徑），使用假的 `logging_obj`，不連網。移除兩項舊測試：JSON 陣列串流（LiteLLM 對 Gemini 一律用 `alt=sse`，不會出現）與「結尾殘缺 JSON 須拋錯」（新版改為靜默略過殘缺尾段，屬上游行為變更，記錄為已知差異）。
+  5. 已確認仍相容、未修改：`acompletion` 仍接受 `api_key`、`base_url`、`stream_options`、`num_retries`；`token_counter(model, text/messages)` 簽章不變；`litellm.model_cost` 與 `LITELLM_LOCAL_MODEL_COST_MAP` 仍有效；串流 chunk 仍支援 `.get()`；例外類別名稱（RateLimitError、AuthenticationError、NotFoundError、Timeout、APIConnectionError、BadRequestError 等）不變，`classify_chat_error` 不需改。
+- 風險：新增大量相依套件（openai 2.x+、boto3、tokenizers、huggingface-hub、aiohttp、Rust 原生模組）；新版內含 Rust 擴充模組，若 Windows 安裝失敗可回退。新出現的 `PaymentRequiredError`（402）會被歸為 `UNKNOWN`，目前不影響使用。
+- 升級後測試調整（2026-11-28 PO 回報 4 failed / 112 passed）：
+  - 單價 2 項：1.109.3 內建價格表已收錄 `claude-sonnet-5-5`，所以「查無單價」不再成立。PO 於 2026-11-28 決定**維持 LiteLLM 內建價格當備援**（P1-26 原設計，自填單價優先）；`test_price_failsafe.py`、`test_usage_logging.py` 改為測試期間清空 `litellm.model_cost`，驗證內容不變。
+  - Token 2 項（多層 Reduce、長文件問答上限）：數值符合 `token_counter` 失敗後改用 CJK 估算的結果，Linux 無法重現，待 PO 執行 `backend/scripts/diag_token_counter.py` 回報。另於 `llm.py`／`pdf_chunker.py` 在改用估算時記錄一次警告。
+  - 診斷結果（PO 2026-11-28）：Windows 上 `token_counter` 正常（3636，未改用估算；封鎖網路時亦正常），重跑全量測試 **116 passed**，Token 2 項也通過。首次失敗無法重現，原因未確定；推測與安裝後第一次執行有關。tiktoken 編碼檔由 LiteLLM 內附、不需下載，所以不是下載快取問題。為了下次能直接看出原因，新增 `tests/test_token_counter_available.py`，確認測試中確實使用 `token_counter` 而非估算公式。
+  - pytest 警告（5 個，皆來自第三方套件）：LiteLLM 1.109.3 使用 pydantic 2.12 才支援的 `Field(exclude_if=...)` 與 `ReadOnly` TypedDict。在 pydantic 2.11 上，前者會被忽略（欄位值為 None 時不會被排除）並出現棄用警告，後者會出現 UserWarning。因此改為 `pydantic>=2.12.0,<2.13.0`。**更正**：升級後 `exclude_if` 警告已消失，但 `ReadOnly` 的 3 個 UserWarning 仍在（PO 2026-11-28 回報 124 passed、3 warnings）。pydantic 2.12 雖支援 `ReadOnly`，仍會提醒「無法防止字典被修改」，這是 LiteLLM 型別定義造成的，專案端無法修正；先前 AI 說「升級後不會有警告」有誤。改在 `backend/pytest.ini` 以 `filterwarnings` 精確忽略這 3 個 LiteLLM 類別的訊息，其他警告照常顯示。AI 已在隔離環境確認 FastAPI 0.115.14 + pydantic 2.12.5 + LiteLLM 1.109.3 相依檢查無衝突，請求驗證與 OpenAPI 正常（非專案測試）。
+  - T-P2-12（PDF 解析期間 `/api/health` 延遲）於 2026-11-28 一次失敗（最大 269.9ms，門檻 250ms，全量耗時 38s，平常約 23s）。檢查結果：P-18 的解析名額鎖只在事件迴圈上做極短的計數，解析本身仍在執行緒池，不是阻塞原因。D-034 讓 `/api/health` 每次都以 `importlib.metadata` 掃描已安裝套件查 LiteLLM 版本，這段同步檔案掃描會在 PDF 執行緒佔用 GIL 時被放大，已改為只查一次並快取；機器當時負載較高也可能是原因之一。門檻未調整。
+- 回退方式：`requirements.txt` 改回 `litellm>=1.52.0,<1.56.0`、`pydantic>=2.9.0,<2.11.0`、`pydantic-settings>=2.6.0,<2.8.0`，並以 git 還原 `llm_patches.py` 與其測試，再執行 `start.bat --reset-deps`。
+- 替代方案：維持 D-017 不升級。
+- PO 狀態：自動化測試已通過（PO 2026-11-28，116 passed）；**真實模式驗證待執行**（Gemini 串流、Claude、LM Studio、429 錯誤顯示、長 PDF Map-Reduce）
+
 ### D-031　第二輪健檢修復（`P-15 ~ P-25`）：端點送出規則、測試連線、429 視窗判斷、PDF 解析名額、啟動器與測試隔離
 - 日期：2026-11-28
 - 角色：【FE 小介】、【BE 小核】、【BE 小料】、【QA 小測】、【PM 小專】
@@ -189,7 +272,7 @@
 - 決定：維持現狀——LiteLLM 鎖定 `>=1.52,<1.56`（實際 `1.55.12`），保留 `llm_patches.py` 修補程式。LiteLLM 升級評估作業（P1-31）依 PO 決定**延後運作**。
 - 理由：目前修補已穩定通過模擬與解析測試，暫無立即升級迫切性，依 PO 排程延後評估。
 - 替代方案：立即於獨立分支進行升級評估。
-- PO 狀態：已確認（PO 2026-11-25 指示 P1-31 延後運作）
+- PO 狀態：已確認（PO 2026-11-25 指示 P1-31 延後運作）。**2026-11-28 由 D-032 取代（升級至 `1.109.3`）。**
 
 ### D-016　自架／LM Studio 端點與模型探索（P1-32，已納入功能區）
 - 日期：2026-11-25

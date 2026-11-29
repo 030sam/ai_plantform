@@ -27,6 +27,9 @@ interface PricingItem {
   input_price_per_m: number;
   output_price_per_m: number;
   source_note?: string | null;
+  tier_threshold_tokens?: number | null;
+  input_price_per_m_above?: number | null;
+  output_price_per_m_above?: number | null;
   updated_at: string;
 }
 
@@ -42,19 +45,39 @@ const newProvider = ref('gemini');
 const newKey = ref('');
 const newBaseUrl = ref('');
 const newBillingMode = ref('free');
-const newSoftLimitTokens = ref<string>('');
-const newHardLimitTokens = ref<string>('');
-const newSoftLimitUsd = ref<string>('');
-const newHardLimitUsd = ref<string>('');
+// <input type="number"> 的 v-model 會回傳 number（清空時為空字串），型別需同時容納兩者
+type NumericInput = string | number | null | undefined;
+const newSoftLimitTokens = ref<NumericInput>('');
+const newHardLimitTokens = ref<NumericInput>('');
+const newSoftLimitUsd = ref<NumericInput>('');
+const newHardLimitUsd = ref<NumericInput>('');
 const newAllowUnknownPrice = ref(false);
 const formError = ref('');
 
 // 單價設定輸入 (P1-26)
 const priceProvider = ref('anthropic');
 const priceModel = ref('');
-const priceInputPerM = ref<string>('');
-const priceOutputPerM = ref<string>('');
+const priceInputPerM = ref<NumericInput>('');
+const priceOutputPerM = ref<NumericInput>('');
 const priceSourceNote = ref('');
+// D-034：長上下文階梯價（選填，三欄需同時填寫）
+const priceTierThreshold = ref<NumericInput>('');
+const priceTierInputPerM = ref<NumericInput>('');
+const priceTierOutputPerM = ref<NumericInput>('');
+
+/** 將 string / number / null / undefined 統一轉為去空白字串（number 輸入框不可直接呼叫 .trim()） */
+function toTrimmedString(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  return String(val).trim();
+}
+
+/** 空值回傳 null；非數字回傳 NaN（交由呼叫端判斷為格式錯誤） */
+function optionalNumber(val: unknown): number | null {
+  const str = toTrimmedString(val);
+  if (!str) return null;
+  const n = Number(str);
+  return Number.isFinite(n) ? n : NaN;
+}
 const priceFormError = ref('');
 
 const isNonLocalNewBaseUrl = computed(() => {
@@ -92,15 +115,15 @@ async function loadKeys() {
   }
 }
 
-function parseOptionalInt(raw: string): number | null {
-  const trimmed = raw.trim();
+function parseOptionalInt(raw: unknown): number | null {
+  const trimmed = toTrimmedString(raw);
   if (!trimmed) return null;
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
 }
 
-function parseOptionalFloat(raw: string): number | null {
-  const trimmed = raw.trim();
+function parseOptionalFloat(raw: unknown): number | null {
+  const trimmed = toTrimmedString(raw);
   if (!trimmed) return null;
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
@@ -177,11 +200,30 @@ async function toggleAllowUnknownPrice(key: APIKeyItem) {
 async function savePricing() {
   priceFormError.value = '';
   const modelId = priceModel.value.trim();
-  const inPrice = Number(priceInputPerM.value);
-  const outPrice = Number(priceOutputPerM.value);
-  if (!modelId || !Number.isFinite(inPrice) || inPrice < 0 || !Number.isFinite(outPrice) || outPrice < 0) {
+  const inPrice = optionalNumber(priceInputPerM.value);
+  const outPrice = optionalNumber(priceOutputPerM.value);
+  if (
+    !modelId ||
+    inPrice === null || !Number.isFinite(inPrice) || inPrice < 0 ||
+    outPrice === null || !Number.isFinite(outPrice) || outPrice < 0
+  ) {
     priceFormError.value = '請填入有效的模型 ID 與非負輸入／輸出單價（USD / 1M Tokens）';
     return;
+  }
+  const tierThreshold = optionalNumber(priceTierThreshold.value);
+  const tierIn = optionalNumber(priceTierInputPerM.value);
+  const tierOut = optionalNumber(priceTierOutputPerM.value);
+  const tierFilled = [tierThreshold, tierIn, tierOut].filter(v => v !== null).length;
+  if (tierFilled > 0) {
+    const valid =
+      tierFilled === 3 &&
+      Number.isInteger(tierThreshold) && (tierThreshold as number) > 0 &&
+      Number.isFinite(tierIn) && (tierIn as number) >= 0 &&
+      Number.isFinite(tierOut) && (tierOut as number) >= 0;
+    if (!valid) {
+      priceFormError.value = '階梯價需同時填寫門檻 Token 數（正整數）與超過門檻後的輸入／輸出單價，或全部留空';
+      return;
+    }
   }
   try {
     const res = await fetch(`/api/pricing/${encodeURIComponent(modelId)}`, {
@@ -192,17 +234,23 @@ async function savePricing() {
         input_price_per_m: inPrice,
         output_price_per_m: outPrice,
         source_note: priceSourceNote.value.trim() || null,
+        tier_threshold_tokens: tierFilled === 3 ? tierThreshold : null,
+        input_price_per_m_above: tierFilled === 3 ? tierIn : null,
+        output_price_per_m_above: tierFilled === 3 ? tierOut : null,
       }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      priceFormError.value = err?.detail || '儲存模型單價失敗';
+      priceFormError.value = typeof err?.detail === 'string' ? err.detail : '儲存模型單價失敗（請檢查欄位格式）';
       return;
     }
     priceModel.value = '';
     priceInputPerM.value = '';
     priceOutputPerM.value = '';
     priceSourceNote.value = '';
+    priceTierThreshold.value = '';
+    priceTierInputPerM.value = '';
+    priceTierOutputPerM.value = '';
     await loadKeys();
   } catch (err: any) {
     priceFormError.value = err?.message || '儲存單價連線錯誤';
@@ -456,6 +504,24 @@ onMounted(loadKeys);
         <input v-model="priceSourceNote" type="text" placeholder="來源備註（選填）" />
         <button type="button" class="confirm-btn" @click="savePricing">儲存單價</button>
       </div>
+      <!-- D-034：長上下文階梯價（選填）。例如官方標示「超過 200k tokens 改用較高單價」時填入 -->
+      <div class="pricing-form-row tier-row">
+        <span class="tier-label">階梯價（選填）：單次輸入超過</span>
+        <input
+          v-model="priceTierThreshold"
+          type="number"
+          min="1"
+          step="1"
+          placeholder="門檻 Tokens（如 200000）"
+          data-testid="tier-threshold-input"
+        />
+        <input v-model="priceTierInputPerM" type="number" min="0" step="0.001" placeholder="超過後輸入 $/1M" />
+        <input v-model="priceTierOutputPerM" type="number" min="0" step="0.001" placeholder="超過後輸出 $/1M" />
+      </div>
+      <p class="subtitle tier-hint">
+        超過門檻的那一次請求，輸入與輸出會全部改用階梯單價；送出前系統會顯示金額差額並要求你按「同意」。
+        自填單價不會混用 LiteLLM 內建的階梯價，官方有階梯價時請一併填入。
+      </p>
 
       <div v-if="pricingList.length === 0" class="empty-pricing">
         尚未設定自訂模型單價（查無單價的付費請求費用將記為 NULL / 價格未知）。
@@ -466,6 +532,9 @@ onMounted(loadKeys);
           <code class="pricing-model">{{ p.model }}</code>
           <span>In: ${{ p.input_price_per_m }}/1M</span>
           <span>Out: ${{ p.output_price_per_m }}/1M</span>
+          <span v-if="p.tier_threshold_tokens" class="pricing-tier">
+            &gt;{{ p.tier_threshold_tokens.toLocaleString() }}：In ${{ p.input_price_per_m_above }} / Out ${{ p.output_price_per_m_above }}
+          </span>
           <span class="pricing-note">{{ p.source_note || '未填來源' }}</span>
           <button type="button" class="delete-btn" @click="removePricing(p.id)">刪除</button>
         </div>
@@ -883,5 +952,26 @@ onMounted(loadKeys);
   flex: 1;
   color: var(--color-text-muted);
   font-size: 0.78rem;
+}
+
+.pricing-form-row.tier-row {
+  grid-template-columns: auto 1fr 1fr 1fr;
+  align-items: center;
+  margin-top: 0;
+}
+
+.tier-label {
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.tier-hint {
+  margin: -6px 0 12px;
+  font-size: 0.76rem;
+}
+
+.pricing-tier {
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
 }
 </style>

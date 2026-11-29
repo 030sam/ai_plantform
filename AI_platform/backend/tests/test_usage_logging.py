@@ -26,13 +26,17 @@ async def test_session():
 
 
 @pytest.mark.asyncio
-async def test_usage_logging_free_vs_paid(test_session: AsyncSession):
+async def test_usage_logging_free_vs_paid(test_session: AsyncSession, monkeypatch):
     """
     T-03 / T-16: 用量與費用規則驗證
     - free Key: estimated_cost 恆為 0.0
     - paid Key: 正確計算預估費用
     - 遇到中斷或估算時 is_estimated = True
     """
+    # D-032：LiteLLM 1.109.3 內建價格表已收錄 claude-sonnet-5-5。本測試要驗證「完全查無單價」的情境，
+    # 因此暫時清空 LiteLLM 價格表，避免結果取決於套件版本。
+    import litellm
+    monkeypatch.setattr(litellm, "model_cost", {})
     usage_svc = UsageService(test_session)
 
     # 1. 免費 Key

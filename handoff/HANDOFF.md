@@ -98,6 +98,8 @@ AI_AGENT_PlANT/
 
 **最新測試結果（2026-11-28，commit `9643299`）**：後端 94 passed、前端 12 files / 57 tests passed、vue-tsc 通過。
 
+**最新測試結果（2026-11-28 晚，D-031 ~ D-035，尚未提交）**：後端 124 passed、無警告（T-P2-12 單獨重跑通過）；前端 14 files / 65 tests passed。
+
 ---
 
 ## 4. 進度與時間軸
@@ -127,10 +129,10 @@ AI_AGENT_PlANT/
 
 | 編號 | 問題 | 影響 |
 |---|---|---|
-| Q18 | Google 專案是否已關閉 Cloud Billing | 沒關的話，免費額度用完可能被扣款 |
+| ~~Q18~~ | ✅ 已決定（2026-11-28）：已關閉 Cloud Billing | D-033 |
 | Q19 | Anthropic 預算上限（暫設軟 USD 3／硬 USD 5） | 影響額度阻擋門檻 |
-| Q20 | Claude Sonnet 5.5 每百萬 Token 單價 | **未填之前，付費 Claude Key 會被 `PRICE_UNKNOWN`（403）擋下，等於不能用** |
-| Q22 | 是否知悉免費層的資料使用政策 | 敏感文件建議改用付費 Key |
+| ~~Q20~~ | ✅ 已決定（2026-11-28）：PO 已於介面 `model_pricing` 填入單價 | D-033；數值在資料庫 |
+| ~~Q22~~ | ✅ 已決定（2026-11-28）：PO 知悉 | D-033 |
 | — | 補回 `docs/00-system-plan.md` | 規範中的最高依據文件缺失 |
 | — | 中文 Token 估算校正係數 | 需要 `usage_logs` 的預估值與實際值對照，才能調整 `12-phase2-design.md` §4 |
 | — | D-029 文件修改的 commit | `02-open-questions.md`、`PROJECT-STATUS.md`、`DECISIONS.md`、`acceptance-phase-2.md` 已改未提交 |
@@ -210,8 +212,9 @@ AI_AGENT_PlANT/
 - 不違反規範 #17（只限 Rate Limit 數字），但每次新增模型都要改程式。可以考慮比照額度參考檔移到 JSON。
 - 另外 `stream_chat` 在查不到時預設 `max_tokens=4096`，自架模型可能被截斷。
 
-**P-14　LiteLLM 鎖在舊版 `1.55.12`**
-- `requirements.txt` 鎖 `>=1.52,<1.56`，並依賴 `llm_patches.py` 修補 Gemini 串流。新模型或新參數可能不支援；P1-31 升級評估已延後。
+**P-14　LiteLLM 鎖在舊版 `1.55.12`**　〔2026-11-28 已修改（D-032），PO 已通過後端 124 項測試且無警告，待真實模式驗證〕
+- 原狀：`requirements.txt` 鎖 `>=1.52,<1.56`，並依賴 `llm_patches.py` 修補 Gemini 串流。
+- 處理：升級至 `litellm==1.109.3`（pydantic、pydantic-settings、httpx 範圍同步調整）。上游已內建三項 Gemini 串流修正，`llm_patches.py` 改為只檢查不修改，測試改為驗證上游行為。回退方式見 D-032。
 
 ---
 

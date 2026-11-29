@@ -137,18 +137,32 @@ function onFileInputChange(evt: Event) {
   }
 }
 
-function onDragOver(evt: DragEvent) {
-  if (props.disabled || uploadState.value !== 'idle') return;
+// 拖放事件一律在上傳區內攔截（stopPropagation），不再冒泡到 ChatView 的 .chat-main：
+// 否則同一份檔案會同時被本元件與聊天室「快速上傳」各上傳一次，聊天室遮罩也會蓋住本區。
+// 停用時仍 preventDefault，避免瀏覽器直接開啟被拖入的 PDF。
+function onDragEnter(evt: DragEvent) {
   evt.preventDefault();
+  evt.stopPropagation();
+}
+
+function onDragOver(evt: DragEvent) {
+  evt.preventDefault();
+  evt.stopPropagation();
+  if (props.disabled || uploadState.value !== 'idle') {
+    if (evt.dataTransfer) evt.dataTransfer.dropEffect = 'none';
+    return;
+  }
   isDragOver.value = true;
 }
 
-function onDragLeave() {
+function onDragLeave(evt: DragEvent) {
+  evt.stopPropagation();
   isDragOver.value = false;
 }
 
 function onDrop(evt: DragEvent) {
   evt.preventDefault();
+  evt.stopPropagation();
   isDragOver.value = false;
   if (props.disabled || uploadState.value !== 'idle') return;
   const file = evt.dataTransfer?.files?.[0];
@@ -275,9 +289,18 @@ function dismissError() {
   uploadError.value = null;
 }
 
+// D-035：PDF 功能面板開啟時，ChatView 會把丟在畫面任何位置的檔案轉交給本元件上傳
+// （包含面板已有附件、上傳區未顯示的情況）。回傳 false 表示目前停用或正在上傳而未受理。
+function uploadFile(file: File): boolean {
+  if (props.disabled || uploadState.value !== 'idle') return false;
+  handleUpload(file);
+  return true;
+}
+
 defineExpose({
   refreshList,
   cancelUpload,
+  uploadFile,
 });
 </script>
 
@@ -336,6 +359,7 @@ defineExpose({
       v-else-if="activeAttachments.length === 0"
       :class="['dropzone-area', { 'drag-over': isDragOver, disabled }]"
       data-testid="pdf-dropzone"
+      @dragenter="onDragEnter"
       @dragover="onDragOver"
       @dragleave="onDragLeave"
       @drop="onDrop"

@@ -1,299 +1,67 @@
 """
-LiteLLM 執行時期修補模組
+LiteLLM 執行時期相容性檢查模組（D-032 改寫）
 
-解決 litellm 1.55.x 在解析 Google AI Studio / Vertex AI Gemini 串流回應時的已知問題：
-1. `ModelResponseIterator.handle_valid_json_chunk` 僅在第一個 chunk (`sent_first_chunk is False`)
-   失敗時才切換為多行 JSON 累積模式 (`accumulated_json`)；一旦進入串流中段，若上游回傳
-   多行格式化 JSON（例如 `{\n ...`）、被斷行的 JSON 區塊或中途中斷的 JSON 錯誤物件，
-   `json.loads("{")` 會直接拋出 `JSONDecodeError` 並被包裝為 `APIConnectionError`。
-2. `_common_chunk_parsing_logic` 原先使用 `chunk.replace("data:", "")` 全文取代，會誤刪模型
-   回應文字中包含的 `"data:"` 字串；應僅移除 SSE 行首的 `data:` 前綴。
-3. 串流過程中若上游於 HTTP 200 串流內夾帶 `{"error": {...}}` JSON 錯誤物件，原實作會
-   靜默忽略或解析失敗；修補後會轉換為 `VertexAIError`，讓 `classify_chat_error` 正確分類。
+背景：
+- D-017 時期鎖定 litellm 1.55.x，該版 Gemini 串流解析有三個問題，本模組曾以 monkeypatch 修補：
+  1. 串流中段遇到多行 / 被斷開的 JSON 會拋出 JSONDecodeError。
+  2. `chunk.replace("data:", "")` 全文取代，誤刪模型輸出中的 "data:" 文字。
+  3. HTTP 200 串流中夾帶的 `{"error": {...}}` 未轉為 VertexAIError。
+- D-032 升級至 litellm 1.109.3 後，上游已內建修正：
+  1. `handle_valid_json_chunk` 任何時點解析失敗都會切換為累積模式（JSONFragmentAccumulator）。
+  2. `strip_sse_data_from_chunk` 只移除行首的 `data:` 前綴。
+  3. `ModelResponseIterator._check_streaming_error` 會把串流內錯誤轉為 VertexAIError。
+  而且新版 `ModelResponseIterator.__init__` 簽章（新增 logging_obj 等參數）與 `chunk_parser`
+  回傳型別（ModelResponseStream）都已改變，舊 monkeypatch 套上去反而會讓串流壞掉。
+
+因此本模組不再修改 LiteLLM，只做「上游修正是否存在」的檢查：
+- 偵測到上游修正 → 回傳 True，不做任何事。
+- 找不到預期的類別或方法（例如日後升級又改了內部結構）→ 記錄警告並回傳 False，
+  絕不拋出例外，讓聊天流程照常進行，由 classify_chat_error 處理實際錯誤。
 """
 
 from __future__ import annotations
 
-import json
-from collections import deque
-from typing import Any, Deque, Optional, Tuple
+import logging
+
+logger = logging.getLogger(__name__)
+
+_checked = False
+_upstream_ok = False
 
 
-def _empty_generic_chunk() -> dict:
-    from litellm.types.utils import GenericStreamingChunk
+def _detect_upstream_fix() -> bool:
+    try:
+        from litellm.llms.vertex_ai.gemini import (
+            vertex_and_google_ai_studio_gemini as gemini_mod,
+        )
+    except Exception as exc:  # noqa: BLE001 — 任何匯入失敗都只記錄，不中斷聊天
+        logger.warning("LiteLLM Gemini 串流模組無法匯入，略過相容性檢查：%s", exc)
+        return False
 
-    return GenericStreamingChunk(
-        text="",
-        is_finished=False,
-        finish_reason="",
-        usage=None,
-        index=0,
-        tool_use=None,
-    )
+    iterator_cls = getattr(gemini_mod, "ModelResponseIterator", None)
+    if iterator_cls is None:
+        logger.warning("LiteLLM 找不到 Gemini ModelResponseIterator，內部結構可能已變更（見 D-032）")
+        return False
 
-
-def _strip_sse_prefix(line: str) -> Tuple[bool, str]:
-    """僅移除行首的 SSE `data:` 前綴，避免破壞 JSON 內容中的 `data:` 文字。"""
-    stripped = line.strip()
-    if stripped.startswith("data:"):
-        return True, stripped[5:].strip()
-    return False, stripped
+    required = ("_check_streaming_error", "handle_accumulated_json_chunk", "_common_chunk_parsing_logic")
+    missing = [name for name in required if not hasattr(iterator_cls, name)]
+    if missing:
+        logger.warning(
+            "LiteLLM Gemini 串流解析缺少預期方法 %s；請確認 requirements.txt 的 litellm 版本（D-032）",
+            ", ".join(missing),
+        )
+        return False
+    return True
 
 
 def apply_gemini_stream_chunk_patch() -> bool:
     """
-    對 LiteLLM 的 Gemini `ModelResponseIterator` 套用冪等串流解析修補。
-    回傳 True 表示本次新套用或已套用成功。
+    保留原函式名稱以維持呼叫端（llm.py）相容。
+    回傳 True 表示目前安裝的 LiteLLM 已內建 Gemini 串流修正；False 表示無法確認（僅記錄警告）。
+    本函式為冪等，只在第一次呼叫時檢查。
     """
-    from litellm.llms.vertex_ai.common_utils import VertexAIError
-    from litellm.llms.vertex_ai.gemini import (
-        vertex_and_google_ai_studio_gemini as gemini_mod,
-    )
-
-    iterator_cls = getattr(gemini_mod, "ModelResponseIterator", None)
-    if iterator_cls is None:
-        return False
-
-    if getattr(iterator_cls, "_ai_platform_stream_patched", False):
-        return True
-
-    orig_init = iterator_cls.__init__
-    orig_chunk_parser = iterator_cls.chunk_parser
-
-    def _patched_init(self, streaming_response, sync_stream: bool):
-        orig_init(self, streaming_response=streaming_response, sync_stream=sync_stream)
-        self._in_json_array = False
-        self._pending_chunks: Deque[Any] = deque()
-
-    def _ensure_patch_state(self) -> None:
-        if not hasattr(self, "_in_json_array"):
-            self._in_json_array = False
-        if not hasattr(self, "_pending_chunks"):
-            self._pending_chunks = deque()
-
-    def _parse_single_json_obj(self, json_chunk: dict):
-        if "error" in json_chunk and "candidates" not in json_chunk:
-            err = json_chunk.get("error")
-            status_code = 500
-            if isinstance(err, dict):
-                raw_code = err.get("code")
-                if isinstance(raw_code, int) and 400 <= raw_code <= 599:
-                    status_code = raw_code
-                elif isinstance(raw_code, str) and raw_code.isdigit():
-                    parsed_code = int(raw_code)
-                    if 400 <= parsed_code <= 599:
-                        status_code = parsed_code
-            raise VertexAIError(
-                status_code=status_code,
-                message=json.dumps(json_chunk, ensure_ascii=False),
-            )
-
-        self.sent_first_chunk = True
-
-        # 防禦 candidates[0].content.parts 為空串列導致原始 chunk_parser 發生 IndexError
-        safe_chunk = json_chunk
-        candidates = json_chunk.get("candidates")
-        if isinstance(candidates, list) and candidates:
-            first_cand = candidates[0]
-            if isinstance(first_cand, dict):
-                content = first_cand.get("content")
-                if isinstance(content, dict) and content.get("parts") == []:
-                    safe_chunk = dict(json_chunk)
-                    safe_candidates = [dict(c) if isinstance(c, dict) else c for c in candidates]
-                    safe_content = dict(content)
-                    safe_content.pop("parts", None)
-                    safe_candidates[0]["content"] = safe_content
-                    safe_chunk["candidates"] = safe_candidates
-
-        return orig_chunk_parser(self, chunk=safe_chunk)
-
-    def _consume_parsed_json(self, parsed: Any):
-        _ensure_patch_state(self)
-        if isinstance(parsed, dict):
-            return _parse_single_json_obj(self, parsed)
-        if isinstance(parsed, list):
-            chunks = []
-            for item in parsed:
-                if isinstance(item, dict):
-                    chunks.append(_parse_single_json_obj(self, item))
-            if not chunks:
-                return _empty_generic_chunk()
-            for extra in chunks[1:]:
-                self._pending_chunks.append(extra)
-            return chunks[0]
-        raise ValueError(f"Unexpected JSON chunk type: {type(parsed).__name__}")
-
-    def _try_parse_accumulated(self) -> Optional[Any]:
-        buf = self.accumulated_json.strip()
-        if not buf:
-            self.accumulated_json = ""
-            self.chunk_type = "valid_json"
-            return None
-
-        try:
-            parsed = json.loads(buf)
-            self.accumulated_json = ""
-            self.chunk_type = "valid_json"
-            return _consume_parsed_json(self, parsed)
-        except json.JSONDecodeError:
-            # 若位於 JSON 陣列串流 `[ {...}, {...} ]`，物件結尾常附帶逗號 `},`
-            if self._in_json_array and buf.endswith(","):
-                try:
-                    parsed = json.loads(buf[:-1].strip())
-                    self.accumulated_json = ""
-                    self.chunk_type = "valid_json"
-                    return _consume_parsed_json(self, parsed)
-                except json.JSONDecodeError:
-                    pass
-            return None
-
-    def _patched_common_chunk_parsing_logic(self, chunk: str):
-        _ensure_patch_state(self)
-        if isinstance(chunk, bytes):
-            chunk = chunk.decode("utf-8", errors="replace")
-
-        is_data_line, payload = _strip_sse_prefix(chunk)
-
-        if not self.accumulated_json:
-            if not payload:
-                return _empty_generic_chunk()
-
-            if payload == "[DONE]":
-                return _empty_generic_chunk()
-
-            if not is_data_line and (
-                payload.startswith(":")
-                or payload.startswith("event:")
-                or payload.startswith("id:")
-                or payload.startswith("retry:")
-            ):
-                return _empty_generic_chunk()
-
-            if payload == "[":
-                self._in_json_array = True
-                return _empty_generic_chunk()
-
-            if self._in_json_array:
-                if payload == ",":
-                    return _empty_generic_chunk()
-                if payload == "]":
-                    self._in_json_array = False
-                    return _empty_generic_chunk()
-                if payload.startswith(","):
-                    payload = payload[1:].strip()
-                    if not payload:
-                        return _empty_generic_chunk()
-
-            # 嘗試單行 JSON 解析（若位於陣列模式且行尾有逗號也一併支援）
-            candidate = payload[:-1].strip() if (self._in_json_array and payload.endswith(",")) else payload
-            try:
-                parsed = json.loads(candidate)
-                return _consume_parsed_json(self, parsed)
-            except json.JSONDecodeError as e:
-                if payload.startswith("{") or payload.startswith("["):
-                    self.chunk_type = "accumulated_json"
-                    self.accumulated_json = payload + "\n"
-                    return _empty_generic_chunk()
-                raise e
-        else:
-            if payload:
-                self.accumulated_json += payload + "\n"
-            result = _try_parse_accumulated(self)
-            if result is not None:
-                return result
-            return _empty_generic_chunk()
-
-    def _patched_handle_valid_json_chunk(self, chunk: str):
-        return _patched_common_chunk_parsing_logic(self, chunk)
-
-    def _patched_handle_accumulated_json_chunk(self, chunk: str):
-        _ensure_patch_state(self)
-        if isinstance(chunk, bytes):
-            chunk = chunk.decode("utf-8", errors="replace")
-        _, payload = _strip_sse_prefix(chunk)
-        if payload:
-            self.accumulated_json += payload + "\n"
-        result = _try_parse_accumulated(self)
-        if result is not None:
-            return result
-        return _empty_generic_chunk()
-
-    def _flush_trailing_json(self):
-        _ensure_patch_state(self)
-        buf = self.accumulated_json.strip()
-        if not buf:
-            return None
-        try:
-            parsed = json.loads(buf)
-        except json.JSONDecodeError as e:
-            if self._in_json_array and buf.endswith(","):
-                try:
-                    parsed = json.loads(buf[:-1].strip())
-                except json.JSONDecodeError:
-                    self.accumulated_json = ""
-                    raise RuntimeError(
-                        f"Error parsing chunk: {e},\nReceived chunk: {buf[:500]}"
-                    )
-            else:
-                self.accumulated_json = ""
-                raise RuntimeError(
-                    f"Error parsing chunk: {e},\nReceived chunk: {buf[:500]}"
-                )
-        self.accumulated_json = ""
-        self.chunk_type = "valid_json"
-        return _consume_parsed_json(self, parsed)
-
-    def _patched_next(self):
-        _ensure_patch_state(self)
-        if self._pending_chunks:
-            return self._pending_chunks.popleft()
-        try:
-            chunk = self.response_iterator.__next__()
-        except StopIteration:
-            flushed = _flush_trailing_json(self)
-            if flushed is not None:
-                return flushed
-            raise StopIteration
-        except ValueError as e:
-            raise RuntimeError(f"Error receiving chunk from stream: {e}")
-
-        try:
-            return self._common_chunk_parsing_logic(chunk=chunk)
-        except StopIteration:
-            raise StopIteration
-        except VertexAIError:
-            raise
-        except ValueError as e:
-            raise RuntimeError(f"Error parsing chunk: {e},\nReceived chunk: {chunk}")
-
-    async def _patched_anext(self):
-        _ensure_patch_state(self)
-        if self._pending_chunks:
-            return self._pending_chunks.popleft()
-        try:
-            chunk = await self.async_response_iterator.__anext__()
-        except StopAsyncIteration:
-            flushed = _flush_trailing_json(self)
-            if flushed is not None:
-                return flushed
-            raise StopAsyncIteration
-        except ValueError as e:
-            raise RuntimeError(f"Error receiving chunk from stream: {e}")
-
-        try:
-            return self._common_chunk_parsing_logic(chunk=chunk)
-        except StopAsyncIteration:
-            raise StopAsyncIteration
-        except VertexAIError:
-            raise
-        except ValueError as e:
-            raise RuntimeError(f"Error parsing chunk: {e},\nReceived chunk: {chunk}")
-
-    iterator_cls.__init__ = _patched_init
-    iterator_cls._common_chunk_parsing_logic = _patched_common_chunk_parsing_logic
-    iterator_cls.handle_valid_json_chunk = _patched_handle_valid_json_chunk
-    iterator_cls.handle_accumulated_json_chunk = _patched_handle_accumulated_json_chunk
-    iterator_cls.__next__ = _patched_next
-    iterator_cls.__anext__ = _patched_anext
-    iterator_cls._ai_platform_stream_patched = True
-    return True
+    global _checked, _upstream_ok
+    if not _checked:
+        _upstream_ok = _detect_upstream_fix()
+        _checked = True
+    return _upstream_ok

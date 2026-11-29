@@ -290,6 +290,13 @@ def main():
         env_overrides["LLM_MODE"] = "mock"
         print(">> 模式通知：已啟用 LLM_MODE=mock (本機模擬測試模式)")
 
+    # D-034：LiteLLM 離線模式（不連外更新價格表、tokenizer 等內附資料）
+    env_overrides.setdefault("LITELLM_OFFLINE_MODE", "true")
+    if env_overrides.get("LITELLM_OFFLINE_MODE", "").strip().lower() == "true":
+        print(">> 離線模式：LITELLM_OFFLINE_MODE=true，不連外更新價格表，使用 LiteLLM 內附資料（模型 API 呼叫不受影響）")
+    else:
+        print(">> [注意] LITELLM_OFFLINE_MODE 已被設為非 true，LiteLLM 可能連外更新價格表")
+
     # P-20：真實模式（live）不啟用 --reload，避免程式檔案變動時重啟後端、中斷進行中的串流
     if args.live:
         effective_mode = "live"

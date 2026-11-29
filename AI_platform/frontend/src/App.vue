@@ -13,6 +13,12 @@ interface HealthData {
   app: string;
   version: string;
   llm_mode: string;
+  litellm?: {
+    offline_mode: boolean;
+    local_cost_map: boolean;
+    litellm_version?: string | null;
+    message: string;
+  };
 }
 
 const currentTab = ref<'chat' | 'dashboard' | 'keys' | 'modes'>('chat');
@@ -64,6 +70,15 @@ onMounted(async () => {
         <div v-if="health" :class="['mode-indicator', health.llm_mode]">
           <span class="status-dot"></span>
           <span class="mode-text">{{ health.llm_mode === 'mock' ? 'MOCK 本機模擬' : 'LIVE 正式模式' }}</span>
+        </div>
+        <!-- D-034：LiteLLM 離線模式標示 -->
+        <div
+          v-if="health && health.litellm"
+          :class="['offline-indicator', { online: !(health.litellm.offline_mode || health.litellm.local_cost_map) }]"
+          data-testid="litellm-offline-indicator"
+          :title="`${health.litellm.message}（LiteLLM ${health.litellm.litellm_version || '版本未知'}）。價格與 context 資料只會隨套件升級更新。`"
+        >
+          {{ (health.litellm.offline_mode || health.litellm.local_cost_map) ? '離線模式：不連外更新價格表' : '注意：價格表可能連外更新' }}
         </div>
       </div>
 
@@ -221,6 +236,26 @@ onMounted(async () => {
   background: var(--t-ok-bg);
   color: var(--t-ok-fg);
   border-color: var(--t-ok-border);
+}
+
+.offline-indicator {
+  display: flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  margin-left: 6px;
+  border: 1px solid var(--t-ok-border);
+  background: var(--t-ok-bg);
+  color: var(--t-ok-fg);
+  cursor: help;
+}
+
+.offline-indicator.online {
+  background: var(--t-warn-bg);
+  color: var(--t-warn-fg);
+  border-color: var(--t-warn-border);
 }
 
 .status-dot {

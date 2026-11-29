@@ -60,6 +60,8 @@ export interface PdfRunRequest {
   chunk_overlap_tokens?: number;
   estimate_digest: string;
   scenario?: string;
+  /** D-034：使用者已在預估卡同意長上下文階梯價 */
+  confirm_tiered_pricing?: boolean;
 }
 
 export interface SSECallbacks {

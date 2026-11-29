@@ -143,6 +143,13 @@ function createSseStream(events: Array<{ event: string; data: unknown }>): Reada
   });
 }
 
+async function dropPdfOnChat(wrapper: ReturnType<typeof mount>, file: File) {
+  const chatMain = wrapper.find('.chat-main');
+  await chatMain.trigger('dragenter', { dataTransfer: { types: ['Files'] } });
+  await chatMain.trigger('drop', { dataTransfer: { types: ['Files'], files: [file] } });
+  await flushPromises();
+}
+
 describe('ChatView.vue 直接上傳 PDF 與上傳後直接生成流程', () => {
   const originalXHR = globalThis.XMLHttpRequest;
   let store: Record<string, string> = {};
@@ -290,21 +297,19 @@ describe('ChatView.vue 直接上傳 PDF 與上傳後直接生成流程', () => {
     });
   }
 
-  it('點擊輸入框「上傳 PDF」時會自動建立對話、顯示進度並在輸入框掛載附件藥丸', async () => {
+  it('輸入列已移除「上傳 PDF」按鈕；拖放 PDF 時會自動建立對話、顯示進度並在輸入框掛載附件藥丸', async () => {
     setupMockFetch({ initialConversations: [] });
 
     const wrapper = mount(ChatView);
     await flushPromises();
 
-    const clickSpy = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
-    await wrapper.find('[data-testid="quick-upload-pdf-btn"]').trigger('click');
-    expect(clickSpy).toHaveBeenCalledTimes(1);
+    // PO 2026-11-28 決定：PDF 入口統一為「PDF 功能」按鈕＋拖放，輸入列不再有獨立的上傳按鈕
+    expect(wrapper.find('[data-testid="quick-upload-pdf-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="composer-pdf-file-input"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="toggle-pdf-panel-btn"]').exists()).toBe(true);
 
-    const fileInput = wrapper.find('[data-testid="composer-pdf-file-input"]');
     const file = new File(['%PDF-1.4 content'], '產品規格書.pdf', { type: 'application/pdf' });
-    Object.defineProperty(fileInput.element, 'files', { value: [file], configurable: true });
-    await fileInput.trigger('change');
-    await flushPromises();
+    await dropPdfOnChat(wrapper, file);
 
     expect(MockXHR.lastInstance).not.toBeNull();
     expect(MockXHR.lastInstance!.openedUrl).toBe('/api/conversations/9/attachments');
@@ -389,11 +394,8 @@ describe('ChatView.vue 直接上傳 PDF 與上傳後直接生成流程', () => {
     const wrapper = mount(ChatView);
     await flushPromises();
 
-    const fileInput = wrapper.find('[data-testid="composer-pdf-file-input"]');
     const file = new File(['%PDF-1.4 short'], '短篇通知.pdf', { type: 'application/pdf' });
-    Object.defineProperty(fileInput.element, 'files', { value: [file], configurable: true });
-    await fileInput.trigger('change');
-    await flushPromises();
+    await dropPdfOnChat(wrapper, file);
 
     MockXHR.lastInstance!.triggerLoad(201, createAttachment({ original_filename: '短篇通知.pdf' }));
     await flushPromises();
@@ -421,11 +423,8 @@ describe('ChatView.vue 直接上傳 PDF 與上傳後直接生成流程', () => {
     await flushPromises();
 
     // 1. 先測多區塊 Map-Reduce：應開啟確認卡而非直接送出 pdf-run
-    const fileInput = wrapper.find('[data-testid="composer-pdf-file-input"]');
     const largeFile = new File(['%PDF-1.4 large'], '長篇年報.pdf', { type: 'application/pdf' });
-    Object.defineProperty(fileInput.element, 'files', { value: [largeFile], configurable: true });
-    await fileInput.trigger('change');
-    await flushPromises();
+    await dropPdfOnChat(wrapper, largeFile);
 
     MockXHR.lastInstance!.triggerLoad(
       201,
@@ -452,10 +451,9 @@ describe('ChatView.vue 直接上傳 PDF 與上傳後直接生成流程', () => {
     expect(wrapper.find('[data-testid="confirm-run-btn"]').exists()).toBe(true);
 
     // 2. 改掛載掃描 PDF：應顯示掃描警示並禁用空白送出，且不應觸發估算/LLM
+    // （此時 PDF 面板已開啟，依 D-035 拖放交給面板上傳；面板上傳完成同樣會掛到輸入框）
     const scannedFile = new File(['%PDF-1.4 scan'], '掃描合約.pdf', { type: 'application/pdf' });
-    Object.defineProperty(fileInput.element, 'files', { value: [scannedFile], configurable: true });
-    await fileInput.trigger('change');
-    await flushPromises();
+    await dropPdfOnChat(wrapper, scannedFile);
 
     MockXHR.lastInstance!.triggerLoad(
       201,
@@ -479,5 +477,56 @@ describe('ChatView.vue 直接上傳 PDF 與上傳後直接生成流程', () => {
     expect(pill.classes()).toContain('scanned');
     expect(pill.text()).toContain('掃描檔');
     expect((wrapper.find('.send-btn').element as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('PDF 功能面板開啟時，拖放到聊天區會交給面板上傳，不走聊天快速上傳，遮罩文字也改為面板說明', async () => {
+    setupMockFetch();
+    const wrapper = mount(ChatView);
+    await flushPromises();
+
+    await wrapper.find('[data-testid="toggle-pdf-panel-btn"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="pdf-workspace"]').exists()).toBe(true);
+
+    const chatMain = wrapper.find('.chat-main');
+    await chatMain.trigger('dragenter', { dataTransfer: { types: ['Files'] } });
+    expect(wrapper.find('[data-testid="chat-drop-overlay"]').text()).toContain('PDF 功能面板');
+
+    const file = new File(['%PDF-1.4 panel'], '面板文件.pdf', { type: 'application/pdf' });
+    await chatMain.trigger('drop', { dataTransfer: { types: ['Files'], files: [file] } });
+    await flushPromises();
+
+    expect(MockXHR.lastInstance).not.toBeNull();
+    expect(MockXHR.lastInstance!.openedUrl).toBe('/api/conversations/9/attachments');
+    // 由面板的上傳卡顯示進度，聊天輸入框的上傳進度不出現
+    expect(wrapper.find('[data-testid="upload-progress-card"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="composer-upload-progress"]').exists()).toBe(false);
+
+    MockXHR.lastInstance!.triggerLoad(201, createAttachment({ id: 31, original_filename: '面板文件.pdf' }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="attachment-item-31"]').exists()).toBe(true);
+  });
+
+  it('面板已有附件（上傳區未顯示）時拖放，會新增到面板清單並設為目前檔案，舊檔保留', async () => {
+    MockXHR.uploadedItems = [createAttachment({ id: 21, original_filename: '舊文件.pdf' })];
+    setupMockFetch();
+    const wrapper = mount(ChatView);
+    await flushPromises();
+
+    await wrapper.find('[data-testid="toggle-pdf-panel-btn"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="attachment-item-21"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="pdf-dropzone"]').exists()).toBe(false);
+
+    const file = new File(['%PDF-1.4 new'], '新文件.pdf', { type: 'application/pdf' });
+    await wrapper.find('.chat-main').trigger('drop', { dataTransfer: { types: ['Files'], files: [file] } });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="composer-upload-progress"]').exists()).toBe(false);
+    MockXHR.lastInstance!.triggerLoad(201, createAttachment({ id: 22, original_filename: '新文件.pdf' }));
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="attachment-item-21"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="attachment-item-22"]').classes()).toContain('selected');
   });
 });

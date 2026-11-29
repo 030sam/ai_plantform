@@ -65,6 +65,8 @@ class PdfRunRequest(BaseModel):
     chunk_overlap_tokens: Optional[int] = Field(None, ge=0, le=8000)
     estimate_digest: Optional[str] = None
     scenario: Optional[str] = "normal"
+    # D-034：使用者已在預估卡按下同意，接受長上下文階梯價
+    confirm_tiered_pricing: bool = False
 
 
 def _raise_pdf_run_error(
@@ -198,6 +200,16 @@ async def pdf_run_stream(
             status.HTTP_409_CONFLICT,
             "ESTIMATE_STALE",
             "預估結果已過期或與目前設定不符，請重新預估後再確認送出",
+        )
+
+    # 7.1 D-034：預估套用階梯價時，必須帶 confirm_tiered_pricing=true（使用者在預估卡按下同意）
+    tiered_info = (estimate_data.get("cost") or {}).get("tiered")
+    if tiered_info and not req_body.confirm_tiered_pricing:
+        _raise_pdf_run_error(
+            status.HTTP_409_CONFLICT,
+            "TIERED_PRICE_CONFIRM_REQUIRED",
+            "本次預估會套用長上下文階梯價，請在預估卡確認金額並按下同意後再執行",
+            details=dict(tiered_info),
         )
 
     # 8. 送出前付費 Key 額度／未知單價檢查（已用量 + 本次預估高值）

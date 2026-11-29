@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import { h } from 'vue';
 import PdfUploadZone from '../pdf/PdfUploadZone.vue';
 import PdfEstimateCard from '../pdf/PdfEstimateCard.vue';
 import {
@@ -363,6 +364,66 @@ describe('PdfUploadZone.vue', () => {
     expect(scannedBox.exists()).toBe(true);
     expect(scannedBox.text()).toContain('38／42 頁幾乎沒有文字');
     expect(scannedBox.text()).toContain('不支援 OCR');
+  });
+
+  it('拖放到上傳區只由本元件上傳一次，事件不冒泡到外層聊天區（避免重複上傳）', async () => {
+    let xhrCount = 0;
+    (globalThis as any).XMLHttpRequest = class extends MockXHR {
+      constructor() {
+        super();
+        xhrCount++;
+      }
+    };
+    const parentDragEnter = vi.fn();
+    const parentDragOver = vi.fn();
+    const parentDrop = vi.fn();
+
+    // 模擬 ChatView 的 .chat-main：外層也掛著拖放處理
+    const wrapper = mount({
+      render: () =>
+        h(
+          'div',
+          { class: 'chat-main', onDragenter: parentDragEnter, onDragover: parentDragOver, onDrop: parentDrop },
+          [h(PdfUploadZone, { conversationId: 3 })]
+        ),
+    });
+    await flushPromises();
+
+    const zone = wrapper.find('[data-testid="pdf-dropzone"]');
+    const file = new File(['%PDF-1.4 drop'], '拖放.pdf', { type: 'application/pdf' });
+    await zone.trigger('dragenter', { dataTransfer: { types: ['Files'] } });
+    await zone.trigger('dragover', { dataTransfer: { types: ['Files'] } });
+    await zone.trigger('drop', { dataTransfer: { types: ['Files'], files: [file] } });
+    await flushPromises();
+
+    expect(xhrCount).toBe(1);
+    expect(parentDragEnter).not.toHaveBeenCalled();
+    expect(parentDragOver).not.toHaveBeenCalled();
+    expect(parentDrop).not.toHaveBeenCalled();
+  });
+
+  it('停用時拖放到上傳區不上傳，也不交給外層聊天區處理', async () => {
+    let xhrCount = 0;
+    (globalThis as any).XMLHttpRequest = class extends MockXHR {
+      constructor() {
+        super();
+        xhrCount++;
+      }
+    };
+    const parentDrop = vi.fn();
+    const wrapper = mount({
+      render: () => h('div', { onDrop: parentDrop }, [h(PdfUploadZone, { conversationId: 3, disabled: true })]),
+    });
+    await flushPromises();
+
+    const file = new File(['%PDF-1.4 drop'], '拖放.pdf', { type: 'application/pdf' });
+    await wrapper.find('[data-testid="pdf-dropzone"]').trigger('drop', {
+      dataTransfer: { types: ['Files'], files: [file] },
+    });
+    await flushPromises();
+
+    expect(xhrCount).toBe(0);
+    expect(parentDrop).not.toHaveBeenCalled();
   });
 });
 
