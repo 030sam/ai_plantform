@@ -3,7 +3,7 @@
 > **更新日期**：2026-11-29  
 > **最新測試（2026-11-29，PO 執行）**：第三階段第一批（`D-040`、`D-041`、`D-042`）後端全量 **182 passed**；前端全量 **19 files / 112 tests passed**；`vue-tsc` 通過（前一基準：後端 **148 passed**；前端 **17 files / 91 tests passed**）。  
 > **最新提交基準**：`bcedc4e`（master，2026-11-29 由 PO 提交）`feat: phase 3 batch 1 - usage analytics, long-doc QA, scanned PDF OCR (D-038~D-042)`。前一基準：`b767968`（`D-036`、`D-037`）；再前：`D-031 ~ D-035` 已提交並推送。  
-> **目前定位**：**Phase 1、Phase 2 與 HANDOFF 健檢修復（`P-01 ~ P-25`）已全部完成；Phase 3 第一批（模組 A 長文件問答、B 完整用量儀表板、C 掃描檔 OCR）已完成並提交 `bcedc4e`，P3-14 驗收完成（`docs/reports/acceptance-phase-3.md`，PO 2026-11-29 確認），V-A1 實測後相似度門檻預設改為 0.82（D-044，尚未提交）。下一步：第二批 D ~ G 需 PO 依 #13 核准才開工。**
+> **目前定位**：**Phase 1、Phase 2 與 HANDOFF 健檢修復（`P-01 ~ P-25`）已全部完成；Phase 3 第一批（模組 A 長文件問答、B 完整用量儀表板、C 掃描檔 OCR）已完成並提交 `bcedc4e`，P3-14 驗收完成（`docs/reports/acceptance-phase-3.md`，PO 2026-11-29 確認），V-A1 實測後相似度門檻預設改為 0.82（D-044），已一併提交 `f639eb7`（master）。下一步：第二批 D ~ G 需 PO 依 #13 核准才開工。**
 
 ---
 
