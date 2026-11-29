@@ -1,5 +1,7 @@
 # HANDOFF — 專案交接文件
 
+> **✅ 2026-11-29 更新註記**：P-14（LiteLLM 升級，D-032）與第二輪 P-15 ~ P-25（D-031）均已完成、真實模式驗證通過並提交。P-13（D-036）與 P-12（D-037）也已於 2026-11-29 完成並通過 PO 測試（後端 148、前端 91），**§6 已知問題全部處理完畢**（尚未提交）。
+>
 > **✅ 2026-11-28 更新註記（D-030）**：本文件 §6 所列 **P-01 ~ P-11**（聊天斷線三項、`streaming` 狀態與啟動清理、Alembic `0003` 模型欄位放寬、`base_url` 防覆蓋、`lazy="noload"`、`PRICE_UNKNOWN` UI 引導、聊天預估額度、`phase2/` 清理與 `00-system-plan.md` 入庫）**已全數修復並通過後端 101 項／前端 57 項全量測試**；僅保留重構優化項目（P-12 拆分 `ChatView.vue`、P-13 `MODEL_REGISTRY` 外移）與依 PO 決策延後的 P-14（LiteLLM 升級）供日後排程參考。
 >
 > **撰寫日期**：2026-11-28（台北時間晚上）
@@ -17,9 +19,9 @@
    - API Key 一律 Fernet 加密，明文不得出現在 log 和回應（#6）
    - 串流斷線必須真的取消上游請求（#5）
    - 回覆使用繁體中文，每次動工前標明角色（例如【BE 小核】）
-3. 進度總表看 `docs/PROJECT-STATUS.md`，決策紀錄看 `docs/DECISIONS.md`（目前到 D-029）。
-4. **`docs/00-system-plan.md`（原始規劃書，CLAUDE.md 列為最高依據）目前不存在。** 依規範，接手前要先向 PO 索取，不要憑印象重建。
-5. 下一步建議先修 §6 的 P-01、P-02（聊天斷線處理）。
+3. 進度總表看 `docs/PROJECT-STATUS.md`，決策紀錄看 `docs/DECISIONS.md`（目前到 D-035）。
+4. `docs/00-system-plan.md`（原始規劃書，CLAUDE.md 列為最高依據）已於 D-030 補回並納入版控，開工前請先閱讀。
+5. 下一步見 §8。
 
 ---
 
@@ -29,7 +31,7 @@
 |---|---|
 | 目標 | 本機 AI 對話平台：自帶 API Key，在同一介面切換 Gemini、Claude 與自架（LM Studio / OpenAI 相容）模型；支援 PDF 分析與摘要 |
 | 使用者 | 單人（PO：chiu） |
-| 後端 | Python 3.10、FastAPI、LiteLLM `1.55.12`（鎖版，見 D-017）、SQLAlchemy 2 Async + aiomysql、Alembic、PyMuPDF |
+| 後端 | Python 3.10、FastAPI、LiteLLM `1.109.3`（精確鎖版，見 D-032，取代 D-017）、SQLAlchemy 2 Async + aiomysql、Alembic、PyMuPDF |
 | 前端 | Vue 3 + Vite + Pinia、markdown-it + highlight.js + DOMPurify、Vitest |
 | 資料庫 | MySQL 26.10（正式），測試用 `_test` 結尾的資料庫（SQLite / MySQL） |
 | 作業系統 | Windows，單一 `start.bat` 啟動（經 `AI_platform/scripts/launcher.py`） |
@@ -54,12 +56,11 @@ AI_AGENT_PlANT/
 ├── config/provider_limits.reference.json   # 額度參考檔（副本，主檔在 AI_platform/config/）
 ├── docs/                     # 所有規劃與驗收文件（主檔）
 │   ├── 01 ~ 13-*.md          # 角色、待決問題、任務單、API 契約、測試計畫、第二階段設計
-│   ├── DECISIONS.md          # 決策紀錄 D-001 ~ D-029
+│   ├── DECISIONS.md          # 決策紀錄 D-001 ~ D-035
 │   ├── PROJECT-STATUS.md     # 總進度表（活文件）
 │   ├── guides/               # MySQL 設定、啟動器規格、手動驗證、額度參考更新
 │   ├── notes/expected-issues.md
 │   └── reports/              # 第一、二階段驗收報告
-├── phase2/ + phase2.zip      # 第二階段交接包（舊副本，內容已與 docs/ 不同，見 P-10）
 ├── hamlet_act1_*.pdf         # 10 / 30 / 50 頁 PDF 測試樣本
 ├── handoff/HANDOFF.md        # 本文件
 └── AI_platform/
@@ -98,7 +99,11 @@ AI_AGENT_PlANT/
 
 **最新測試結果（2026-11-28，commit `9643299`）**：後端 94 passed、前端 12 files / 57 tests passed、vue-tsc 通過。
 
-**最新測試結果（2026-11-28 晚，D-031 ~ D-035，尚未提交）**：後端 124 passed、無警告（T-P2-12 單獨重跑通過）；前端 14 files / 65 tests passed。
+**最新測試結果（2026-11-29，D-036、D-037，尚未提交）**：後端 148 passed；前端 17 files / 91 tests passed；vue-tsc 通過。
+
+**測試結果（2026-11-28 晚，D-031 ~ D-035）**：後端 124 passed、無警告（T-P2-12 單獨重跑通過）；前端 14 files / 65 tests passed。
+
+**真實模式手動驗證（2026-11-29）**：PO 回報全部通過（離線標示、Gemini／Claude／LM Studio、429、長 PDF Map-Reduce、階梯價同意確認），`D-031 ~ D-035` 已提交並推送。
 
 ---
 
@@ -114,13 +119,15 @@ AI_AGENT_PlANT/
 | 11/28 20:28 | `91a6535` 多對話併發串流隔離 |
 | 11/28 21:02 | `9643299` 輸入框直接上傳 PDF、拖放、短檔直接生成 |
 | 11/28 21:15 | 新增 `PROJECT-STATUS.md`（D-028） |
-| 11/28 21:30 | PO 回報已用真實 Key 完成手動驗證、結果正常；記錄為 D-029、Q21 結案（**這次文件修改尚未 commit**） |
+| 11/28 21:30 | PO 回報已用真實 Key 完成手動驗證、結果正常；記錄為 D-029、Q21 結案 |
+| 11/28 晚 | D-031 ~ D-035：第二輪健檢修復、LiteLLM 升級至 1.109.3、Q18/Q20/Q22 決定、LiteLLM 離線模式與階梯價、PDF 上傳入口整理；全量測試通過 |
+| 11/29 | PO 完成真實模式手動驗證，全部通過；D-031 ~ D-035 已提交並推送 |
 
 ### 4.1 狀態總覽
 
 - ✅ 第一階段、第二階段、D-028 體驗強化：完成
 - ✅ 真實環境驗證：PO 回報正常（D-029，AI 未直接觀察輸出）
-- ⏸ P1-31 LiteLLM 升級：延後
+- ✅ P1-31 LiteLLM 升級：完成（D-032，2026-11-29 真實模式驗證通過）
 - ⬜ 第三階段：未開始
 
 ---
@@ -130,89 +137,88 @@ AI_AGENT_PlANT/
 | 編號 | 問題 | 影響 |
 |---|---|---|
 | ~~Q18~~ | ✅ 已決定（2026-11-28）：已關閉 Cloud Billing | D-033 |
-| Q19 | Anthropic 預算上限（暫設軟 USD 3／硬 USD 5） | 影響額度阻擋門檻 |
+| ~~Q19~~ | ✅ 已結案：採介面自訂金額（預設參考月軟 USD 3／硬 USD 5） | P1-25、D-019 |
 | ~~Q20~~ | ✅ 已決定（2026-11-28）：PO 已於介面 `model_pricing` 填入單價 | D-033；數值在資料庫 |
 | ~~Q22~~ | ✅ 已決定（2026-11-28）：PO 知悉 | D-033 |
-| — | 補回 `docs/00-system-plan.md` | 規範中的最高依據文件缺失 |
+| ~~—~~ | ✅ `docs/00-system-plan.md` 已補回（D-030） | — |
 | — | 中文 Token 估算校正係數 | 需要 `usage_logs` 的預估值與實際值對照，才能調整 `12-phase2-design.md` §4 |
-| — | D-029 文件修改的 commit | `02-open-questions.md`、`PROJECT-STATUS.md`、`DECISIONS.md`、`acceptance-phase-2.md` 已改未提交 |
 
 ---
 
 ## 6. 已知問題清單（依嚴重程度）
 
-> 以下來自 2026-11-28 的程式碼閱讀，尚未修正、尚未以測試重現。修正時請依規範先補測試。
+> 以下來自 2026-11-28 的程式碼閱讀。**P-01 ~ P-11 已於 D-030 修復並通過測試，P-14 已於 D-032 解決**；P-12、P-13 已於 2026-11-29 完成（D-037、D-036）。
 
 ### 🔴 嚴重
 
-**P-01　聊天斷線時沒有關閉上游串流（違反規範 #5）**
+**P-01　聊天斷線時沒有關閉上游串流（違反規範 #5）**　〔已修復（D-030）〕
 - 位置：`AI_platform/backend/app/api/chat.py` 第 415-427 行
 - 現象：偵測到 `request.is_disconnected()` 後只有 `break`，沒有呼叫 `stream.aclose()`。真實模式下 LiteLLM 的上游連線可能要等垃圾回收才會關，模型會繼續生成、繼續計 Token。
 - 對照：PDF 路徑在 `api/pdf_run.py:383-391`、`services/map_reduce.py:271-295` 已正確使用 `asyncio.shield(stream.aclose())`。
 - 建議：把 `stream` 放進 `try/finally`，在 `finally` 內 `await asyncio.shield(stream.aclose())`。
 
-**P-02　串流被取消時，訊息被記成「completed」**
+**P-02　串流被取消時，訊息被記成「completed」**　〔已修復（D-030）〕
 - 位置：`api/chat.py` 第 458 行（`except Exception`）與第 506-512 行（`finally`）
 - 現象：沒有處理 `asyncio.CancelledError`、`GeneratorExit`（兩者都不是 `Exception` 的子類別）。伺服器直接取消串流時，`is_aborted` 仍為 `False`，半截回答會寫成 `status=completed`，`usage_logs` 記成 `success`，用量統計和對話歷史都失真。
 - 建議：比照 `pdf_run.py` 增加 `except (asyncio.CancelledError, GeneratorExit): is_aborted = True; raise`。
 
-**P-03　上游沒回應時，永遠偵測不到斷線**
+**P-03　上游沒回應時，永遠偵測不到斷線**　〔已修復（D-030）〕
 - 位置：`api/chat.py` 第 423-427 行
 - 現象：斷線檢查只在「收到下一個 chunk」時執行。上游卡住不回時，就算使用者已離開也不會中止。Mock 串流太快，測試抓不到 P-01 ~ P-03。
 - 建議：用背景 task 監看斷線並 `cancel()` 主串流，或加入 chunk 間的逾時；並在 FakeProvider 新增「卡住」場景補測試。
 
 ### 🟠 中等
 
-**P-04　assistant 佔位訊息一開始就存成 completed**
+**P-04　assistant 佔位訊息一開始就存成 completed**　〔已修復（D-030）〕
 - 位置：`api/chat.py` 第 327-336 行
 - 現象：串流開始前就寫入 `status="completed"`、內容空白的 assistant 訊息。如果程式中途崩潰（例如直接關掉 `start.bat`），這筆空的「完成」訊息會永遠留在資料庫。Normalizer 會濾掉空的 assistant，所以不會送錯給模型，但畫面和資料不一致。
 - 建議：先存 `status="streaming"`（或 `pending`），啟動時把殘留的 streaming 標為 aborted。這是新的狀態值，依 `CLAUDE.md` §8 要先問 PO。
 
-**P-05　`messages.model` 欄位只有 64 字**
+**P-05　`messages.model` 欄位只有 64 字**　〔已修復（D-030）〕
 - 位置：`AI_platform/backend/app/models/messages.py`（`String(64)`）；`usage_logs` 的 model 欄位長度也要一起確認
 - 現象：LM Studio 模型名稱常超過 64 字（例如 `org/xxx-gemma-3-27b-it-qat-q4_k_m-GGUF`），MySQL strict mode 下會直接報錯，送出訊息就 500。
 - 建議：用 Alembic 遷移放寬到 `String(255)`，並補長名稱測試。
 
-**P-06　請求帶的 base_url 優先於金鑰自己的設定**
+**P-06　請求帶的 base_url 優先於金鑰自己的設定**　〔已修復（D-030）〕
 - 位置：`api/chat.py` 第 268-270 行、`api/pdf_run.py` 第 146-148 行
 - 現象：`effective_base_url = req_base_url or key_base_url`。如果選了 Gemini Key、前端又殘留自架網址，解密後的 Gemini Key 會被送到那個網址，是 Key 外洩的路徑。
 - 建議：有指定 `api_key_id` 時只用 Key 自己的 `base_url`（或兩者不一致時直接拒絕）；請求帶的 base_url 只用於無 Key 的自架模式。
 
-**P-07　讀取對話時總是載入全部訊息**
+**P-07　讀取對話時總是載入全部訊息**　〔已修復（D-030）〕
 - 位置：`AI_platform/backend/app/models/conversations.py`（`messages` 關聯 `lazy="selectin"`）
 - 現象：`db.get(Conversation, id)` 在聊天、改名、釘選、刪除時都會把整段對話的訊息全部載入；`chat.py` 又另外查一次歷史。對話越長越慢。
 - 建議：改成 `lazy="noload"` 或 `raise`，需要時再明確查詢。刪除連動已有 DB 層 `ondelete="CASCADE"`，改之前要確認 SQLite 測試環境有開 foreign keys。
 
-**P-08　Claude 付費 Key 實際無法使用**
+**P-08　Claude 付費 Key 實際無法使用**　〔已修復（D-030）〕
 - 位置：`services/quota.py`（`PRICE_UNKNOWN`）
 - 現象：Q20 單價未填，付費 Key 一律回 403。這是設計上的保護，但會讓人誤以為 Claude 壞掉。
 - 建議：PO 提供單價後在單價表填入；或在 UI 顯示更明確的「請先設定單價」。
 
-**P-09　聊天的額度檢查沒有考慮這次請求的用量**
+**P-09　聊天的額度檢查沒有考慮這次請求的用量**　〔已修復（D-030）〕
 - 位置：`services/quota.py` `check_key_quota()`、`api/chat.py` 第 279 行
 - 現象：只判斷「已用量 ≥ 上限」。接近上限時一次大請求仍會超出；同時開多個對話也可能一起通過檢查（競態）。PDF 路徑已經有預估後檢查，聊天沒有。
 - 建議：聊天也帶入預估輸入 Token 做檢查。
 
 ### 🟡 文件與維護
 
-**P-10　同一份文件有兩份而且內容已經不同**
+**P-10　同一份文件有兩份而且內容已經不同**　〔已修復（D-030）〕
 - `phase2/08-phase2-tasks.md`（15.7 KB）和 `docs/08-phase2-tasks.md`（18.7 KB）內容不同；`phase2/` 其他檔案與 `docs/09 ~ 13` 也是副本。
 - `config/provider_limits.reference.json` 在根目錄與 `AI_platform/config/` 各一份。
 - 建議：以 `docs/` 和 `AI_platform/config/` 為主檔，`phase2/` 標示「歷史存檔，勿修改」或移除。
 
-**P-11　原始規劃書 `docs/00-system-plan.md` 不存在**
+**P-11　原始規劃書 `docs/00-system-plan.md` 不存在**　〔已修復（D-030）〕
 - `CLAUDE.md` §2 把它列為最高依據，§7 開工流程要求先讀。新的 AI 接手時會依規範停下來索取。
 
-**P-12　`ChatView.vue` 過大（約 76 KB）**
+**P-12　`ChatView.vue` 過大（約 76 KB）**　〔2026-11-29 已完成（D-037）：拆出 `useStreamSessions`、`useConvBanners`、`usePdfComposerUpload`、`useConversations`，82 KB → 71 KB；前端 91 項、vue-tsc 通過〕
 - 聊天、PDF 上傳與預估、多對話串流 session、拖放全部在同一個元件，修改容易互相影響。
 - 建議：拆出 `useChatStream`、`usePdfComposer`、`useStreamSessions` 等 composable。
 
-**P-13　模型註冊表寫死在程式碼**
+**P-13　模型註冊表寫死在程式碼**　〔2026-11-29 已修改（D-036）：移到 `AI_platform/config/model_registry.json`，自架端點不再送 max_tokens；後端 148 項通過〕
 - 位置：`services/llm.py` `MODEL_REGISTRY`（含 context_window、max_output_tokens）
 - 不違反規範 #17（只限 Rate Limit 數字），但每次新增模型都要改程式。可以考慮比照額度參考檔移到 JSON。
 - 另外 `stream_chat` 在查不到時預設 `max_tokens=4096`，自架模型可能被截斷。
 
-**P-14　LiteLLM 鎖在舊版 `1.55.12`**　〔2026-11-28 已修改（D-032），PO 已通過後端 124 項測試且無警告，待真實模式驗證〕
+**P-14　LiteLLM 鎖在舊版 `1.55.12`**　〔2026-11-28 已修改（D-032），PO 已通過後端 124 項測試且無警告；2026-11-29 真實模式驗證通過並已提交，已解決〕
 - 原狀：`requirements.txt` 鎖 `>=1.52,<1.56`，並依賴 `llm_patches.py` 修補 Gemini 串流。
 - 處理：升級至 `litellm==1.109.3`（pydantic、pydantic-settings、httpx 範圍同步調整）。上游已內建三項 Gemini 串流修正，`llm_patches.py` 改為只檢查不修改，測試改為驗證上游行為。回退方式見 D-032。
 
@@ -270,11 +276,11 @@ AI_AGENT_PlANT/
 
 ## 8. 建議的下一步（依序）
 
-1. **commit D-029 的文件修改與本交接文件。**
-2. 修 P-01、P-02、P-03（聊天斷線），並在 FakeProvider 加「卡住」與「中途取消」場景補測試。
-3. 修 P-05（欄位長度，需 Alembic 遷移）與 P-06（base_url 優先順序）。
-4. 向 PO 確認 Q20 單價、Q18 Billing，補回 `00-system-plan.md`。
-5. 整理 P-10 重複文件；評估 P-07、P-12 重構。
+1. ~~commit D-029 的文件修改與本交接文件。~~（2026-11-29 已隨 D-031 ~ D-035 一起提交）
+2. ✅（D-036 完成）P-13：`MODEL_REGISTRY` 移到 JSON 設定檔（使用者設定優先、LiteLLM 內建資料備援），並修正自架模型查不到上限時固定 `max_tokens=4096` 的截斷問題。
+3. ✅（D-037 完成）P-12：`ChatView.vue` 分 3 次拆出 composable（串流、PDF 輸入、多對話 session），畫面與行為不變，每次由 PO 執行前端全量測試。
+4. （選做）中文 Token 估算校正：由 PO 執行唯讀腳本比對 `usage_logs` 預估值與實際值，再調整 `12-phase2-design.md` §4。
+5. ~~修 P-01 ~ P-11、確認 Q18／Q20、補回 `00-system-plan.md`~~（已於 D-030、D-033 完成）
 6. 第三階段開工前，依 `CLAUDE.md` #13 先取得 PO 同意範圍。
 
 ---

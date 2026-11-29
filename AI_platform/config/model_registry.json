@@ -1,0 +1,255 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-11-29",
+  "description": "模型註冊表（P-13）。每個模型明確寫 LiteLLM 名稱、供應商、context window 與最大輸出 Token；本檔優先於 LiteLLM 內建資料，查不到的模型才讀 LiteLLM（expected-issues.md E1）。數值已於 D-034 對照 LiteLLM 1.109.3 校正。修改後需重新啟動後端。",
+  "fields": {
+    "litellm_model": "呼叫 LiteLLM 時使用的完整名稱，必須含供應商前綴，例如 gemini/gemini-3.5-flash-lite",
+    "provider": "gemini 或 anthropic 等 LiteLLM 供應商名稱",
+    "context_window": "最大輸入 Token（正整數）；滑動視窗取其 80%",
+    "max_output_tokens": "每次請求送出的 max_tokens（正整數）",
+    "default_thinking": "保留欄位，目前固定 null",
+    "group": "分類說明，僅供閱讀",
+    "note": "校正來源說明，僅供閱讀"
+  },
+  "models": {
+    "gemini-4-hydrogen": {
+      "group": "Google Gemini 4 系列 (最新)",
+      "litellm_model": "gemini/gemini-4-hydrogen",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM gemini/gemini-4-hydrogen 輸入 1,048,576；其輸出欄寫 1,048,576 疑為資料誤植，採 65,536"
+    },
+    "gemini-4-argon": {
+      "group": "Google Gemini 4 系列 (最新)",
+      "litellm_model": "gemini/gemini-4-argon",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：同上（gemini/gemini-4-argon）"
+    },
+    "gemini-4-carbon": {
+      "group": "Google Gemini 4 系列 (最新)",
+      "litellm_model": "gemini/gemini-4-carbon",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 8192,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM 無資料；比照同系列取 1,048,576（原 2,097,152 無來源）"
+    },
+    "gemini-4-neon": {
+      "group": "Google Gemini 4 系列 (最新)",
+      "litellm_model": "gemini/gemini-4-neon",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 8192,
+      "default_thinking": null
+    },
+    "gemma-4-31b": {
+      "group": "Google Gemini 4 系列 (最新)",
+      "litellm_model": "gemini/gemma-4-31b",
+      "provider": "gemini",
+      "context_window": 131072,
+      "max_output_tokens": 8192,
+      "default_thinking": null
+    },
+    "gemma-4-26b": {
+      "group": "Google Gemini 4 系列 (最新)",
+      "litellm_model": "gemini/gemma-4-26b",
+      "provider": "gemini",
+      "context_window": 131072,
+      "max_output_tokens": 8192,
+      "default_thinking": null
+    },
+    "gemini-3.8-flash": {
+      "group": "Google Gemini 3.8 系列",
+      "litellm_model": "gemini/gemini-3.8-flash",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM 1,048,576 / 65,536"
+    },
+    "gemini-3.6-flash": {
+      "group": "Google Gemini 3.6 系列",
+      "litellm_model": "gemini/gemini-3.6-flash",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM 1,048,576 / 65,536"
+    },
+    "gemini-3.5-flash-lite": {
+      "group": "Google Gemini 3.5 系列",
+      "litellm_model": "gemini/gemini-3.5-flash-lite",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM 1,048,576 / 65,536"
+    },
+    "gemini-3.1-flash-lite": {
+      "group": "Google Gemini 3.1 系列",
+      "litellm_model": "gemini/gemini-3.1-flash-lite",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM 1,048,576 / 65,536"
+    },
+    "gemini-3.1-pro": {
+      "group": "Google Gemini 3.1 系列",
+      "litellm_model": "gemini/gemini-3.1-pro",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM gemini/gemini-3.1-pro-preview 1,048,576 / 65,536（原 2,097,152）"
+    },
+    "gemini-3-flash": {
+      "group": "Google Gemini 3 系列",
+      "litellm_model": "gemini/gemini-3-flash",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM gemini/gemini-3-flash-preview 1,048,576 / 65,536"
+    },
+    "gemini-2.5-pro": {
+      "group": "Google Gemini 2.5 系列",
+      "litellm_model": "gemini/gemini-2.5-pro",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM 1,048,576 / 65,536（原 2,097,152）"
+    },
+    "gemini-2.5-flash": {
+      "group": "Google Gemini 2.5 系列",
+      "litellm_model": "gemini/gemini-2.5-flash",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM 1,048,576 / 65,536"
+    },
+    "gemini-2.5-flash-lite": {
+      "group": "Google Gemini 2.5 系列",
+      "litellm_model": "gemini/gemini-2.5-flash-lite",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM 1,048,576 / 65,536"
+    },
+    "gemini-2.0-flash": {
+      "group": "Google Gemini 2.0 系列",
+      "litellm_model": "gemini/gemini-2.0-flash",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 8192,
+      "default_thinking": null
+    },
+    "gemini-2.0-flash-lite": {
+      "group": "Google Gemini 2.0 系列",
+      "litellm_model": "gemini/gemini-2.0-flash-lite",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 8192,
+      "default_thinking": null
+    },
+    "gemini-1.5-pro": {
+      "group": "Google Gemini 1.5 系列",
+      "litellm_model": "gemini/gemini-1.5-pro",
+      "provider": "gemini",
+      "context_window": 2097152,
+      "max_output_tokens": 8192,
+      "default_thinking": null
+    },
+    "gemini-1.5-flash": {
+      "group": "Google Gemini 1.5 系列",
+      "litellm_model": "gemini/gemini-1.5-flash",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 8192,
+      "default_thinking": null
+    },
+    "antigravity": {
+      "group": "特化與 Agent 系列",
+      "litellm_model": "gemini/antigravity",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 8192,
+      "default_thinking": null
+    },
+    "deep-research-pro-preview": {
+      "group": "特化與 Agent 系列",
+      "litellm_model": "gemini/deep-research-pro-preview",
+      "provider": "gemini",
+      "context_window": 1048576,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM gemini/deep-research-pro-preview-12-2025 1,048,576 / 65,536（原 2,097,152）"
+    },
+    "gemini-decision-1": {
+      "group": "特化與 Agent 系列",
+      "litellm_model": "gemini/gemini-decision-1",
+      "provider": "gemini",
+      "context_window": 131072,
+      "max_output_tokens": 4096,
+      "default_thinking": null
+    },
+    "gemini-robotics-er-2-preview": {
+      "group": "特化與 Agent 系列",
+      "litellm_model": "gemini/gemini-robotics-er-2-preview",
+      "provider": "gemini",
+      "context_window": 131072,
+      "max_output_tokens": 65536,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM 131,072 / 65,536（原 262,144）"
+    },
+    "claude-3-7-sonnet": {
+      "group": "Anthropic Claude 系列 (由新到舊)",
+      "litellm_model": "anthropic/claude-3-7-sonnet-20250219",
+      "provider": "anthropic",
+      "context_window": 200000,
+      "max_output_tokens": 8192,
+      "default_thinking": null
+    },
+    "claude-3-5-sonnet": {
+      "group": "Anthropic Claude 系列 (由新到舊)",
+      "litellm_model": "anthropic/claude-3-5-sonnet-20241022",
+      "provider": "anthropic",
+      "context_window": 200000,
+      "max_output_tokens": 8192,
+      "default_thinking": null
+    },
+    "claude-3-5-haiku": {
+      "group": "Anthropic Claude 系列 (由新到舊)",
+      "litellm_model": "anthropic/claude-3-5-haiku-20241022",
+      "provider": "anthropic",
+      "context_window": 200000,
+      "max_output_tokens": 8192,
+      "default_thinking": null
+    },
+    "claude-3-opus": {
+      "group": "Anthropic Claude 系列 (由新到舊)",
+      "litellm_model": "anthropic/claude-3-opus-20240229",
+      "provider": "anthropic",
+      "context_window": 200000,
+      "max_output_tokens": 4096,
+      "default_thinking": null
+    },
+    "claude-sonnet-5-5": {
+      "group": "Anthropic Claude 系列 (由新到舊)",
+      "litellm_model": "anthropic/claude-sonnet-5-5",
+      "provider": "anthropic",
+      "context_window": 200000,
+      "max_output_tokens": 128000,
+      "default_thinking": null,
+      "note": "D-034：LiteLLM 輸入 1,000,000 / 輸出 128,000；context 刻意維持 200,000 以限制每次送出的歷史量與費用"
+    }
+  }
+}

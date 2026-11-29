@@ -65,234 +65,90 @@ def warn_token_counter_failure(exc: BaseException) -> None:
         str(exc)[:300],
     )
 
-# 模型註冊表 (依 D-002 與 expected-issues.md E1：執行時不依賴 LiteLLM 內建表)
-# D-034（2026-11-28）：數值已對照 LiteLLM 1.109.3 內附 model_prices_and_context_window_backup.json 校正；
-# LiteLLM 表中查無的模型維持原值。專案值若高於實際上限，滑動視窗可能送出超過上限的內容，故寧可保守。
-# 依官方發布時間由新到舊排序
-MODEL_REGISTRY: Dict[str, Dict[str, Any]] = {
-    # === Google Gemini 4 系列 (最新) ===
-    "gemini-4-hydrogen": {
-        # D-034：LiteLLM gemini/gemini-4-hydrogen 輸入 1,048,576；其輸出欄寫 1,048,576 疑為資料誤植，採 65,536
-        "litellm_model": "gemini/gemini-4-hydrogen",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    "gemini-4-argon": {
-        # D-034：同上（gemini/gemini-4-argon）
-        "litellm_model": "gemini/gemini-4-argon",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    "gemini-4-carbon": {
-        # D-034：LiteLLM 無資料；比照同系列取 1,048,576（原 2,097,152 無來源）
-        "litellm_model": "gemini/gemini-4-carbon",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 8192,
-        "default_thinking": None,
-    },
-    "gemini-4-neon": {
-        "litellm_model": "gemini/gemini-4-neon",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 8192,
-        "default_thinking": None,
-    },
-    "gemma-4-31b": {
-        "litellm_model": "gemini/gemma-4-31b",
-        "provider": "gemini",
-        "context_window": 131072,
-        "max_output_tokens": 8192,
-        "default_thinking": None,
-    },
-    "gemma-4-26b": {
-        "litellm_model": "gemini/gemma-4-26b",
-        "provider": "gemini",
-        "context_window": 131072,
-        "max_output_tokens": 8192,
-        "default_thinking": None,
-    },
-    # === Google Gemini 3.8 系列 ===
-    "gemini-3.8-flash": {
-        # D-034：LiteLLM 1,048,576 / 65,536
-        "litellm_model": "gemini/gemini-3.8-flash",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    # === Google Gemini 3.6 系列 ===
-    "gemini-3.6-flash": {
-        # D-034：LiteLLM 1,048,576 / 65,536
-        "litellm_model": "gemini/gemini-3.6-flash",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    # === Google Gemini 3.5 系列 ===
-    "gemini-3.5-flash-lite": {
-        # D-034：LiteLLM 1,048,576 / 65,536
-        "litellm_model": "gemini/gemini-3.5-flash-lite",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    # === Google Gemini 3.1 系列 ===
-    "gemini-3.1-flash-lite": {
-        # D-034：LiteLLM 1,048,576 / 65,536
-        "litellm_model": "gemini/gemini-3.1-flash-lite",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    "gemini-3.1-pro": {
-        # D-034：LiteLLM gemini/gemini-3.1-pro-preview 1,048,576 / 65,536（原 2,097,152）
-        "litellm_model": "gemini/gemini-3.1-pro",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    # === Google Gemini 3 系列 ===
-    "gemini-3-flash": {
-        # D-034：LiteLLM gemini/gemini-3-flash-preview 1,048,576 / 65,536
-        "litellm_model": "gemini/gemini-3-flash",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    # === Google Gemini 2.5 系列 ===
-    "gemini-2.5-pro": {
-        # D-034：LiteLLM 1,048,576 / 65,536（原 2,097,152）
-        "litellm_model": "gemini/gemini-2.5-pro",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    "gemini-2.5-flash": {
-        # D-034：LiteLLM 1,048,576 / 65,536
-        "litellm_model": "gemini/gemini-2.5-flash",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    "gemini-2.5-flash-lite": {
-        # D-034：LiteLLM 1,048,576 / 65,536
-        "litellm_model": "gemini/gemini-2.5-flash-lite",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    # === Google Gemini 2.0 系列 ===
-    "gemini-2.0-flash": {
-        "litellm_model": "gemini/gemini-2.0-flash",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 8192,
-        "default_thinking": None,
-    },
-    "gemini-2.0-flash-lite": {
-        "litellm_model": "gemini/gemini-2.0-flash-lite",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 8192,
-        "default_thinking": None,
-    },
-    # === Google Gemini 1.5 系列 ===
-    "gemini-1.5-pro": {
-        "litellm_model": "gemini/gemini-1.5-pro",
-        "provider": "gemini",
-        "context_window": 2097152,
-        "max_output_tokens": 8192,
-        "default_thinking": None,
-    },
-    "gemini-1.5-flash": {
-        "litellm_model": "gemini/gemini-1.5-flash",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 8192,
-        "default_thinking": None,
-    },
-    # === 特化與 Agent 系列 ===
-    "antigravity": {
-        "litellm_model": "gemini/antigravity",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 8192,
-        "default_thinking": None,
-    },
-    "deep-research-pro-preview": {
-        # D-034：LiteLLM gemini/deep-research-pro-preview-12-2025 1,048,576 / 65,536（原 2,097,152）
-        "litellm_model": "gemini/deep-research-pro-preview",
-        "provider": "gemini",
-        "context_window": 1048576,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    "gemini-decision-1": {
-        "litellm_model": "gemini/gemini-decision-1",
-        "provider": "gemini",
-        "context_window": 131072,
-        "max_output_tokens": 4096,
-        "default_thinking": None,
-    },
-    "gemini-robotics-er-2-preview": {
-        # D-034：LiteLLM 131,072 / 65,536（原 262,144）
-        "litellm_model": "gemini/gemini-robotics-er-2-preview",
-        "provider": "gemini",
-        "context_window": 131072,
-        "max_output_tokens": 65536,
-        "default_thinking": None,
-    },
-    # === Anthropic Claude 系列 (由新到舊) ===
-    "claude-3-7-sonnet": {
-        "litellm_model": "anthropic/claude-3-7-sonnet-20250219",
-        "provider": "anthropic",
-        "context_window": 200000,
-        "max_output_tokens": 8192,
-        "default_thinking": None,
-    },
-    "claude-3-5-sonnet": {
-        "litellm_model": "anthropic/claude-3-5-sonnet-20241022",
-        "provider": "anthropic",
-        "context_window": 200000,
-        "max_output_tokens": 8192,
-        "default_thinking": None,
-    },
-    "claude-3-5-haiku": {
-        "litellm_model": "anthropic/claude-3-5-haiku-20241022",
-        "provider": "anthropic",
-        "context_window": 200000,
-        "max_output_tokens": 8192,
-        "default_thinking": None,
-    },
-    "claude-3-opus": {
-        "litellm_model": "anthropic/claude-3-opus-20240229",
-        "provider": "anthropic",
-        "context_window": 200000,
-        "max_output_tokens": 4096,
-        "default_thinking": None,
-    },
-    "claude-sonnet-5-5": {
-        # D-034：LiteLLM 輸入 1,000,000 / 輸出 128,000；context 刻意維持 200,000 以限制每次送出的歷史量與費用
-        "litellm_model": "anthropic/claude-sonnet-5-5",
-        "provider": "anthropic",
-        "context_window": 200000,
-        "max_output_tokens": 128000,
-        "default_thinking": None,
+# 模型註冊表（P-13，2026-11-29）：改由 AI_platform/config/model_registry.json 載入，新增模型只需改設定檔。
+# 依 expected-issues.md E1：本表優先；表中查無的模型才讀 LiteLLM 內建資料（見 _litellm_model_limits）。
+# 檔案缺失或格式錯誤會在匯入時拋出 ModelRegistryError，讓後端啟動即失敗並顯示原因。
+from app.services.model_registry import load_model_registry
+
+MODEL_REGISTRY: Dict[str, Dict[str, Any]] = load_model_registry()
+
+# 自架端點查不到上限時的滑動視窗大小（維持原值）。自架端點的輸出上限交給伺服器自己決定，不送 max_tokens。
+SELF_HOSTED_CONTEXT_WINDOW = 131072
+# Anthropic API 必須帶 max_tokens（expected-issues.md E6）；註冊表與 LiteLLM 都查不到時才用這個保守值。
+ANTHROPIC_FALLBACK_MAX_TOKENS = 8192
+
+
+def _litellm_model_limits(litellm_model: str) -> Dict[str, int]:
+    """
+    從 LiteLLM 內附資料（離線，只讀記憶體字典）查詢模型的輸入／輸出上限，供註冊表查無的模型使用（P-13）。
+    回傳可能含 "context_window"、"max_output_tokens"；查不到或資料不合理時回傳空 dict。
+    LiteLLM 部分資料有誤植（D-034：輸出上限寫成與輸入相同），因此輸出上限 >= 輸入上限時不採用輸出值。
+    """
+    try:
+        import litellm
+
+        cost_map = getattr(litellm, "model_cost", None) or {}
+    except Exception:
+        return {}
+    names = [litellm_model]
+    if "/" in litellm_model:
+        names.append(litellm_model.split("/", 1)[1])
+    for name in names:
+        entry = cost_map.get(name)
+        if not isinstance(entry, dict):
+            continue
+        result: Dict[str, int] = {}
+        max_in = entry.get("max_input_tokens")
+        max_out = entry.get("max_output_tokens")
+        if isinstance(max_in, int) and not isinstance(max_in, bool) and max_in > 0:
+            result["context_window"] = max_in
+        if isinstance(max_out, int) and not isinstance(max_out, bool) and max_out > 0:
+            if "context_window" not in result or max_out < result["context_window"]:
+                result["max_output_tokens"] = max_out
+        if result:
+            return result
+    return {}
+
+
+def _with_litellm_limits(info: Dict[str, Any]) -> Dict[str, Any]:
+    """以 LiteLLM 內附上限覆蓋推測預設值；LiteLLM 查不到時維持原推測值。"""
+    limits = _litellm_model_limits(info["litellm_model"])
+    if limits:
+        info = {**info, **limits}
+    return info
+
+
+def build_live_call_kwargs(
+    info: Dict[str, Any],
+    target_model: str,
+    messages: List[Dict[str, Any]],
+    decrypted_api_key: str,
+    base_url: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    組出 Live 模式呼叫 litellm.acompletion 的參數（P-13 抽出，方便在 Mock 測試中直接驗證，不需切到 live）。
+    - 有 max_output_tokens 才送 max_tokens。
+    - 自架端點（max_output_tokens 為 None）不送 max_tokens，由伺服器依模型自行決定，避免回答被截斷。
+    - Anthropic 一定要帶 max_tokens，查不到時用 ANTHROPIC_FALLBACK_MAX_TOKENS。
+    """
+    call_kwargs: Dict[str, Any] = {
+        "model": target_model,
+        "messages": messages,
+        "api_key": decrypted_api_key,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "num_retries": 0,
     }
-}
+    max_tokens = info.get("max_output_tokens")
+    if max_tokens is None and (
+        info.get("provider") == "anthropic" or target_model.lower().startswith("anthropic/")
+    ):
+        max_tokens = ANTHROPIC_FALLBACK_MAX_TOKENS
+    if max_tokens is not None:
+        call_kwargs["max_tokens"] = int(max_tokens)
+    if base_url:
+        call_kwargs["base_url"] = base_url
+    return call_kwargs
 
 
 def _count_cjk_aware_text_tokens(text: str) -> int:
@@ -365,48 +221,52 @@ class LLMService:
                     return {
                         "litellm_model": model_name,
                         "provider": first_seg,
-                        "context_window": 131072,
-                        "max_output_tokens": 8192,
+                        "context_window": SELF_HOSTED_CONTEXT_WINDOW,
+                        # P-13：自架端點不送 max_tokens（Anthropic 例外，見 build_live_call_kwargs）
+                        "max_output_tokens": None,
                     }
             # 含組織前綴的模型名 (如 LM Studio 的 google/gemma-4-e2b、meta-llama/...) 或無前綴模型名
             # 統一補上 openai/ 讓 LiteLLM 以 OpenAI 相容協議呼叫 base_url
             return {
                 "litellm_model": f"openai/{model_name}",
                 "provider": "openai",
-                "context_window": 131072,
-                "max_output_tokens": 8192,
+                "context_window": SELF_HOSTED_CONTEXT_WINDOW,
+                # P-13：原本固定 8192，LM Studio 等自架模型（特別是會先思考的模型）回答會被截斷；改由伺服器決定
+                "max_output_tokens": None,
             }
 
         if model_name in MODEL_REGISTRY:
-            return MODEL_REGISTRY[model_name]
+            return dict(MODEL_REGISTRY[model_name])
+
+        # 以下為註冊表查無的模型：先依名稱推測供應商與預設上限，再以 LiteLLM 內附資料覆蓋（E1）
 
         # 智慧推斷供應商與前綴
         lower_name = model_name.lower()
         if "gemini" in lower_name or "gemma" in lower_name or model_name in ("antigravity", "deep-research-pro-preview", "computer-use-preview"):
-            return {
+            return _with_litellm_limits({
                 "litellm_model": f"gemini/{model_name}" if not model_name.startswith("gemini/") else model_name,
                 "provider": "gemini",
                 "context_window": 1048576,
                 "max_output_tokens": 8192,
-            }
+            })
         elif "claude" in lower_name:
-            return {
+            return _with_litellm_limits({
                 "litellm_model": f"anthropic/{model_name}" if not model_name.startswith("anthropic/") else model_name,
                 "provider": "anthropic",
                 "context_window": 200000,
                 "max_output_tokens": 8192,
-            }
+            })
 
         # 已帶有明確 LiteLLM 供應商前綴 (例如 ollama/llama3、openai/qwen2.5、vllm/...)
         if "/" in model_name:
             prefix = model_name.split("/", 1)[0].lower()
             if prefix in known_litellm_prefixes:
-                return {
+                return _with_litellm_limits({
                     "litellm_model": model_name,
                     "provider": prefix,
                     "context_window": 131072,
                     "max_output_tokens": 8192,
-                }
+                })
 
         # 通用 fallback
         return {
@@ -505,18 +365,10 @@ class LLMService:
             from app.services.llm_patches import apply_gemini_stream_chunk_patch
             apply_gemini_stream_chunk_patch()
 
-            # 確保環境變數不殘留金鑰
-            call_kwargs = {
-                "model": target_model,
-                "messages": messages,
-                "api_key": decrypted_api_key,
-                "stream": True,
-                "stream_options": {"include_usage": True},
-                "num_retries": 0,
-                "max_tokens": info.get("max_output_tokens", 4096),
-            }
-            if base_url:
-                call_kwargs["base_url"] = base_url
+            # 確保環境變數不殘留金鑰（api_key 只以參數傳入）
+            call_kwargs = build_live_call_kwargs(
+                info, target_model, messages, decrypted_api_key, base_url=base_url
+            )
 
             response = await litellm.acompletion(**call_kwargs)
             async for chunk in response:

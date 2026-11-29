@@ -1,0 +1,102 @@
+"""
+模型註冊表載入（P-13，2026-11-29）
+
+背景：
+- 原本 `MODEL_REGISTRY` 寫死在 `services/llm.py`，每新增一個模型都要改程式。
+- 依 `docs/notes/expected-issues.md` E1：每個模型明確寫 LiteLLM 名稱、context window 與最大輸出 Token，
+  不依賴 LiteLLM 內建表；查不到的模型才讀 LiteLLM（由 `LLMService.get_model_info` 處理）。
+- 本模組比照額度參考檔，改從 `AI_platform/config/model_registry.json` 載入。
+
+與額度參考檔不同：這份資料直接決定送給模型的 max_tokens 與滑動視窗大小，
+若靜默載入失敗會讓所有模型改用推測值，因此檔案缺失或格式錯誤時一律拋出 ModelRegistryError，
+讓後端啟動時就看到清楚的錯誤訊息，而不是在聊天中途才出現奇怪的截斷。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+REGISTRY_FILENAME = "model_registry.json"
+SUPPORTED_SCHEMA_VERSION = 1
+
+# 程式實際使用的欄位；group、note 等說明欄位只供閱讀，載入時不帶入。
+_RUNTIME_FIELDS = ("litellm_model", "provider", "context_window", "max_output_tokens", "default_thinking")
+
+
+class ModelRegistryError(RuntimeError):
+    """模型註冊表檔案缺失或格式錯誤。"""
+
+
+def default_registry_path() -> Path:
+    # backend/app/services/model_registry.py → parents[3] = AI_platform
+    return Path(__file__).resolve().parents[3] / "config" / REGISTRY_FILENAME
+
+
+def _positive_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _validate_entry(name: str, entry: Any, path: Path) -> Dict[str, Any]:
+    where = f"{path} 的模型「{name}」"
+    if not isinstance(entry, dict):
+        raise ModelRegistryError(f"{where} 必須是物件")
+
+    litellm_model = entry.get("litellm_model")
+    if not isinstance(litellm_model, str) or "/" not in litellm_model.strip():
+        raise ModelRegistryError(f"{where} 的 litellm_model 必須是含供應商前綴的字串（例如 gemini/{name}）")
+
+    provider = entry.get("provider")
+    if not isinstance(provider, str) or not provider.strip():
+        raise ModelRegistryError(f"{where} 缺少 provider")
+
+    for field in ("context_window", "max_output_tokens"):
+        if not _positive_int(entry.get(field)):
+            raise ModelRegistryError(f"{where} 的 {field} 必須是正整數")
+
+    if entry["max_output_tokens"] > entry["context_window"]:
+        raise ModelRegistryError(f"{where} 的 max_output_tokens 不可大於 context_window")
+
+    return {
+        "litellm_model": litellm_model.strip(),
+        "provider": provider.strip(),
+        "context_window": entry["context_window"],
+        "max_output_tokens": entry["max_output_tokens"],
+        "default_thinking": entry.get("default_thinking"),
+    }
+
+
+def load_model_registry(path: Optional[str | Path] = None) -> Dict[str, Dict[str, Any]]:
+    """
+    讀取並驗證模型註冊表，回傳 {顯示名稱: {litellm_model, provider, context_window, max_output_tokens, default_thinking}}。
+    檔案缺失、JSON 損毀或欄位不合法時拋出 ModelRegistryError（訊息包含檔案路徑與哪個模型出錯）。
+    """
+    file_path = Path(path) if path else default_registry_path()
+    if not file_path.exists():
+        raise ModelRegistryError(f"找不到模型註冊表：{file_path}（P-13，請確認 AI_platform/config/{REGISTRY_FILENAME} 存在）")
+
+    try:
+        data = json.loads(file_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ModelRegistryError(f"模型註冊表無法解析：{file_path}：{exc}") from exc
+
+    if not isinstance(data, dict):
+        raise ModelRegistryError(f"模型註冊表最外層必須是物件：{file_path}")
+
+    version = data.get("schema_version")
+    if version != SUPPORTED_SCHEMA_VERSION:
+        raise ModelRegistryError(
+            f"模型註冊表 schema_version={version!r} 不支援（目前只支援 {SUPPORTED_SCHEMA_VERSION}）：{file_path}"
+        )
+
+    models = data.get("models")
+    if not isinstance(models, dict) or not models:
+        raise ModelRegistryError(f"模型註冊表的 models 必須是非空物件：{file_path}")
+
+    registry: Dict[str, Dict[str, Any]] = {}
+    for name, entry in models.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ModelRegistryError(f"模型註冊表有空白的模型名稱：{file_path}")
+        registry[name] = _validate_entry(name, entry, file_path)
+    return registry

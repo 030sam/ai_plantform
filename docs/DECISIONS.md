@@ -18,6 +18,34 @@
 
 ## 紀錄
 
+### D-037　拆分 `ChatView.vue`（P-12，分 3 次，畫面與行為不變）
+- 日期：2026-11-29
+- 角色：【FE 小管】、【QA 小測】
+- 關聯：HANDOFF P-12、D-028（多對話併發隔離）、D-031 P-25
+- 決定（PO 2026-11-29 同意「下一階段」計畫第 3 項；AI 未執行測試）：
+  1. **第 1 次：串流 session 與錯誤橫幅**。每個對話的串流狀態（節流顯示、中止、背景完成）抽到 `src/composables/useStreamSessions.ts`；每個對話的錯誤／警告橫幅抽到 `src/composables/useConvBanners.ts`。程式碼原樣搬移，另把兩處重複的「串流結束時清掉同一個 session」改用 `releaseStreamSession()`，「停止生成」與卸載清計時器各包成一個函式。新增 `src/composables/__tests__/useStreamSessions.spec.ts`。PO 2026-11-29 執行前端全量 **15 files / 73 tests passed**；`vue-tsc` 第一次發現拆分時誤刪 `SSEMetaData`／`SSEUsageData` 型別匯入（4 個錯誤），補回後通過。
+  2. **第 2 次：輸入框 PDF 快速上傳與聊天區拖放**。上傳狀態、進度、取消、拖放遮罩計數與 D-035 的拖放路由（面板開啟交給面板、關閉走快速上傳）抽到 `src/composables/usePdfComposerUpload.ts`；上傳成功後更新 PDF 面板清單與重設預估的部分留在 `ChatView` 的 `onComposerPdfUploaded()`，由 composable 回呼。新增 `src/composables/__tests__/usePdfComposerUpload.spec.ts`。PO 2026-11-29 執行前端全量 **16 files / 82 tests passed**，`vue-tsc` 通過。
+  3. **第 3 次：對話清單與訊息**。對話清單、每個對話的訊息、重新載入（含串流中保留未寫入的使用者訊息、舊請求不覆蓋新結果）與新增／改名／置頂／刪除／切換抽到 `src/composables/useConversations.ts`；切換時關閉 PDF 面板、刪除時清掉串流與橫幅等跨區動作由 `ChatView` 以回呼提供。`activeConvId` 仍在 `ChatView` 建立，三個 composable 共用。新增 `src/composables/__tests__/useConversations.spec.ts`。
+- 驗證：每次由 PO 執行前端全量測試（`npm.cmd run test:all`）與 `vue-tsc --noEmit`；既有 ChatView 測試不修改，作為行為不變的安全網。
+- 理由：`ChatView.vue` 約 82 KB，聊天、PDF、多對話與拖放混在一起，修改容易互相影響。
+- 替代方案：一次拆完（風險集中、難以定位問題）。
+- PO 狀態：✅ 已確認；**PO 2026-11-29 執行前端全量 17 files / 91 tests passed，`vue-tsc` 通過**（三次皆通過）
+
+### D-036　模型註冊表移到設定檔（P-13）、自架模型不再固定送 max_tokens
+- 日期：2026-11-29
+- 角色：【BE 小核】、【QA 小測】
+- 關聯：HANDOFF P-13、expected-issues.md E1 / E6、D-002、D-034
+- 決定（PO 2026-11-29 同意「下一階段」計畫第 2 項；AI 未執行測試）：
+  1. **`MODEL_REGISTRY` 外移**：28 個模型的設定原封不動搬到 `AI_platform/config/model_registry.json`（含 D-034 校正說明，放在 `note` 欄位只供閱讀）。新增 `app/services/model_registry.py` 載入並驗證：`litellm_model` 必須含供應商前綴、`context_window`／`max_output_tokens` 必須是正整數且輸出不大於輸入、`schema_version` 必須為 1。`llm.py` 仍以 `MODEL_REGISTRY` 名稱提供同樣內容，呼叫端不需修改。
+  2. **檔案缺失或格式錯誤時後端啟動失敗**並顯示檔案路徑與出錯的模型。理由：這份資料直接決定 max_tokens 與滑動視窗，靜默改用推測值會造成難以察覺的截斷或超量。（額度參考檔維持原本的容錯降級，兩者用途不同。）
+  3. **註冊表查無的雲端模型讀 LiteLLM 內附資料**（E1「查不到時才讀 LiteLLM」）：依名稱推測供應商後，以 LiteLLM 的 `max_input_tokens`／`max_output_tokens` 覆蓋推測預設值；LiteLLM 也查不到時維持原推測值。LiteLLM 輸出上限大於或等於輸入上限時視為誤植（D-034 已發現此情形），不採用。註冊表內的模型一律以設定檔為準。
+  4. **自架端點不送 `max_tokens`**：原本固定送 8192（不是 HANDOFF 所寫的 4096；4096 只用在完全無法辨識的模型），LM Studio 等會先思考的模型回答可能被截斷。改由伺服器依模型自行決定。Anthropic 例外（API 必須帶 `max_tokens`，E6），查不到時送 8192。滑動視窗大小維持 131,072。
+  5. Live 呼叫參數抽成 `build_live_call_kwargs()`，讓測試能在 Mock 模式直接驗證參數，不需切換到 live。
+- 測試：新增 `tests/test_model_registry_config.py`（設定檔載入、各種格式錯誤、LiteLLM 備援與誤植判斷、註冊表優先、自架不送 max_tokens、Anthropic 例外）。既有 `test_model_registry.py`、`test_tiered_pricing.py`、`test_context_window.py` 不需修改。
+- 理由：新增模型只要改設定檔；符合 E1 原始設計；修正自架模型截斷。
+- 替代方案：維持寫死在程式碼；或自架端點改送較大的固定值（仍可能截斷，且部分伺服器會拒絕超過模型上限的值）。
+- PO 狀態：✅ 已確認；**PO 2026-11-29 執行後端全量測試 148 passed**（原 124 項＋新增 24 項）
+
 ### D-035　PDF 上傳入口整理：拖放不重複上傳、移除輸入列「上傳 PDF」按鈕
 - 日期：2026-11-28
 - 角色：【FE 小介】、【QA 小測】

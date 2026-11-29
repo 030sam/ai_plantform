@@ -20,9 +20,9 @@ import {
   Ban,
 } from 'lucide-vue-next';
 import MessageHistory, { ChatMessage } from '../components/MessageHistory.vue';
-import StreamingMessage, { type PdfStreamingProgress } from '../components/StreamingMessage.vue';
+import StreamingMessage from '../components/StreamingMessage.vue';
 import ModelSelectorWidget from '../components/ModelSelectorWidget.vue';
-import ConversationSidebar, { SidebarConversationItem } from '../components/ConversationSidebar.vue';
+import ConversationSidebar from '../components/ConversationSidebar.vue';
 import PdfUploadZone from '../components/pdf/PdfUploadZone.vue';
 import PdfQuickActions from '../components/pdf/PdfQuickActions.vue';
 import PdfEstimateCard from '../components/pdf/PdfEstimateCard.vue';
@@ -33,7 +33,6 @@ import {
   type SSEUsageData,
 } from '../api/sse';
 import {
-  uploadAttachment,
   estimateAttachment,
   parseApiErrorResponse,
   AttachmentApiError,
@@ -43,12 +42,14 @@ import {
   type StructuredErrorPayload,
 } from '../api/attachments';
 import { useTheme } from '../composables/useTheme';
+import { useStreamSessions } from '../composables/useStreamSessions';
+import { useConvBanners } from '../composables/useConvBanners';
+import { usePdfComposerUpload } from '../composables/usePdfComposerUpload';
+import { useConversations } from '../composables/useConversations';
 
 const emit = defineEmits<{
   (e: 'navigate-tab', tab: 'chat' | 'dashboard' | 'keys' | 'modes'): void;
 }>();
-
-type ConversationItem = SidebarConversationItem;
 
 interface APIKeyItem {
   id: number;
@@ -58,194 +59,66 @@ interface APIKeyItem {
   base_url?: string | null;
 }
 
-interface ConvStreamSession {
-  convId: number;
-  isStreaming: boolean;
-  isPdfRunning: boolean;
-  modelName: string;
-  abortController: AbortController;
-  pendingUserMsg: ChatMessage | null;
-  displayedText: string;
-  pendingBuffer: string;
-  flushTimer: ReturnType<typeof setTimeout> | null;
-  pdfProgress: PdfStreamingProgress | null;
-  lastProgressSnapshot: Record<string, any> | null;
-  receivedMeta: SSEMetaData | null;
-  receivedUsage: SSEUsageData | null;
-  streamErrorPayload: StructuredErrorPayload | null;
-}
-
-const STREAM_THROTTLE_MS = 50;
-
-const conversations = ref<ConversationItem[]>([]);
+// 目前對話；串流 session、橫幅與對話清單三個 composable 共用
 const activeConvId = ref<number | null>(null);
-const activeConvTitle = ref('新對話');
-const messagesByConv = ref<Record<number, ChatMessage[]>>({});
-const streamSessions = ref<Record<number, ConvStreamSession>>({});
-const convErrorBanners = ref<Record<number, string>>({});
-const convWarningBanners = ref<Record<number, string>>({});
-const globalErrorBanner = ref('');
-const fetchSeqByConv: Record<number, number> = {};
+// P-12：每個對話的串流 session 與錯誤／警告橫幅已抽到 composables（行為不變）
+const {
+  streamSessions,
+  activeStream,
+  isStreaming,
+  isPdfRunning,
+  displayedText,
+  pdfStreamingProgress,
+  streamingConvIds,
+  startStreamSession,
+  appendChunkToSession,
+  finishStreamSession,
+  removeStreamSession,
+  releaseStreamSession,
+  abortActiveStream,
+  clearAllFlushTimers,
+} = useStreamSessions(activeConvId);
+const {
+  globalErrorBanner,
+  errorBanner,
+  warningBanner,
+  setConvError,
+  setConvWarning,
+  clearActiveError,
+  clearActiveWarning,
+} = useConvBanners(activeConvId);
 
-const messages = computed(() =>
-  activeConvId.value !== null ? (messagesByConv.value[activeConvId.value] ?? []) : []
-);
-const activeStream = computed<ConvStreamSession | null>(() =>
-  activeConvId.value !== null ? (streamSessions.value[activeConvId.value] ?? null) : null
-);
-const isStreaming = computed(() => Boolean(activeStream.value?.isStreaming));
-const isPdfRunning = computed(() => Boolean(activeStream.value?.isPdfRunning));
-const displayedText = computed(() => activeStream.value?.displayedText ?? '');
-const pdfStreamingProgress = computed(() => activeStream.value?.pdfProgress ?? null);
-const errorBanner = computed(() =>
-  activeConvId.value !== null
-    ? (convErrorBanners.value[activeConvId.value] || globalErrorBanner.value)
-    : globalErrorBanner.value
-);
-const warningBanner = computed(() =>
-  activeConvId.value !== null ? (convWarningBanners.value[activeConvId.value] || '') : ''
-);
-const streamingConvIds = computed(() =>
-  Object.values(streamSessions.value)
-    .filter(s => s.isStreaming)
-    .map(s => s.convId)
-);
-
-function setConvError(convId: number | null, msg: string) {
-  if (convId === null) {
-    globalErrorBanner.value = msg;
-    return;
-  }
-  if (!msg) {
-    const { [convId]: _, ...rest } = convErrorBanners.value;
-    convErrorBanners.value = rest;
-  } else {
-    convErrorBanners.value = { ...convErrorBanners.value, [convId]: msg };
-  }
-}
-
-function setConvWarning(convId: number | null, msg: string) {
-  if (convId === null) return;
-  if (!msg) {
-    const { [convId]: _, ...rest } = convWarningBanners.value;
-    convWarningBanners.value = rest;
-  } else {
-    convWarningBanners.value = { ...convWarningBanners.value, [convId]: msg };
-  }
-}
-
-function clearActiveError() {
-  globalErrorBanner.value = '';
-  if (activeConvId.value !== null) {
-    setConvError(activeConvId.value, '');
-  }
-}
-
-function clearActiveWarning() {
-  if (activeConvId.value !== null) {
-    setConvWarning(activeConvId.value, '');
-  }
-}
-
-function appendConvMessage(convId: number, msg: ChatMessage) {
-  const prev = messagesByConv.value[convId] ?? [];
-  messagesByConv.value = {
-    ...messagesByConv.value,
-    [convId]: [...prev, msg],
-  };
-}
-
-function startStreamSession(
-  convId: number,
-  options: {
-    modelName: string;
-    isPdfRunning: boolean;
-    pendingUserMsg: ChatMessage;
-    pdfProgress?: PdfStreamingProgress | null;
-    lastProgressSnapshot?: Record<string, any> | null;
-  }
-): ConvStreamSession {
-  const prev = streamSessions.value[convId];
-  if (prev?.flushTimer) {
-    clearTimeout(prev.flushTimer);
-  }
-  const session: ConvStreamSession = {
-    convId,
-    isStreaming: true,
-    isPdfRunning: options.isPdfRunning,
-    modelName: options.modelName,
-    abortController: new AbortController(),
-    pendingUserMsg: options.pendingUserMsg,
-    displayedText: '',
-    pendingBuffer: '',
-    flushTimer: null,
-    pdfProgress: options.pdfProgress ?? null,
-    lastProgressSnapshot: options.lastProgressSnapshot ?? null,
-    receivedMeta: null,
-    receivedUsage: null,
-    streamErrorPayload: null,
-  };
-  streamSessions.value = { ...streamSessions.value, [convId]: session };
-  return streamSessions.value[convId];
-}
-
-function appendChunkToSession(convId: number, chunk: string) {
-  const sess = streamSessions.value[convId];
-  if (!sess || !sess.isStreaming) return;
-  sess.pendingBuffer += chunk;
-  if (!sess.flushTimer) {
-    sess.flushTimer = setTimeout(() => {
-      const cur = streamSessions.value[convId];
-      if (!cur) return;
-      if (cur.pendingBuffer) {
-        cur.displayedText += cur.pendingBuffer;
-        cur.pendingBuffer = '';
-      }
-      cur.flushTimer = null;
-    }, STREAM_THROTTLE_MS);
-  }
-}
-
-function flushStreamSession(convId: number): string {
-  const sess = streamSessions.value[convId];
-  if (!sess) return '';
-  if (sess.flushTimer) {
-    clearTimeout(sess.flushTimer);
-    sess.flushTimer = null;
-  }
-  if (sess.pendingBuffer) {
-    sess.displayedText += sess.pendingBuffer;
-    sess.pendingBuffer = '';
-  }
-  return sess.displayedText;
-}
-
-function finishStreamSession(convId: number): string {
-  const finalText = flushStreamSession(convId);
-  const sess = streamSessions.value[convId];
-  if (sess) {
-    sess.isStreaming = false;
-    sess.isPdfRunning = false;
-    sess.pdfProgress = null;
-  }
-  return finalText;
-}
-
-function removeStreamSession(convId: number) {
-  const sess = streamSessions.value[convId];
-  if (sess) {
-    if (sess.flushTimer) {
-      clearTimeout(sess.flushTimer);
-    }
-    try {
-      sess.abortController.abort();
-    } catch {
-      // ignore
-    }
-    const { [convId]: _, ...rest } = streamSessions.value;
-    streamSessions.value = rest;
-  }
-}
+// P-12 第 3 次：對話清單、每個對話的訊息與新增／改名／置頂／刪除／切換已抽到 useConversations（行為不變）
+const {
+  conversations,
+  activeConvTitle,
+  messagesByConv,
+  messages,
+  appendConvMessage,
+  loadConversations,
+  reloadConversationMessages,
+  createNewConversation,
+  renameConversation,
+  togglePinConversation,
+  deleteConversation,
+  selectConversation,
+} = useConversations({
+  activeConvId,
+  getStreamSession: (convId) => streamSessions.value[convId],
+  clearGlobalError: () => {
+    globalErrorBanner.value = '';
+  },
+  resetConversationUi: () => {
+    showPdfPanel.value = false;
+    resetPdfFlowState(true);
+  },
+  onConversationDeleted: (convId) => {
+    removeStreamSession(convId);
+    setConvError(convId, '');
+    setConvWarning(convId, '');
+  },
+  onActiveMessagesLoaded: () => scrollToBottom(),
+});
 
 const keys = ref<APIKeyItem[]>([]);
 const selectedKeyId = ref<number | null>(null);
@@ -397,15 +270,36 @@ const estimatesByAction = ref<Record<string, { calls?: number; disabledReason?: 
 const lastEstimateDocTokens = ref<number | null>(null);
 const isLongDocForQa = ref(false);
 
-// ---- 輸入框直覺式 PDF 上傳與夾帶生成狀態 ----
-const composerAttachment = ref<AttachmentItem | null>(null);
-const composerUploadState = ref<'idle' | 'uploading' | 'analyzing'>('idle');
-const composerUploadProgress = ref(0);
-const composerUploadingFilename = ref('');
-const isChatDragOver = ref(false);
-let composerUploadAbort: AbortController | null = null;
-let dragEnterCounter = 0;
+// ---- 輸入框直覺式 PDF 上傳與夾帶生成狀態（P-12：上傳與拖放邏輯已抽到 usePdfComposerUpload，行為不變） ----
 const pdfUploadZoneRef = ref<InstanceType<typeof PdfUploadZone> | null>(null);
+const {
+  composerAttachment,
+  composerUploadState,
+  composerUploadProgress,
+  composerUploadingFilename,
+  isChatDragOver,
+  onChatDragEnter,
+  onChatDragOver,
+  onChatDragLeave,
+  onChatDrop,
+  cancelComposerUpload,
+  detachComposerAttachment,
+} = usePdfComposerUpload({
+  activeConvId,
+  ensureConversation: () => createNewConversation(),
+  clearErrors: (convId) => {
+    setConvError(convId, '');
+    globalErrorBanner.value = '';
+  },
+  setError: (convId, msg) => setConvError(convId, msg),
+  onUploaded: onComposerPdfUploaded,
+  isPdfPanelOpen: () => showPdfPanel.value,
+  canUploadToPanel: () => !(isStreaming.value || isPdfRunning.value),
+  uploadToPanel: (file) => {
+    pdfUploadZoneRef.value?.uploadFile(file);
+  },
+  canQuickUpload: () => !(isStreaming.value || isEstimating.value),
+});
 
 const selectedKeyObj = computed(() => keys.value.find(k => k.id === selectedKeyId.value) ?? null);
 const effectiveKeyObj = computed(() => {
@@ -433,116 +327,18 @@ function resetPdfFlowState(clearAttachments = false) {
   isLongDocForQa.value = false;
 }
 
-function hasDragFiles(evt: DragEvent): boolean {
-  const dt = evt.dataTransfer;
-  if (!dt) return false;
-  if (Array.from(dt.types ?? []).includes('Files')) return true;
-  return (dt.files?.length ?? 0) > 0;
-}
-
-function onChatDragEnter(evt: DragEvent) {
-  if (!hasDragFiles(evt)) return;
-  evt.preventDefault();
-  dragEnterCounter++;
-  isChatDragOver.value = true;
-}
-
-function onChatDragOver(evt: DragEvent) {
-  if (!hasDragFiles(evt)) return;
-  evt.preventDefault();
-  isChatDragOver.value = true;
-}
-
-function onChatDragLeave(evt: DragEvent) {
-  if (!hasDragFiles(evt)) return;
-  dragEnterCounter = Math.max(0, dragEnterCounter - 1);
-  if (dragEnterCounter === 0) {
-    isChatDragOver.value = false;
-  }
-}
-
-function onChatDrop(evt: DragEvent) {
-  evt.preventDefault();
-  dragEnterCounter = 0;
-  isChatDragOver.value = false;
-  const file = evt.dataTransfer?.files?.[0];
-  if (!file) return;
-  // D-035：PDF 功能面板開啟時，拖放一律交給面板上傳（加入面板清單並設為目前檔案），不走聊天快速上傳
-  if (showPdfPanel.value) {
-    if (isStreaming.value || isPdfRunning.value) return;
-    pdfUploadZoneRef.value?.uploadFile(file);
-    return;
-  }
-  if (isStreaming.value || composerUploadState.value !== 'idle' || isEstimating.value) return;
-  handleQuickPdfUpload(file);
-}
-
-function cancelComposerUpload() {
-  if (composerUploadAbort) {
-    composerUploadAbort.abort();
-    composerUploadAbort = null;
-  }
-  composerUploadState.value = 'idle';
-  composerUploadProgress.value = 0;
-  composerUploadingFilename.value = '';
-}
-
-function detachComposerAttachment() {
-  composerAttachment.value = null;
-}
-
-async function handleQuickPdfUpload(file: File) {
-  if (composerUploadState.value !== 'idle') return;
-  if (!activeConvId.value) {
-    await createNewConversation();
-    if (!activeConvId.value) return;
-  }
-  const targetConvId = activeConvId.value;
-
-  setConvError(targetConvId, '');
-  globalErrorBanner.value = '';
-  composerUploadState.value = 'uploading';
-  composerUploadProgress.value = 0;
-  composerUploadingFilename.value = file.name;
-  composerUploadAbort = new AbortController();
-
-  try {
-    const uploaded = await uploadAttachment(targetConvId, file, {
-      signal: composerUploadAbort.signal,
-      onProgress: (pct) => {
-        composerUploadProgress.value = pct;
-        if (pct >= 100) {
-          composerUploadState.value = 'analyzing';
-        }
-      },
-    });
-    if (activeConvId.value !== targetConvId) return;
-
-    composerAttachment.value = uploaded;
-    selectedAttachment.value = uploaded;
-    const existsIdx = pdfAttachments.value.findIndex(a => a.id === uploaded.id);
-    pdfAttachments.value =
-      existsIdx >= 0
-        ? pdfAttachments.value.map((a, idx) => (idx === existsIdx ? uploaded : a))
-        : [...pdfAttachments.value, uploaded];
-    resetPdfFlowState(false);
-    composerAttachment.value = uploaded;
-    nextTick(() => {
-      textareaEl.value?.focus();
-    });
-  } catch (err: any) {
-    if (err?.name === 'AbortError') return;
-    const msg =
-      err instanceof AttachmentApiError
-        ? err.friendlyMessage
-        : err?.message || 'PDF 上傳失敗，請確認格式後重試';
-    setConvError(targetConvId, msg);
-  } finally {
-    composerUploadAbort = null;
-    composerUploadState.value = 'idle';
-    composerUploadProgress.value = 0;
-    composerUploadingFilename.value = '';
-  }
+// 輸入框快速上傳成功後：加入 PDF 清單、設為目前檔案、重設預估狀態，並把焦點移回輸入框
+function onComposerPdfUploaded(uploaded: AttachmentItem) {
+  selectedAttachment.value = uploaded;
+  const existsIdx = pdfAttachments.value.findIndex(a => a.id === uploaded.id);
+  pdfAttachments.value =
+    existsIdx >= 0
+      ? pdfAttachments.value.map((a, idx) => (idx === existsIdx ? uploaded : a))
+      : [...pdfAttachments.value, uploaded];
+  resetPdfFlowState(false);
+  nextTick(() => {
+    textareaEl.value?.focus();
+  });
 }
 
 watch([selectedKeyId, selectedModel, customBaseUrl], () => {
@@ -1099,10 +895,7 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
       );
     }
   } finally {
-    if (streamSessions.value[targetConvId] === session) {
-      const { [targetConvId]: _, ...rest } = streamSessions.value;
-      streamSessions.value = rest;
-    }
+    releaseStreamSession(targetConvId, session);
   }
 }
 
@@ -1125,20 +918,6 @@ function scrollToBottom() {
       messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight;
     }
   });
-}
-
-async function loadConversations() {
-  try {
-    const res = await fetch('/api/conversations');
-    if (res.ok) {
-      conversations.value = await res.json();
-      if (conversations.value.length > 0 && !activeConvId.value) {
-        selectConversation(conversations.value[0].id);
-      }
-    }
-  } catch (err) {
-    console.error('載入對話清單失敗:', err);
-  }
 }
 
 async function loadKeys() {
@@ -1165,154 +944,6 @@ async function loadKeys() {
   } catch (err) {
     console.error('載入金鑰失敗:', err);
   }
-}
-
-async function reloadConversationMessages(targetId: number) {
-  const mySeq = (fetchSeqByConv[targetId] = (fetchSeqByConv[targetId] || 0) + 1);
-  try {
-    const res = await fetch(`/api/conversations/${targetId}/messages`);
-    if (!res.ok) return;
-    const fetched: ChatMessage[] = await res.json();
-    if (mySeq !== fetchSeqByConv[targetId]) return;
-
-    const sess = streamSessions.value[targetId];
-    let normalized = fetched;
-    if (sess?.isStreaming) {
-      const placeholderId = sess.receivedMeta?.assistant_message_id ?? null;
-      if (placeholderId !== null) {
-        normalized = normalized.filter(m => m.id !== placeholderId);
-      }
-      const metaUserId = sess.receivedMeta?.user_message_id ?? null;
-      if (
-        sess.pendingUserMsg &&
-        (metaUserId === null || !normalized.some(m => m.id === metaUserId)) &&
-        !normalized.some(m => m.id === sess.pendingUserMsg!.id)
-      ) {
-        normalized = [...normalized, sess.pendingUserMsg];
-      }
-    }
-
-    messagesByConv.value = {
-      ...messagesByConv.value,
-      [targetId]: normalized,
-    };
-    if (activeConvId.value === targetId) {
-      scrollToBottom();
-    }
-  } catch (err) {
-    console.error('載入訊息失敗:', err);
-  }
-}
-
-async function createNewConversation() {
-  try {
-    const res = await fetch('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: '新對話' }),
-    });
-    if (res.ok) {
-      const newConv: ConversationItem = await res.json();
-      messagesByConv.value = { ...messagesByConv.value, [newConv.id]: [] };
-      activeConvId.value = newConv.id;
-      activeConvTitle.value = newConv.title || '新對話';
-      globalErrorBanner.value = '';
-      showPdfPanel.value = false;
-      resetPdfFlowState(true);
-      conversations.value = [
-        newConv,
-        ...conversations.value.filter(c => c.id !== newConv.id),
-      ];
-      await loadConversations();
-      if (!conversations.value.some(c => c.id === newConv.id)) {
-        conversations.value = [newConv, ...conversations.value];
-      }
-      await reloadConversationMessages(newConv.id);
-    }
-  } catch (err) {
-    console.error('建立對話失敗:', err);
-  }
-}
-
-async function renameConversation(id: number, newTitle: string) {
-  try {
-    const res = await fetch(`/api/conversations/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: newTitle }),
-    });
-    if (res.ok) {
-      const updated: ConversationItem = await res.json();
-      const idx = conversations.value.findIndex(c => c.id === id);
-      if (idx !== -1) {
-        conversations.value[idx] = updated;
-      }
-      if (activeConvId.value === id) {
-        activeConvTitle.value = updated.title;
-      }
-      await loadConversations();
-    }
-  } catch (err) {
-    console.error('修改對話標籤失敗:', err);
-  }
-}
-
-async function togglePinConversation(id: number, isPinned: boolean) {
-  try {
-    const res = await fetch(`/api/conversations/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ is_pinned: isPinned }),
-    });
-    if (res.ok) {
-      await loadConversations();
-    }
-  } catch (err) {
-    console.error('置頂狀態更新失敗:', err);
-  }
-}
-
-async function deleteConversation(id: number) {
-  try {
-    const res = await fetch(`/api/conversations/${id}`, {
-      method: 'DELETE',
-    });
-    if (res.ok || res.status === 204) {
-      removeStreamSession(id);
-      const { [id]: _m, ...restMsgs } = messagesByConv.value;
-      messagesByConv.value = restMsgs;
-      setConvError(id, '');
-      setConvWarning(id, '');
-      conversations.value = conversations.value.filter(c => c.id !== id);
-      if (activeConvId.value === id) {
-        if (conversations.value.length > 0) {
-          await selectConversation(conversations.value[0].id);
-        } else {
-          activeConvId.value = null;
-          activeConvTitle.value = '新對話';
-        }
-      }
-    }
-  } catch (err) {
-    console.error('刪除對話失敗:', err);
-  }
-}
-
-async function selectConversation(id: number) {
-  const isSwitching = activeConvId.value !== id;
-  activeConvId.value = id;
-  globalErrorBanner.value = '';
-  const found = conversations.value.find(c => c.id === id);
-  if (found) {
-    activeConvTitle.value = found.title;
-  } else if (isSwitching) {
-    activeConvTitle.value = '對話';
-  }
-  if (isSwitching) {
-    showPdfPanel.value = false;
-    resetPdfFlowState(true);
-  }
-  await reloadConversationMessages(id);
 }
 
 async function sendWithComposerAttachment(att: AttachmentItem, text: string) {
@@ -1507,29 +1138,17 @@ async function sendMessage() {
     finishStreamSession(targetConvId);
     await reloadConversationMessages(targetConvId);
   } finally {
-    if (streamSessions.value[targetConvId] === session) {
-      const { [targetConvId]: _, ...rest } = streamSessions.value;
-      streamSessions.value = rest;
-    }
+    releaseStreamSession(targetConvId, session);
   }
 }
 
 function stopGeneration() {
-  if (activeConvId.value === null) return;
-  const sess = streamSessions.value[activeConvId.value];
-  if (sess) {
-    sess.abortController.abort();
-  }
+  abortActiveStream();
 }
 
 onUnmounted(() => {
   cancelComposerUpload();
-  for (const sess of Object.values(streamSessions.value)) {
-    if (sess.flushTimer) {
-      clearTimeout(sess.flushTimer);
-      sess.flushTimer = null;
-    }
-  }
+  clearAllFlushTimers();
 });
 
 onMounted(() => {
