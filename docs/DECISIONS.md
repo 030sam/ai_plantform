@@ -18,6 +18,31 @@
 
 ## 紀錄
 
+### D-044　長文件問答相似度門檻預設改為 0.82（V-A1 實測）
+- 日期：2026-11-29
+- 角色：【BE 小核】、【QA 小測】
+- 關聯：D-041 第 3 點、manual-verification V-A1、AC-A1、AC-A2
+- 決定（AI 未執行測試）：
+  1. PO 以 `multilingual-e5-small`、`hamlet_act1_act2_50pages.pdf`、本機模型 `google/gemma-4-e2b` 實測。門檻 0.75 時，無關問題「今天台北天氣如何？」仍通過檢索並呼叫模型（模型自己回答沒提到）；PO 在 `.env` 改為 0.82 後，該題回 422 `RETRIEVAL_NO_MATCH`、未呼叫模型，相關問題仍正常出現預估卡，回答頁碼（第 30 頁）PO 比對正確。
+  2. `RETRIEVAL_MIN_SCORE` 預設值由 0.75 改為 **0.82**（`core/config.py`、`.env.example`）；`manual-verification.md` 的調整建議改為 0.80 ~ 0.85。
+- 理由：e5 系列的餘弦相似度普遍偏高，0.75 擋不住無關問題，雲端模型會因此多扣額度。
+- 替代方案：維持 0.75 由使用者自行調整；不採用，因為預設值就應該擋下明顯無關的問題。
+- 影響：自動化測試使用 FakeEmbedder（自帶門檻），不讀這個設定；PO 2026-11-29 重跑後端全量 **182 passed**，確認不受影響。
+- PO 狀態：✅ PO 實測後同意改為 0.82（2026-11-29）
+
+### D-043　第三階段第一批驗收報告（P3-14）
+- 日期：2026-11-29
+- 角色：【QA 小測】、【PM 小專】
+- 關聯：D-038 ~ D-042、`14-phase3-tasks.md` P3-14、§4 驗收標準
+- 決定（AI 未執行測試）：
+  1. 第一批（D-038 ~ D-042）已由 PO 執行前後端全量測試與 `vue-tsc` 全部通過，並提交 `bcedc4e`（master）。
+  2. 新增 `docs/reports/acceptance-phase-3.md`，格式沿用 `acceptance-phase-2.md`：測試矩陣（T-P3-01 ~ T-P3-28）、驗收標準對照（AC-A1 ~ AC-C4）、Mock 無法驗證的項目（V-A1、V-C1 等）與已知限制。
+  3. AC-A1 原標為「部分通過（Mock）」；PO 2026-11-29 實測 V-A1 與頁碼正確性後改為通過（D-044）。
+  4. PO 2026-11-29 執行全量測試：後端 **182 passed**；前端 **19 files / 112 tests passed**。
+- 理由：P3-14 完成定義要求 PO 全量測試全綠且確認驗收報告。
+- 替代方案：等 PO 以真實 Key 完成 V-A1、V-C1 再寫報告；不採用，因為手動驗證由 PO 決定是否執行，不阻擋第一批驗收。
+- PO 狀態：✅ PO 已於 2026-11-29 確認驗收報告，第三階段第一批驗收完成
+
 ### D-042　掃描檔 OCR：Tesseract 預設、視覺模型可選（P3-09 ~ P3-13，第三階段模組 C）
 - 日期：2026-11-29
 - 角色：【BE 小核】、【BE 小料】、【FE 小管】、【QA 小測】
@@ -45,7 +70,7 @@
 - 決定（AI 未執行測試）：
   1. **依賴**：`sentence-transformers==5.1.2`、`transformers>=4.41,<5`、`torch>=2.2,<3`（Windows 從 PyPI 安裝即為 CPU 版）。不用 sentence-transformers 6.x：它需要 transformers 5 與 huggingface-hub ≥ 1.3，會和 litellm 1.109.3 的 tokenizers／huggingface-hub 範圍衝突。安裝約需 1 GB 以上磁碟（以 PO 實際安裝為準）。
   2. **模型**：預設 `intfloat/multilingual-e5-small`（多語、CPU 可跑；段落加 `passage: `、問題加 `query: ` 前綴）。存放於 `AI_platform/models/embedding/<模型資料夾>`（`.gitignore` 以 `/models/` 錨定，**不會**誤排除 `backend/app/models/` 程式碼）。下載只由 PO 執行 `start.bat --download-embedding-model`；執行時設 `HF_HUB_OFFLINE=1`、`local_files_only=True`，絕不自動下載（#26）。啟動器步驟 3.1 檢查模型是否就緒（只提醒，不擋啟動）。
-  3. **設定**（`.env.example` 已列）：`EMBEDDING_BACKEND=local|fake`、`EMBEDDING_MODEL`、`EMBEDDING_DIR`、`RETRIEVAL_PASSAGE_TOKENS=400`、`RETRIEVAL_PASSAGE_OVERLAP_TOKENS=50`、`RETRIEVAL_TOP_K=6`、`RETRIEVAL_MAX_TOKENS=3000`、`RETRIEVAL_MIN_SCORE=0.75`（門檻需 PO 實機調整，見 manual-verification V-A1）。
+  3. **設定**（`.env.example` 已列）：`EMBEDDING_BACKEND=local|fake`、`EMBEDDING_MODEL`、`EMBEDDING_DIR`、`RETRIEVAL_PASSAGE_TOKENS=400`、`RETRIEVAL_PASSAGE_OVERLAP_TOKENS=50`、`RETRIEVAL_TOP_K=6`、`RETRIEVAL_MAX_TOKENS=3000`、`RETRIEVAL_MIN_SCORE=0.75`（門檻需 PO 實機調整，見 manual-verification V-A1；**D-044 已改為 0.82**）。
   4. **索引**（`services/pdf_index.py`）：段落以本機 CJK 啟發式 Token 估算切分（與聊天模型無關，換聊天模型不必重建），記錄起訖頁碼；索引在**第一次對該文件做長文件問答預估時**建立（不在上傳時背景建立），存在 sidecar `<uuid>.index.json`，內含段落與正規化向量（偏離任務單的 `.vectors.npy`：省去 numpy 檔案格式處理，e5-small 384 維、數百段約數 MB，可接受）。索引記錄格式版本、sha256、模型、段落參數，任一不同即重建；損毀時重建；刪除附件時一併刪除。log 只記段落數與 sha256 前 8 碼（#22）。
   5. **問答流程**：`qa` 文件在 `doc_token_limit`（8,000）內維持原本 direct 全文；超過時（`retrieval_fallback`）改為檢索 top-K 段落，仍是**單次 direct 呼叫**（未新增 `retrieval_qa` pattern，沿用既有 direct 執行、斷線取消與 `usage_logs`），段落包在 `<retrieved_passages>`、每段標頭附頁碼，同名標籤先中和，問題只放指令區（#25）。相鄰段落合併、只接新內容避免重疊重複。
   6. **預估與 digest**：以實際送出的段落計算 Token；檢索簽章（模型＋段落編號＋分數）放進 `estimate_digest` 的 `extra`（#23），問題本來就在 params 內。`extra` 為空時 digest 與第二階段完全相同。預估回應新增 `retrieval`（段落數、每段頁碼／分數／Token、模型、總段數），**不含原文**。

@@ -160,7 +160,8 @@ P3-05、P3-08、P3-13 ─► P3-14
 - **內容**：T-P3-20 ~ T-P3-28（含視覺模型 OCR：未確認不呼叫、digest 不符被拒、每頁一筆 `usage_logs`、斷線後不再呼叫、暫存影像刪除）。
 - **完成定義**：全綠（未安裝 Tesseract 的環境中，OCR 實跑測試為 skip，其餘通過）。
 
-### [ ] P3-14　第三階段（第一批）驗收　【QA 小測】
+### [x] P3-14　第三階段（第一批）驗收　【QA 小測】
+> **進度（2026-11-29）**：完成。PO 執行前後端全量測試全綠（後端 182、前端 19 files / 112 tests）並提交 `bcedc4e`；V-A1 長文件問答 PO 實測通過，門檻預設改 0.82（D-044，複測後端 182 passed）；PO 確認驗收報告 `docs/reports/acceptance-phase-3.md`（D-043）。`manual-verification.md` 已含 V-A1、V-C1。
 - **內容**：`docs/reports/acceptance-phase-3.md`；更新 `guides/manual-verification.md` 加入第三階段項目（由 PO 決定是否以真實 Key 執行）；更新 `PROJECT-STATUS.md`、`HANDOFF.md`。
 - **完成定義**：PO 執行後端、前端全量測試全綠；PO 確認驗收報告。
 

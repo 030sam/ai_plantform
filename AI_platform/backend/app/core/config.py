@@ -62,8 +62,9 @@ class Settings(BaseSettings):
     RETRIEVAL_PASSAGE_OVERLAP_TOKENS: int = 50
     RETRIEVAL_TOP_K: int = 6
     RETRIEVAL_MAX_TOKENS: int = 3000
-    # 餘弦相似度門檻（本地模型適用；低於門檻視為找不到相關段落，不呼叫模型）。實際值請 PO 實機調整
-    RETRIEVAL_MIN_SCORE: float = 0.75
+    # 餘弦相似度門檻（本地模型適用；低於門檻視為找不到相關段落，不呼叫模型）。
+    # e5 系列分數普遍偏高：0.75 時無關問題仍會送出，PO 2026-11-29 實測改為 0.82（D-044）
+    RETRIEVAL_MIN_SCORE: float = 0.82
 
     # 第三階段模組 C：掃描檔 OCR（D-039 / D-042）
     # TESSERACT_CMD 留空 = 自動尋找（PATH → C:\Program Files\Tesseract-OCR\tesseract.exe）
