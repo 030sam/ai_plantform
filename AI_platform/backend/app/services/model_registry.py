@@ -58,6 +58,10 @@ def _validate_entry(name: str, entry: Any, path: Path) -> Dict[str, Any]:
     if entry["max_output_tokens"] > entry["context_window"]:
         raise ModelRegistryError(f"{where} 的 max_output_tokens 不可大於 context_window")
 
+    # D-042：supports_vision 為選填布林（視覺模型 OCR 用），不放進執行期欄位，由 load_vision_flags 另外讀取
+    if entry.get("supports_vision") is not None and not isinstance(entry.get("supports_vision"), bool):
+        raise ModelRegistryError(f"{where} 的 supports_vision 必須是 true 或 false")
+
     return {
         "litellm_model": litellm_model.strip(),
         "provider": provider.strip(),
@@ -100,3 +104,15 @@ def load_model_registry(path: Optional[str | Path] = None) -> Dict[str, Dict[str
             raise ModelRegistryError(f"模型註冊表有空白的模型名稱：{file_path}")
         registry[name] = _validate_entry(name, entry, file_path)
     return registry
+
+
+def load_vision_flags(path: Optional[str | Path] = None) -> Dict[str, bool]:
+    """
+    D-042：讀取各模型的 supports_vision（未寫則為 False），供視覺模型 OCR 篩選可看圖的模型。
+    格式錯誤時與 load_model_registry 一樣拋出 ModelRegistryError。
+    """
+    file_path = Path(path) if path else default_registry_path()
+    registry = load_model_registry(file_path)  # 先完整驗證
+    data = json.loads(file_path.read_text(encoding="utf-8"))
+    models = data.get("models") or {}
+    return {name: bool((models.get(name) or {}).get("supports_vision", False)) for name in registry}

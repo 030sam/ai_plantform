@@ -22,6 +22,7 @@
 | `docs/guides/mysql-setup-windows.md` | MySQL 專用資料庫與帳號的引導設定 | 給使用者照著做 |
 | `docs/guides/windows-launcher-spec.md` | `start.bat` 一鍵啟動規格 | 實作規格 |
 | `docs/guides/manual-verification.md` | 使用者選做的手動驗證清單 | 選做 |
+| `docs/guides/ocr-setup-windows.md` | Tesseract OCR 安裝與設定（第三階段模組 C，D-042） | 給使用者照著做 |
 | `docs/guides/limits-reference-update.md` | 額度參考檔的結構、顯示規則與更新流程 | 實作規格 |
 | `config/provider_limits.reference.json`（主檔於 `AI_platform/config/`） | 額度參考資料檔（RPM/TPM/RPD 與層級資訊） | 資料檔，定期更新 |
 | `docs/07-remediation-tasks.md` | 第一階段驗收缺口修正任務單（P1-25 ~ P1-32） | 修正任務 |
@@ -30,6 +31,8 @@
 | `docs/10-phase2-test-plan.md` | 第二階段測試與驗收 | QA 依據 |
 | `docs/12-phase2-design.md` | PDF 流程、切塊、預估、提示詞設計 | 實作規格 |
 | `docs/13-phase2-quick-actions.md` | PDF 預設功能（快速功能）規格 | 實作規格 |
+| `docs/14-phase3-tasks.md` | 第三階段任務（P3-00 ~ P3-14，第一批 A／B／C 已核准） | 執行計畫 |
+| `docs/15-phase3-open-questions.md` | 第三階段待 PO 決定的問題（Q37 ~ Q47） | 待確認清單 |
 | `docs/DECISIONS.md` | 決策紀錄（由你在開發中持續追加） | 活文件 |
 | `docs/PROJECT-STATUS.md` | 目前總進度、最新實測、待確認問題與範圍外清單 | 活文件 |
 
@@ -57,7 +60,7 @@
 10. **服務只綁定 `127.0.0.1`**，不得預設綁 `0.0.0.0`。
 11. **`.env`、`storage/`、資料庫備份、任何金鑰一律不進版控**（`.gitignore` 第一個 commit 就要建好）。
 12. **資料庫照實儲存、送出前才正規化**：失敗/中斷/重送都如實寫入 `messages`，由 `MessageNormalizer` 在呼叫前處理。
-13. **範圍紀律**：現在只做第一、第二階段的內容（依 `03-phase1-tasks.md`、`08-phase2-tasks.md`）。第三階段功能不得提前實作（唯一例外：PO 已核准提前的「限流儀表板最小版」，見 `docs/06-spec-amendments.md` §B.4）。選做項目（BM25／Embedding）、OCR、續傳、使用者自存自訂功能、情境式動態快捷欄（第三階段），未經 PO 同意不做。
+13. **範圍紀律**：第一、第二階段依 `03-phase1-tasks.md`、`08-phase2-tasks.md`。第三階段**只做 PO 已核准的第一批模組**（D-038，依 `docs/14-phase3-tasks.md`）：**A 長文件問答（本地 Embedding 檢索，D-039）、B 完整用量儀表板（含依 Key 分帳）、C 掃描檔 OCR（Tesseract 為預設，視覺模型 OCR 為選項，D-039）**。第二批（圖片輸入、圖片生成與 Gallery、網頁搜尋、情境式動態快捷欄）與其他延後項目（雲端 Embedding、續傳、使用者自存自訂功能、重新生成與分支、對話自動摘要壓縮、PDF 以外格式），未經 PO 同意不做。
 
 14. **禁止任何真實 API 呼叫（PO 決定 Q16）。** 不得索取、使用、記錄真實 API Key；自動化測試一律使用 Mock（`LLM_MODE=mock`），測試環境必須**封鎖對外網路**（只允許 localhost），意外連外就讓測試失敗。你只能執行 `start.bat --mock` 或 `--check`，**不得**以正式模式啟動。需要真實環境才能確認的事，用**提問**請使用者回覆，或引用 `docs/guides/manual-verification.md` 讓使用者自行決定是否執行。
 15. **測試資料庫隔離。** 測試只能使用 `TEST_DATABASE_URL`，且資料庫名稱必須以 `_test` 結尾，否則測試啟動即拒絕執行。不得讀取、修改或匯出正式資料庫 `api_keys` 的內容。
@@ -66,11 +69,12 @@
 18. **`api_keys` 軟刪除。** 刪除 = 設 `deleted_at` 並在同一交易內把 `encrypted_key` 設為 NULL；不得硬刪除；所有查詢統一走 repository 層預設過濾 `deleted_at IS NULL`（細節見 `docs/06-spec-amendments.md` §A）。
 19. **Windows 規範。** 路徑用 `pathlib`、檔案一律 UTF-8、以 `npm.cmd` 啟動前端、結束時終止整個程序樹、刪檔遇 `PermissionError` 不得讓整體失敗。
 20. **單一視窗啟動。** 所有新增的啟動、檢查、遷移、備份腳本，都必須由 `start.bat`（經 `scripts\launcher.py`）呼叫且在畫面印出呼叫的檔案與指令；不得另外彈出視窗。
-21. **上傳驗證與檔案安全。** 附件只接受 PDF；必須同時檢查副檔名、Content-Type 與檔頭 `%PDF-`；大小邊讀邊檢查；實檔以伺服器產生的 uuid 命名，**原始檔名只存 DB、不當路徑**；所有路徑解析後必須位於 `STORAGE_DIR` 內（防路徑穿越）；回應不得含伺服器路徑。
-22. **抽取內容不外洩。** PDF 抽取全文不得寫入 log、錯誤訊息、`content_blocks` 或任何回應（除最終摘要與使用者明確要求的片段）；log 只記頁數、字數與 sha256 前 8 碼。
-23. **預估未確認不得呼叫模型。** `/pdf-run` 必須驗證 `estimate_digest`（伺服端重算比對）；`strategy=map_reduce` 一律要求確認。掃描疑似檔案一律不呼叫模型、不扣額度。
+21. **上傳驗證與檔案安全。** 附件只接受 PDF（第三階段第一批不開放圖片上傳；視覺模型 OCR 的頁面影像由伺服器從 PDF 產生，只在送出當下暫存，送完即刪）；必須同時檢查副檔名、Content-Type 與檔頭 `%PDF-`；大小邊讀邊檢查；實檔以伺服器產生的 uuid 命名，**原始檔名只存 DB、不當路徑**；所有路徑解析後必須位於 `STORAGE_DIR` 內（防路徑穿越）；回應不得含伺服器路徑。
+22. **抽取內容不外洩。** PDF 抽取全文、OCR 文字、檢索段落與向量索引不得寫入 log、錯誤訊息、`content_blocks` 或任何回應（除最終摘要與使用者明確要求的片段）；log 只記頁數、字數與 sha256 前 8 碼。
+23. **預估未確認不得呼叫模型。** `/pdf-run` 必須驗證 `estimate_digest`（伺服端重算比對）；`strategy=map_reduce` 一律要求確認。掃描疑似檔案在 OCR 完成前一律不呼叫模型、不扣額度；**視覺模型 OCR 一律先預估並確認**，每頁一次呼叫，適用 #24 的逐呼叫控管；`retrieval_qa` 的 `estimate_digest` 須包含問題與檢索結果。
 24. **Map-Reduce 逐呼叫控管。** 每次上游呼叫前重新檢查斷線、額度（已用量＋預估）與限流；每次呼叫各寫一筆 `usage_logs`；循序執行；**不自動重試**；任一失敗立即停止並完整顯示錯誤（含 `phase/index`）；斷線時不得再發出後續呼叫。
-25. **PDF 文字與中間摘要一律以標籤隔離。** 文件文字包在 `<document_content>`、中間摘要包在 `<chunk_summaries>`；內容中的同名結束標籤先中和；**使用者參數（問題、語言）只放指令區、不得進入文件標籤區，語言只接受白名單；**System Prompt 明示標籤內為資料而非指令；文件註明此做法只降低風險、不保證防禦。
+25. **PDF 文字與中間摘要一律以標籤隔離。** 文件文字包在 `<document_content>`、中間摘要包在 `<chunk_summaries>`、檢索段落包在 `<retrieved_passages>`；內容中的同名結束標籤先中和；**使用者參數（問題、語言）只放指令區、不得進入文件標籤區，語言只接受白名單；**System Prompt 明示標籤內為資料而非指令；文件註明此做法只降低風險、不保證防禦。
+26. **本機模型與外部工具（第三階段，D-039）。** 本地 Embedding 模型與 Tesseract 一律在本機執行：執行時以離線模式載入（不得在執行時自動下載），模型檔放在 `AI_platform/models/`（不進版控）；下載模型、檢查 Tesseract 一律經 `start.bat`（`launcher.py`）並在同一視窗顯示（#20），下載由 PO 自行執行。自動化測試不得載入真實 Embedding 模型或呼叫真實 Tesseract 以外的服務，Embedding 一律用 Fake 向量；未安裝 Tesseract 時相關測試標示 skip 並說明原因。缺少模型或 Tesseract 時，只停用對應功能並提示，不得影響其他功能啟動。
 
 ## 5. 技術基線（尚未確認的項目見 `docs/02-open-questions.md`）
 

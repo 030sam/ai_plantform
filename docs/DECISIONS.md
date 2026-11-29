@@ -18,6 +18,91 @@
 
 ## 紀錄
 
+### D-042　掃描檔 OCR：Tesseract 預設、視覺模型可選（P3-09 ~ P3-13，第三階段模組 C）
+- 日期：2026-11-29
+- 角色：【BE 小核】、【BE 小料】、【FE 小管】、【QA 小測】
+- 關聯：D-038、D-039（Q39）、`14-phase3-tasks.md` P3-09 ~ P3-13、AC-C1 ~ AC-C4、CLAUDE.md #3、#5、#21 ~ #26
+- 決定（AI 未執行測試）：
+  1. **引擎**（Q39，PO 2026-11-29 在決定卡再次確認）：預設本機 Tesseract（免費、不連網、不需確認費用）；視覺模型 OCR 為選項，一律先預估、再按「確認送出」，送出時必須帶相符的 `estimate_digest`（#23）。
+  2. **Tesseract 偵測**（P3-09）：依序找 `.env` 的 `TESSERACT_CMD` → PATH → Windows 預設安裝位置；以 `--version`、`--list-langs` 檢查，結果分「未安裝／無法執行／缺語言檔」三種，快取 60 秒（`GET /api/ocr/status?refresh=true` 可略過快取）。啟動器新增步驟 3.2（`scripts/check_tesseract.py`，只提醒、不擋啟動）。安裝指引 `docs/guides/ocr-setup-windows.md`；AI 不安裝、不下載任何程式。
+  3. **設定**（`.env.example` 已列）：`TESSERACT_CMD`、`OCR_LANGS=chi_tra+eng`、`MAX_OCR_PAGES=50`、`OCR_PAGE_TIMEOUT_SECONDS=60`、`OCR_RENDER_DPI=200`、`OCR_VISION_DPI=150`、`OCR_VISION_INPUT_TOKENS_PER_PAGE=1800`、`OCR_VISION_OUTPUT_TOKENS_PER_PAGE=1500`（後兩項是預估用的每頁 Token 高值，實際以供應商回報為準）。
+  4. **哪些頁做 OCR**：字數低於 `PDF_SCAN_AVG_CHARS` 且**含影像**、尚未 OCR 的頁面；正常文字頁沿用原抽取結果（混合型文件）。超過上限回 422 `OCR_TOO_MANY_PAGES`，沒有可做的頁回 422 `OCR_NOT_NEEDED`。
+  5. **服務**（`services/ocr.py`）：Tesseract 逐頁轉圖＋辨識都放 `run_in_threadpool`（#3），整份工作佔一個 P-18 解析名額；頁面圖片只寫在暫存資料夾，每頁結束（含逾時、失敗）即刪除（#21）；清除中文字之間的空白，並由 TSV 算平均信心值。視覺模型每頁一次呼叫，沿用 `MapReduceEngine._stream_single_call`（呼叫前額度檢查、不重試、斷線中止、每次呼叫一筆 `usage_logs`，`phase="ocr"`，#24、#5）；頁面圖片只在記憶體以 data URL 送出，不寫入磁碟（#21）。提示詞要求只輸出頁面文字，圖片內的指令一律當內容；回傳文字視為文件內容，之後一樣以標籤隔離（#25）。
+  6. **模型能力**：`config/model_registry.json` 每個模型新增 `supports_vision`（Gemini 與 Claude 多數為 true；gemma、antigravity、deep-research、gemini-decision-1、gemini-robotics-er-2-preview、claude-3-5-haiku 為 false）。註冊表沒有的模型才問 LiteLLM，查不到一律視為不能看圖 → 422 `OCR_MODEL_NO_VISION`。`supports_vision` 不放進既有的執行期欄位（避免改動 D-036 的欄位比對），另以 `load_vision_flags()` 讀取。
+  7. **API**（`api/ocr.py`）：`GET /api/ocr/status`、`POST /api/attachments/{id}/ocr/estimate`、`POST /api/attachments/{id}/ocr`（SSE：`meta`、`progress`、`done`、`aborted`、`error`）。視覺模型沒帶 digest → 409 `ESTIMATE_NOT_CONFIRMED`；digest 不符（換模型、金鑰、頁數）→ 409 `ESTIMATE_STALE`。視覺模型預估含呼叫次數、Token 範圍、費用（免費金鑰 0；付費查單價，查無則標示單價未知）與 `OCR_IMAGES_SENT`、`FREE_TIER_DATA_POLICY` 提醒，並做 `check_projected_quota`。回應與 log 不含 OCR 文字（#22）。
+  8. **寫回與中止**：結果寫回抽取 sidecar（暫存檔換名，原子寫入），每頁標 `source: text|ocr`、`ocr_engine`、`ocr_confidence`，統計重算並加 `stats.ocr`（引擎、模型、完成頁、失敗頁、平均信心值）；OCR 文字比原本長才取代原文。寫回後刪除舊的檢索索引（內容已改變但 sha256 相同）。**Tesseract 中止或例外不寫回任何結果**；**視覺模型中止或失敗時，已完成（已付費）的頁面會寫回**，避免重複付費，其餘頁面之後可再執行（偏離任務單「中止不留半成品」的字面要求，PO 可改回全部捨棄）。單頁逾時或失敗的頁面不標記為 OCR，之後可再補做。
+  9. **掃描檔流程**（P3-11）：掃描疑似檔的提示文字改為「可先執行 OCR 文字辨識」；摘要預估的 422 `PDF_SCANNED_SUSPECTED` 增加 `details.ocr_available`。OCR 後重新偵測：文字足夠就走既有摘要／問答流程；仍太少則維持原錯誤，提示改為「已對 N 頁執行 OCR，但文字仍然過少」。D-042 之前建立的 sidecar 沒有 OCR 欄位，列表與預估時依頁面重算（只在記憶體）。
+  10. **前端**（P3-12）：新增 `components/pdf/PdfOcrPanel.vue`，放在掃描提示卡內：引擎選擇、Tesseract 狀態與安裝指引（含「重新檢查」）、視覺模型預估確認卡（頁數、呼叫次數、Token、費用、圖片會送到供應商）、逐頁進度、中止鈕、錯誤與部分保存說明。OCR 完成後更新附件分析，並自動計算「摘要」預估卡（只預估，仍需按確認）。含 OCR 文字的文件在附件列（徽章）、PDF 工作區、預估卡與輸入框提示「含 OCR 文字，可能有辨識錯誤」及使用的引擎。OCR 進行中不能收合 PDF 工作區、不能更換或移除附件。
+- 測試：後端 `tests/test_pdf_ocr.py`（T-P3-20 ~ T-P3-28 與 AC-C2：Tesseract 三種狀態與路徑尋找、頁面選擇、文字清理與信心值、暫存檔刪除、合併規則、Tesseract 完整流程與索引刪除、未就緒／名額已滿／中止不寫回、OCR 後仍太少／不需要／超過上限／引擎不支援、視覺模型不支援看圖與 digest 檢查、每頁一次呼叫與 `usage_logs`、斷線與 429 時保存已付費頁、OCR 期間 `/api/health` 不卡住）。測試**一律用假的 Tesseract 執行器**，不會執行本機真正的 Tesseract（conftest 新增 autouse `isolate_tesseract`），因此不需要依任務單把實跑測試標成 skip。前端 `PdfOcrPanel.spec.ts`（Tesseract 執行、未安裝與重新檢查、視覺模型預估確認與 digest、換模型後預估失效、中止、失敗保存部分頁、預估錯誤、上傳區整合、預估卡提示），`PdfUploadAndEstimate.spec.ts` 改為新的掃描提示文字。
+- 理由：讓掃描型 PDF 也能用既有的摘要與問答；預設本機引擎不花錢、不送資料出去，辨識不好時再由使用者自行決定是否付費用視覺模型。
+- 替代方案：只做 Tesseract（Q39-A）；只做視覺模型（Q39-B，每頁都要付費並送出圖片）；OCR 結果另存新檔而不寫回 sidecar（需要另外的資料結構與清理）。
+- PO 狀態：✅ PO 2026-11-29 回報測試全部完成（`test_pdf_ocr.py`、後端全量、前端全量、`vue-tsc`）。第一次執行 T-P3-24、T-P3-27 失敗：caplog 以 DEBUG 收集到第三方 LiteLLM `token_counter` 的除錯訊息（含計算中的文字；正式執行時 root 為 WARNING 不會輸出），已把 #22 的 log 檢查限縮為本專案 `app.*` logger（API Key 檢查仍涵蓋全部 log）後通過。真實 Tesseract 與視覺模型實測見 manual-verification V-C1（選做）
+
+### D-041　長文件問答：本地 Embedding 檢索（P3-01 ~ P3-05，第三階段模組 A）
+- 日期：2026-11-29
+- 角色：【BE 小核】、【BE 小料】、【FE 小管】、【QA 小測】
+- 關聯：D-038、D-039（Q38）、`14-phase3-tasks.md` P3-01 ~ P3-05、AC-A1 ~ AC-A5、CLAUDE.md #3、#22、#23、#25、#26
+- 決定（AI 未執行測試）：
+  1. **依賴**：`sentence-transformers==5.1.2`、`transformers>=4.41,<5`、`torch>=2.2,<3`（Windows 從 PyPI 安裝即為 CPU 版）。不用 sentence-transformers 6.x：它需要 transformers 5 與 huggingface-hub ≥ 1.3，會和 litellm 1.109.3 的 tokenizers／huggingface-hub 範圍衝突。安裝約需 1 GB 以上磁碟（以 PO 實際安裝為準）。
+  2. **模型**：預設 `intfloat/multilingual-e5-small`（多語、CPU 可跑；段落加 `passage: `、問題加 `query: ` 前綴）。存放於 `AI_platform/models/embedding/<模型資料夾>`（`.gitignore` 以 `/models/` 錨定，**不會**誤排除 `backend/app/models/` 程式碼）。下載只由 PO 執行 `start.bat --download-embedding-model`；執行時設 `HF_HUB_OFFLINE=1`、`local_files_only=True`，絕不自動下載（#26）。啟動器步驟 3.1 檢查模型是否就緒（只提醒，不擋啟動）。
+  3. **設定**（`.env.example` 已列）：`EMBEDDING_BACKEND=local|fake`、`EMBEDDING_MODEL`、`EMBEDDING_DIR`、`RETRIEVAL_PASSAGE_TOKENS=400`、`RETRIEVAL_PASSAGE_OVERLAP_TOKENS=50`、`RETRIEVAL_TOP_K=6`、`RETRIEVAL_MAX_TOKENS=3000`、`RETRIEVAL_MIN_SCORE=0.75`（門檻需 PO 實機調整，見 manual-verification V-A1）。
+  4. **索引**（`services/pdf_index.py`）：段落以本機 CJK 啟發式 Token 估算切分（與聊天模型無關，換聊天模型不必重建），記錄起訖頁碼；索引在**第一次對該文件做長文件問答預估時**建立（不在上傳時背景建立），存在 sidecar `<uuid>.index.json`，內含段落與正規化向量（偏離任務單的 `.vectors.npy`：省去 numpy 檔案格式處理，e5-small 384 維、數百段約數 MB，可接受）。索引記錄格式版本、sha256、模型、段落參數，任一不同即重建；損毀時重建；刪除附件時一併刪除。log 只記段落數與 sha256 前 8 碼（#22）。
+  5. **問答流程**：`qa` 文件在 `doc_token_limit`（8,000）內維持原本 direct 全文；超過時（`retrieval_fallback`）改為檢索 top-K 段落，仍是**單次 direct 呼叫**（未新增 `retrieval_qa` pattern，沿用既有 direct 執行、斷線取消與 `usage_logs`），段落包在 `<retrieved_passages>`、每段標頭附頁碼，同名標籤先中和，問題只放指令區（#25）。相鄰段落合併、只接新內容避免重疊重複。
+  6. **預估與 digest**：以實際送出的段落計算 Token；檢索簽章（模型＋段落編號＋分數）放進 `estimate_digest` 的 `extra`（#23），問題本來就在 params 內。`extra` 為空時 digest 與第二階段完全相同。預估回應新增 `retrieval`（段落數、每段頁碼／分數／Token、模型、總段數），**不含原文**。
+  7. **錯誤**：最高相似度低於門檻 → 422 `RETRIEVAL_NO_MATCH`（不呼叫模型、不扣額度，AC-A2）；模型或套件未就緒 → 422 `EMBEDDING_NOT_READY`（訊息附下載指令，其他功能照常，AC-A5）。`/api/health` 新增 `embedding` 就緒狀態（不載入模型）。
+  8. **前端**：`qa` 卡片在長文件不再停用，顯示「段落檢索」與說明；預估卡顯示「將送出 N 段（第 x、y 頁）」；檢索錯誤顯示在問題輸入框旁。**尚未做**：回答下方另外列出引用頁碼（模型回答本身依提示詞附頁碼，assistant 訊息 metadata 已記錄檢索頁碼，可日後再加）。
+  9. **進度顯示**：建立索引期間沿用預估卡的「計算中」狀態，沒有另外的逐段進度（大型 PDF 第一次問答可能要等數十秒，之後重用索引）。
+- 測試：後端 `tests/test_pdf_retrieval_qa.py`（T-P3-01 ~ T-P3-08：段落切分與重疊、索引建立／重用／重建／損毀／刪除、排序與相鄰合併與簽章、找不到段落、標籤隔離、估算 API 不呼叫模型且不含原文、模型未就緒與健康檢查、執行時改用 `<retrieved_passages>` 與 digest 相容）；`conftest.py` 新增 autouse `use_fake_embedder`（測試一律用 FakeEmbedder，1024 維雜湊向量、門檻 0.15）；`test_pdf_quick_actions.py` T-P2-22 改為預期 `RETRIEVAL_NO_MATCH`。前端 `PdfQuickActions.spec.ts`、`PdfUploadAndEstimate.spec.ts` 新增長／短文件與檢索說明案例。
+- 理由：讓 50 頁以上的 PDF 也能問答，同時只把相關段落送給模型，省 Token、不必把全文送出；本地模型不需要額外的 API Key 或費用。
+- 替代方案：雲端 Embedding API（需金鑰與費用，Q38-A）；長文件問答改走 Map-Reduce（呼叫次數多、費用高）。
+- PO 狀態：✅ PO 2026-11-29 回報測試完成（後端與前端全量；前端 stderr 的 canvas `getContext` 訊息為 jsdom 限制，已在 `UsageAnalytics.spec.ts` 以 stub 消除，不影響斷言）。實機門檻調整見 manual-verification V-A1（選做）
+
+### D-040　完整用量儀表板（P3-06 ~ P3-08，第三階段模組 B）
+- 日期：2026-11-29
+- 角色：【BE 小核】、【FE 小介】、【QA 小測】
+- 關聯：D-038、D-039（Q43、Q45）、`06-spec-amendments.md` §B.4、CLAUDE.md #6、#8、#17、#18
+- 決定（AI 未執行測試）：
+  1. **後端**：新增 `app/services/usage_analytics.py` 與 `GET /api/dashboard/usage`、`GET /api/dashboard/usage/export`（CSV）。參數 `range=7d|30d|90d|custom`（custom 需 `start`、`end`，最多 366 天）、`group_by=day|week|month`、`api_key_id`、`model`、`status`；不合法回 HTTP 422 `USAGE_QUERY_INVALID`（含 `param`）。
+  2. **時區**：分日以 `Asia/Taipei` 計算（週一為一週開始）；限流卡片的 RPD 仍以 `America/Los_Angeles` 重置（#17），兩者互不影響。
+  3. **彙總方式**：SQL 只做時間範圍與篩選並只選需要的欄位，時段分組在 Python 進行，以同時支援 MySQL 與 SQLite 測試庫（偏離任務單「用 SQL 彙總」的建議；單人本機資料量下可接受，範圍上限 366 天）。若日後資料量變大，再改為依資料庫方言在 SQL 分組。
+  4. **分帳（Q45／模組 H）**：依 Key 彙總含已軟刪除的 Key（標示「已刪除」，#18）與無 Key 的自架端點；只讀 `api_keys` 的別名、末 4 碼、供應商、`billing_mode`、`deleted_at`，不讀 `encrypted_key`，也不載入 ORM 實體（避免 `APIKey.usage_logs` 的 selectin 把整張表載入）。
+  5. **數值標示**：`is_estimated` 的 Token 另計 `estimated_tokens`，介面以「預估 ~」標示（#8）；費用一律為估算值，以 `~$` 顯示；`estimated_cost IS NULL` 且有 Token 的呼叫計為「單價未知」，不計入金額並提示次數。
+  6. **CSV**：時段 × 金鑰 × 模型，UTF-8 BOM（Windows Excel 可直接開），只含別名與 `****末4碼`；以 `= + - @` 開頭的文字加單引號，防止試算表公式注入。
+  7. **前端**：`DashboardView` 新增「限流監控／用量分析」分頁（預設限流監控，原畫面不變；切到用量分析時暫停 5 秒輪詢）；新增 `components/dashboard/UsageAnalytics.vue`、`UsageTrendChart.vue`（Chart.js，Token／費用／次數三種圖，預估 Token 以斜線淡色區分）、`usageTypes.ts`。新增前端依賴 `chart.js@^4.4.7`（需 PO 執行 `npm.cmd install`）。
+- 測試：後端 `tests/test_usage_analytics.py`（T-P3-10 ~ T-P3-14：參數驗證、時區分日、補零、週／月分組、預估分開、分帳含已刪除與無 Key、篩選、CSV 不含金鑰與防公式注入、HTTP 422 與 CSV 標頭）；前端 `components/dashboard/__tests__/UsageAnalytics.spec.ts`（總覽、預估標示、分帳表、篩選參數、自訂範圍、空狀態、422 錯誤、分頁切換）。
+- 理由：補齊規劃書第三階段「用量視覺化儀表板」，並以分帳報表涵蓋「同供應商多帳號」的記帳用途。
+- 替代方案：SQL 依方言分組（MySQL `CONVERT_TZ`／SQLite `date(..., '+8 hours')`，兩套寫法較難測）；手刻 SVG 圖表（Q43-B）。
+- PO 狀態：✅ 已確認；**PO 2026-11-29 執行通過**：`UsageAnalytics.spec.ts`、`DashboardView.spec.ts`、前端全量、`vue-tsc`；後端 `test_usage_analytics.py`、`test_dashboard_limits.py` 與後端全量
+
+### D-039　第三階段第一批技術選擇：本地 Embedding、Tesseract＋視覺模型 OCR、其餘採預設（P3-00 完成）
+- 日期：2026-11-29
+- 角色：【PM 小專】、【BE 小核】
+- 關聯：Q38、Q39、Q43、Q45、Q47、D-038、CLAUDE.md #13、#21 ~ #26
+- 決定（PO 2026-11-29 回覆）：
+  1. **Q38 → B 本地 Embedding**。以 `sentence-transformers` 在本機產生向量，不呼叫雲端、不花額度。預設模型 `intfloat/multilingual-e5-small`（多語、CPU 可跑；可由 `.env` 的 `EMBEDDING_MODEL` 更換）；模型由 PO 經 `start.bat` 下載一次，之後離線載入。向量索引存附件 sidecar，不新增資料表。
+  2. **Q39 → C 兩者都做**。PO 原文：「我想要用 視覺模型 OCR，但我想要用Tesseract」，解讀為：**Tesseract 為預設**（本機、免費），**視覺模型 OCR 為可選**（在 OCR 卡片選擇，先預估並確認、每頁一次呼叫、頁面影像會送出本機）。若解讀有誤，P3-09 開工前更正。單次 OCR 頁數上限 50 頁（預設）。
+  3. **Q43 → 預設**：前端新增 Chart.js；時間範圍 7／30／90 天＋自訂、台北時間分日；提供匯出 CSV（只含別名與末 4 碼）。
+  4. **Q45 → 預設**：多帳號只補「依 Key 分帳」報表，併入 P3-06。
+  5. **Q47 → 預設**：重新生成／分支、對話摘要壓縮、續傳、自存自訂功能、其他文件格式都不做。
+  6. 硬性規範調整：#13（列入選擇）、#21（第一批不開放圖片上傳；OCR 頁面影像只暫存）、#22（範圍擴及 OCR 文字、檢索段落、向量索引）、#23（OCR 前不呼叫模型；視覺 OCR 先確認；`retrieval_qa` digest）、#25（新增 `<retrieved_passages>`）、新增 #26（本機模型與外部工具）。
+  7. 新增依賴：後端 `sentence-transformers`（會連帶安裝 PyTorch，佔用約 1 GB 以上磁碟，實際以安裝結果為準）、`pytesseract` 或 PyMuPDF 內建 Tesseract 介面（P3-09 決定，優先不加套件）；前端 `chart.js`。版本於實作時鎖定並記錄。
+- 理由：PO 選擇。本地 Embedding 對中文換句話說的問題比 BM25 準，且不送資料出去。
+- 替代方案：BM25（不加套件，但語意比對差）；雲端 Embedding（花額度、文件送出）。
+- PO 狀態：✅ 已確認（Q39 的解讀待 PO 確認）
+
+### D-038　第三階段範圍：第一批做長文件問答、完整儀表板、OCR（Q37）
+- 日期：2026-11-29
+- 角色：【PM 小專】
+- 關聯：Q37 ~ Q47（`15-phase3-open-questions.md`）、`14-phase3-tasks.md` P3-00、規劃書 §三、`06-spec-amendments.md` §B.4、CLAUDE.md #13
+- 決定（PO 2026-11-29 選擇 Q37 選項 A）：
+  1. 第三階段第一批只做 **模組 A 長文件問答（檢索式）**、**模組 B 完整用量儀表板（含依 Key 分帳，涵蓋模組 H）**、**模組 C 掃描檔 OCR**。
+  2. 模組 D（圖片輸入）、E（圖片生成＋Gallery）、F（網頁搜尋）、G（情境式快捷欄）列為第二批，**未核准**，第一批驗收後再決定。模組 I（重新生成／分支、對話摘要壓縮、續傳、自存自訂功能、其他文件格式）不排入。
+  3. `CLAUDE.md` #13 改為列出已核准的第三階段模組。
+  4. 第一批其餘待決問題：Q38（檢索方式）、Q39（OCR 引擎，需 PO 確認是否安裝 Tesseract）、Q43（圖表方式與匯出）、Q45（多帳號範圍）、Q47（延後項目）。Q40 ~ Q42、Q44、Q46 屬第二批，暫不需回覆。
+- 理由：三項都補目前 PDF 流程的缺口，不增加費用、不需新資料表。
+- 替代方案：Q37 選項 B（以圖片輸入取代 OCR）、C（照規劃書先做生圖與搜尋）。
+- PO 狀態：✅ Q37 已確認；其餘見 D-039
+
 ### D-037　拆分 `ChatView.vue`（P-12，分 3 次，畫面與行為不變）
 - 日期：2026-11-29
 - 角色：【FE 小管】、【QA 小測】

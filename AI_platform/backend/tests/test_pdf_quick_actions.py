@@ -76,7 +76,7 @@ async def test_pdf_actions_registry_and_public_endpoint_tp2_19():
 async def test_action_params_doc_limit_and_scanned_all_actions_tp2_20_22_25(tmp_path, monkeypatch):
     """
     T-P2-20 (參數驗證 ACTION_PARAM_INVALID)
-    T-P2-22 (direct 長度限制 ACTION_DOC_TOO_LONG)
+    T-P2-22 (長文件 qa 改走檢索；無相關段落時 RETRIEVAL_NO_MATCH，P3-02)
     T-P2-25 (掃描檔 x 全部 7 項功能一律 422 PDF_SCANNED_SUSPECTED 且不呼叫模型)
     """
     storage_root = tmp_path / "storage"
@@ -161,7 +161,8 @@ async def test_action_params_doc_limit_and_scanned_all_actions_tp2_20_22_25(tmp_
                 )
                 assert r_404.status_code == 404
 
-                # T-P2-22: 長文件 qa -> 422 ACTION_DOC_TOO_LONG；classify 僅讀前段 -> 200 direct
+                # T-P2-22（P3-02 更新）: 長文件 qa 改走本地檢索；問題與文件無關時 -> 422 RETRIEVAL_NO_MATCH
+                # （不呼叫模型、不扣額度）；classify 僅讀前段 -> 200 direct
                 r_qa_long = await client.post(
                     f"/api/attachments/{long_att_id}/estimate",
                     json={
@@ -172,8 +173,8 @@ async def test_action_params_doc_limit_and_scanned_all_actions_tp2_20_22_25(tmp_
                     },
                 )
                 assert r_qa_long.status_code == 422
-                assert r_qa_long.json()["detail"]["error"]["code"] == "ACTION_DOC_TOO_LONG"
-                assert r_qa_long.json()["detail"]["error"]["details"]["limit_tokens"] == QA_DOC_TOKEN_LIMIT
+                assert r_qa_long.json()["detail"]["error"]["code"] == "RETRIEVAL_NO_MATCH"
+                assert PDF_ACTIONS_REGISTRY["qa"]["doc_token_limit"] == QA_DOC_TOKEN_LIMIT
 
                 r_classify = await client.post(
                     f"/api/attachments/{long_att_id}/estimate",

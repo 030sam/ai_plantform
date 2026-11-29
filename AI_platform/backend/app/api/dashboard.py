@@ -1,6 +1,7 @@
 import datetime
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy import select, func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
@@ -9,6 +10,12 @@ from app.models.usage_logs import UsageLog
 from app.models.rate_limit_profiles import RateLimitProfile
 from app.services.rate_limiter import RateLimiterService
 from app.services.limit_reference import LimitReferenceService
+from app.services.usage_analytics import (
+    UsageQueryError,
+    build_usage_query,
+    build_usage_report,
+    render_csv,
+)
 
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 
@@ -256,3 +263,71 @@ async def clear_dashboard_errors(
     res = await db.execute(stmt)
     await db.commit()
     return {"cleared": int(getattr(res, "rowcount", 0) or 0)}
+
+
+# ---------------------------------------------------------------------------
+# P3-06：完整用量儀表板（第三階段模組 B，含依 Key 分帳）
+# ---------------------------------------------------------------------------
+def _usage_query_or_422(
+    range_key: str,
+    start: Optional[str],
+    end: Optional[str],
+    group_by: str,
+    api_key_id: Optional[int],
+    model: Optional[str],
+    status: Optional[str],
+):
+    try:
+        return build_usage_query(
+            range_key=range_key,
+            start=start,
+            end=end,
+            group_by=group_by,
+            api_key_id=api_key_id,
+            model=model,
+            status=status,
+        )
+    except UsageQueryError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "USAGE_QUERY_INVALID", "message": exc.message, "param": exc.param},
+        )
+
+
+@router.get("/usage")
+async def get_dashboard_usage(
+    range_key: str = Query("7d", alias="range", description="7d | 30d | 90d | custom"),
+    start: Optional[str] = Query(None, description="custom 時的開始日期（本機時區，YYYY-MM-DD）"),
+    end: Optional[str] = Query(None, description="custom 時的結束日期（本機時區，含當日）"),
+    group_by: str = Query("day", description="day | week | month"),
+    api_key_id: Optional[int] = Query(None, description="只看某把 Key（含已刪除）"),
+    model: Optional[str] = Query(None, description="只看某個模型"),
+    status: Optional[str] = Query(None, description="success | failed | aborted"),
+    db: AsyncSession = Depends(get_db),
+):
+    """用量趨勢、依 Key 分帳、依模型彙總（只讀 usage_logs，不含任何金鑰內容）。"""
+    q = _usage_query_or_422(range_key, start, end, group_by, api_key_id, model, status)
+    report = await build_usage_report(db, q)
+    return report.to_dict()
+
+
+@router.get("/usage/export")
+async def export_dashboard_usage_csv(
+    range_key: str = Query("7d", alias="range"),
+    start: Optional[str] = Query(None),
+    end: Optional[str] = Query(None),
+    group_by: str = Query("day"),
+    api_key_id: Optional[int] = Query(None),
+    model: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """匯出 CSV（時段 × 金鑰 × 模型）；只含別名與末 4 碼（#6）。"""
+    q = _usage_query_or_422(range_key, start, end, group_by, api_key_id, model, status)
+    report = await build_usage_report(db, q)
+    filename = f"usage_{q.start_date.isoformat()}_{q.end_date.isoformat()}_{q.group_by}.csv"
+    return Response(
+        content=render_csv(report).encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

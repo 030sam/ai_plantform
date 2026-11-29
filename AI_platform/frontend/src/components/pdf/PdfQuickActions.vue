@@ -149,18 +149,25 @@ function getPatternLabel(pattern: string): string {
   return 'Direct（單次呼叫）';
 }
 
-function isQaLongDocDisabled(action: PdfActionItem): boolean {
+function isQaLongDoc(action: PdfActionItem): boolean {
   if (action.id !== 'qa') return false;
   if (props.longDocForQa) return true;
-  if (props.estimatesByAction?.qa?.disabledReason) return true;
-  if (
+  return (
     action.doc_token_limit != null &&
-    props.attachment &&
+    Boolean(props.attachment) &&
     effectiveDocumentTokens.value > action.doc_token_limit
-  ) {
-    return true;
-  }
-  return false;
+  );
+}
+
+/** P3-02：長文件問答改走本機檢索（只送出與問題相關的段落），不再停用 */
+function isQaRetrievalMode(action: PdfActionItem): boolean {
+  return Boolean(action.retrieval_fallback) && isQaLongDoc(action);
+}
+
+function isQaLongDocDisabled(action: PdfActionItem): boolean {
+  if (action.id !== 'qa') return false;
+  if (props.estimatesByAction?.qa?.disabledReason) return true;
+  return isQaLongDoc(action) && !action.retrieval_fallback;
 }
 
 function getActionDisabledReason(action: PdfActionItem): string | null {
@@ -343,6 +350,11 @@ defineExpose({
               <Check :size="12" /> 選中
             </span>
             <span v-else-if="isQaLongDocDisabled(action)" class="disabled-badge">停用</span>
+            <span
+              v-else-if="isQaRetrievalMode(action) && !isActionDisabled(action)"
+              class="retrieval-badge"
+              :data-testid="`action-retrieval-badge-${action.id}`"
+            >段落檢索</span>
           </div>
 
           <p v-if="action.description" class="card-desc">{{ action.description }}</p>
@@ -363,6 +375,16 @@ defineExpose({
           :data-testid="`action-disabled-reason-${action.id}`"
         >
           {{ getActionDisabledReason(action) }}
+        </div>
+
+        <!-- P3-02：長文件問答只送出相關段落 -->
+        <div
+          v-if="isQaRetrievalMode(action) && !isActionDisabled(action)"
+          class="retrieval-note"
+          :data-testid="`action-retrieval-note-${action.id}`"
+        >
+          文件較長：會先在本機找出與問題最相關的段落，只把這些段落送給模型（找段落不呼叫模型、不扣額度）。
+          問題太籠統時可能找不到答案，可改用「摘要」。
         </div>
 
         <!-- 翻譯特別警示：輸出量大 -->
@@ -625,6 +647,21 @@ defineExpose({
   background: var(--t-primary-soft);
   color: var(--t-primary-text);
   font-weight: 600;
+}
+
+.retrieval-badge {
+  font-size: 0.7rem;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--t-primary-soft);
+  color: var(--t-primary-text);
+}
+
+.retrieval-note {
+  margin-top: 6px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--t-text-muted);
 }
 
 .disabled-badge {

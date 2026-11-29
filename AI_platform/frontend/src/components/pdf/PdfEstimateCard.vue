@@ -93,7 +93,27 @@ const strategySummaryText = computed(() => {
   if (props.estimate.strategy === 'map_only') {
     return `Map-only 逐塊串接，無 Reduce｜塊重疊為 0，共 ${props.estimate.chunk_count} 塊`;
   }
+  if (props.estimate.retrieval?.used) {
+    return `單次呼叫（只送出檢索到的 ${props.estimate.retrieval.passage_count} 段）`;
+  }
   return '單次呼叫（僅送出前段或短文件）';
+});
+
+/** P3-02：檢索段落頁碼（不含原文，#22），相同頁碼合併顯示 */
+const retrievalInfo = computed(() => {
+  const r = props.estimate?.retrieval;
+  if (!r || !r.used) return null;
+  const labels: string[] = [];
+  for (const p of r.passages || []) {
+    const label = p.page_start === p.page_end ? `${p.page_start}` : `${p.page_start}-${p.page_end}`;
+    if (!labels.includes(label)) labels.push(label);
+  }
+  return {
+    count: r.passage_count,
+    total: r.index_passages,
+    pagesText: labels.join('、'),
+    model: r.embedding_model || '本機模型',
+  };
 });
 
 const displayActionParams = computed(() => {
@@ -142,8 +162,8 @@ function formatUsd(val: number): string {
       <span>
         偵測為掃描疑似檔案（{{
           attachment.analysis?.scan_note ||
-          '每頁平均文字低於門檻，可能是掃描檔；本系統不支援 OCR'
-        }}），系統已禁止估算與呼叫模型。
+          '每頁平均文字低於門檻，可能是掃描檔；可先執行 OCR 文字辨識'
+        }}），OCR 完成前系統已禁止估算與呼叫模型。
       </span>
     </div>
 
@@ -182,6 +202,15 @@ function formatUsd(val: number): string {
           <span>模型：<code>{{ modelName || '未指定' }}</code></span>
         </div>
       </header>
+
+      <!-- D-042：文件含 OCR 文字時提醒可能有辨識錯誤 -->
+      <p
+        v-if="(attachment.analysis?.ocr_done_pages ?? 0) > 0"
+        class="estimate-ocr-note"
+        data-testid="estimate-ocr-note"
+      >
+        含 OCR 文字（{{ attachment.analysis?.ocr_done_pages }} 頁），可能有辨識錯誤；結果中的數字與專有名詞請對照原檔。
+      </p>
 
       <div class="estimate-metrics">
         <div class="metric-row">
@@ -232,6 +261,13 @@ function formatUsd(val: number): string {
             USD（本機估算，實際以帳單為準<template v-if="tieredCost">，已套用階梯價</template>）
           </span>
         </div>
+      </div>
+
+      <!-- P3-02：長文件問答只送出檢索段落 -->
+      <div v-if="retrievalInfo" class="retrieval-notice" data-testid="estimate-retrieval-notice">
+        將送出 <strong>{{ retrievalInfo.count }}</strong> 段（第 {{ retrievalInfo.pagesText }} 頁），
+        從全文 {{ retrievalInfo.total }} 段中依問題相關度挑選；其餘內容不會送給模型。
+        <span class="retrieval-model">檢索模型：{{ retrievalInfo.model }}（本機執行）</span>
       </div>
 
       <!-- D-034：長上下文階梯價說明（金額變化與差額） -->
@@ -533,6 +569,16 @@ function formatUsd(val: number): string {
   color: var(--t-badge-stable-fg);
 }
 
+.estimate-ocr-note {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--t-warn-bg);
+  border: 1px solid var(--t-warn-border);
+  color: var(--t-warn-fg);
+  font-size: 0.8rem;
+}
+
 .estimate-context {
   display: flex;
   align-items: center;
@@ -619,6 +665,22 @@ function formatUsd(val: number): string {
 .rl-title {
   color: var(--t-text);
   font-weight: 600;
+}
+
+.retrieval-notice {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--t-primary-soft);
+  color: var(--t-text);
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+
+.retrieval-model {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--t-text-muted);
 }
 
 .tier-notice {

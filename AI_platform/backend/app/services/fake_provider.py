@@ -89,6 +89,15 @@ class FakeProvider:
             _extract_message_text(m) for m in messages if m.get("role") == "user"
         )
 
+        # D-042：視覺模型 OCR（每頁一次呼叫），回傳固定的模擬辨識文字（足以通過掃描檔門檻）
+        ocr_match = re.search(r'<ocr_page page="(\d+)"', combined_user_text)
+        if ocr_match:
+            n = ocr_match.group(1)
+            return (
+                f"[OCR_PAGE_{n}] 模擬 OCR 辨識文字（第 {n} 頁）：這是測試用掃描頁面的內容，包含標題、段落與數字"
+                "二〇二六年十一月二十九日。本頁共有三段文字，用來驗證 OCR 之後可以進行摘要與問答。"
+            )
+
         # Reduce / 多層 Reduce：保留所有 [CHUNK_i] 標記
         if "<chunk_summaries" in combined_user_text:
             markers = []

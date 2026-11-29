@@ -13,7 +13,15 @@ export interface AttachmentAnalysis {
   low_text_pages: number;
   is_scanned_suspected: boolean;
   scan_note: string | null;
+  /** D-042：可做 OCR 的頁數（字數低於門檻且含影像、尚未 OCR） */
+  ocr_candidate_pages?: number;
+  /** D-042：已完成 OCR 的頁數（> 0 表示文件含 OCR 文字，可能有辨識錯誤） */
+  ocr_done_pages?: number;
+  /** D-042：最近一次 OCR 使用的引擎 */
+  ocr_engine?: OcrEngine | null;
 }
+
+export type OcrEngine = 'tesseract' | 'vision';
 
 export interface AttachmentItem {
   id: number;
@@ -46,6 +54,8 @@ export interface PdfActionItem {
   description?: string;
   pattern: PdfActionPattern;
   doc_token_limit?: number | null;
+  /** P3-02：超過 doc_token_limit 時改用本機檢索相關段落（目前只有 qa） */
+  retrieval_fallback?: boolean;
   chunk_overlap_tokens?: number;
   params: PdfActionParamDef[];
   cost_note?: string;
@@ -114,6 +124,23 @@ export interface EstimateRateLimitHint {
 
 export type WarningCode = 'MAP_REDUCE_OVERHEAD' | 'FREE_TIER_DATA_POLICY' | 'NEAR_SOFT_LIMIT' | 'TIERED_PRICING' | string;
 
+/** P3-02：檢索段落的公開資訊（不含原文，#22） */
+export interface EstimateRetrievalPassage {
+  page_start: number;
+  page_end: number;
+  score: number;
+  tokens: number;
+}
+
+export interface EstimateRetrieval {
+  used: boolean;
+  passage_count: number;
+  passages: EstimateRetrievalPassage[];
+  embedding_model: string | null;
+  index_passages: number;
+  doc_token_limit?: number | null;
+}
+
 export interface EstimateResponse {
   action_id: string;
   strategy: PdfActionPattern;
@@ -125,6 +152,8 @@ export interface EstimateResponse {
   requires_confirmation: boolean;
   warnings: WarningCode[];
   estimate_digest: string;
+  /** P3-02：長文件問答改用檢索時才會出現 */
+  retrieval?: EstimateRetrieval | null;
 }
 
 export interface StructuredErrorPayload {
@@ -149,7 +178,14 @@ export const ERROR_CODE_MESSAGES: Record<string, string> = {
   PDF_ENCRYPTED: '此 PDF 設有密碼保護，本系統不支援解密，請先移除密碼後再上傳。',
   PDF_UNREADABLE: '此 PDF 檔案已損毀或無法解析，請確認檔案是否完整。',
   PDF_TOO_MANY_PAGES: '此 PDF 頁數超過系統上限，請拆分頁數後再處理。',
-  PDF_SCANNED_SUSPECTED: '偵測為疑似掃描型 PDF（可抽取文字過少），本系統不支援 OCR，無法執行模型分析。',
+  PDF_SCANNED_SUSPECTED: '偵測為疑似掃描型 PDF（可抽取文字過少），請先在 PDF 工作區執行 OCR 文字辨識後再分析。',
+  OCR_ENGINE_NOT_READY: '本機 Tesseract OCR 尚未就緒（未安裝或缺少繁體中文語言檔），請依 docs/guides/ocr-setup-windows.md 安裝，或改用視覺模型 OCR。',
+  OCR_NOT_NEEDED: '這份文件沒有需要 OCR 的頁面（文字頁已可直接處理，或已完成 OCR）。',
+  OCR_TOO_MANY_PAGES: '需要 OCR 的頁數超過上限，請拆分 PDF 或在 .env 調高 MAX_OCR_PAGES。',
+  OCR_MODEL_NO_VISION: '所選模型無法看圖，不能做視覺模型 OCR，請改選可看圖的模型。',
+  OCR_ENGINE_INVALID: '不支援的 OCR 引擎。',
+  OCR_FAILED: 'OCR 執行失敗，未寫回任何結果，請稍後再試。',
+  PDF_PARSER_BUSY: '目前有太多 PDF 正在解析，請稍後再試。',
   ACTION_PARAM_INVALID: '功能參數缺漏或不合法，請確認目標語言白名單與字數上限（500 字內）。',
   ACTION_DOC_TOO_LONG: '此文件長度超過單次直接處理功能的限制，請改用摘要、重點整理等分塊功能。',
   ESTIMATE_NOT_CONFIRMED: '尚未完成或缺少費用預估確認，請先執行預估並按下確認。',
@@ -178,8 +214,17 @@ export const ERROR_CODE_TITLES: Record<string, string> = {
   PDF_UNREADABLE: 'PDF 檔案損毀或無法解析',
   PDF_TOO_MANY_PAGES: '頁數超過上限',
   PDF_SCANNED_SUSPECTED: '偵測為掃描疑似檔案',
+  OCR_ENGINE_NOT_READY: 'Tesseract OCR 尚未就緒',
+  OCR_NOT_NEEDED: '不需要 OCR',
+  OCR_TOO_MANY_PAGES: 'OCR 頁數超過上限',
+  OCR_MODEL_NO_VISION: '模型無法看圖',
+  OCR_ENGINE_INVALID: '不支援的 OCR 引擎',
+  OCR_FAILED: 'OCR 執行失敗',
+  PDF_PARSER_BUSY: 'PDF 解析忙碌中',
   ACTION_PARAM_INVALID: '功能參數不合法',
   ACTION_DOC_TOO_LONG: '文件長度超過單次處理上限',
+  RETRIEVAL_NO_MATCH: '找不到與問題相關的段落',
+  EMBEDDING_NOT_READY: '長文件問答尚未就緒',
   ESTIMATE_NOT_CONFIRMED: '尚未確認執行預估',
   ESTIMATE_STALE: '預估結果已過期',
   KEY_UNUSABLE: 'API 金鑰不可用',
@@ -208,6 +253,7 @@ export const WARNING_CODE_MESSAGES: Record<string, string> = {
   FREE_TIER_DATA_POLICY: '免費層提示：依供應商（例如 Google Gemini 免費層）條款，輸入內容可能被用於改善產品與服務。',
   NEAR_SOFT_LIMIT: '本機估算已接近設定的軟上限或配額警戒線，請留意呼叫次數與費用消耗。',
   TIERED_PRICING: '本次有呼叫的輸入超過長上下文門檻，該次呼叫的輸入與輸出都會改用較高的階梯單價。',
+  OCR_IMAGES_SENT: '視覺模型 OCR 會把每一頁轉成圖片送到模型供應商（每頁一次呼叫），圖片不會存到本機磁碟。',
 };
 
 export function getFriendlyErrorMessage(code?: string | null, serverMessage?: string | null): string {
@@ -537,4 +583,199 @@ export async function fetchPdfActions(signal?: AbortSignal): Promise<PdfActionIt
   const data = await handleJsonResponse<PdfActionsResponse | PdfActionItem[]>(res);
   if (Array.isArray(data)) return data;
   return data.actions ?? [];
+}
+
+// ---------------------------------------------------------------------------
+// D-042：掃描檔 OCR（GET /api/ocr/status、POST /api/attachments/{id}/ocr/estimate、POST /api/attachments/{id}/ocr）
+// ---------------------------------------------------------------------------
+export interface TesseractStatus {
+  engine: 'tesseract';
+  ready: boolean;
+  reason: 'not_installed' | 'not_runnable' | 'lang_missing' | null;
+  path: string | null;
+  version: string | null;
+  langs: string[];
+  required_langs: string[];
+  missing_langs: string[];
+  hint: string | null;
+}
+
+export interface OcrStatusResponse {
+  engines: OcrEngine[];
+  default_engine: OcrEngine;
+  tesseract: TesseractStatus;
+  max_pages: number;
+  langs: string;
+}
+
+export interface OcrEstimateRequest {
+  engine: OcrEngine;
+  api_key_id?: number | null;
+  model?: string | null;
+  base_url?: string;
+}
+
+export interface OcrRunRequest extends OcrEstimateRequest {
+  estimate_digest?: string;
+  scenario?: string;
+}
+
+export interface OcrVisionEstimate {
+  model: string;
+  provider: string;
+  api_key_alias: string;
+  calls: number;
+  tokens: {
+    input_low: number;
+    input_high: number;
+    output_low: number;
+    output_high: number;
+    is_estimated: boolean;
+  };
+  cost: { usd_low: number | null; usd_high: number | null; reason: string | null };
+  dpi: number;
+}
+
+export interface OcrEstimateResponse {
+  engine: OcrEngine;
+  pages: number[];
+  page_count: number;
+  estimated_seconds: number;
+  tesseract: TesseractStatus;
+  vision: OcrVisionEstimate | null;
+  requires_confirmation: boolean;
+  warnings: string[];
+  estimate_digest: string;
+}
+
+export interface OcrProgressData {
+  index: number;
+  total: number;
+  page: number;
+  status: 'start' | 'done' | 'failed' | string;
+  chars?: number;
+  confidence?: number | null;
+}
+
+export interface OcrResultStats {
+  engine: OcrEngine;
+  model: string | null;
+  pages: number[];
+  failed_pages: number[];
+  avg_confidence: number | null;
+}
+
+export interface OcrDoneData {
+  engine: OcrEngine;
+  analysis: AttachmentAnalysis | null;
+  ocr: OcrResultStats | null;
+}
+
+export interface OcrRunCallbacks {
+  onMeta?: (data: { engine: OcrEngine; total: number; pages: number[] }) => void;
+  onProgress?: (data: OcrProgressData) => void;
+  onDone?: (data: OcrDoneData) => void;
+  onAborted?: (data: { engine: OcrEngine; saved_pages: number }) => void;
+  /** error 為伺服器原始錯誤物件（欄位可能不齊），顯示前請以 parseApiErrorResponse 正規化 */
+  onError?: (data: { error: Record<string, any> | null; page?: number | null; saved_pages?: number }) => void;
+}
+
+/** Tesseract 是否就緒與 OCR 上限（只檢查版本與語言檔，不做任何辨識）。 */
+export async function fetchOcrStatus(refresh = false, signal?: AbortSignal): Promise<OcrStatusResponse> {
+  const res = await fetch(refresh ? '/api/ocr/status?refresh=true' : '/api/ocr/status', { method: 'GET', signal });
+  return handleJsonResponse<OcrStatusResponse>(res);
+}
+
+/** OCR 預估：頁數、預估時間；視覺模型另含 Token、費用與 estimate_digest（不呼叫任何模型）。 */
+export async function estimateOcr(
+  attachmentId: number,
+  request: OcrEstimateRequest,
+  signal?: AbortSignal
+): Promise<OcrEstimateResponse> {
+  const res = await fetch(`/api/attachments/${attachmentId}/ocr/estimate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+    signal,
+  });
+  return handleJsonResponse<OcrEstimateResponse>(res);
+}
+
+/**
+ * 執行 OCR（SSE：meta / progress / done / aborted / error）。
+ * 呼叫 signal.abort() 即中止：Tesseract 不寫回任何結果；視覺模型保留已完成（已付費）的頁面。
+ */
+export async function runOcr(
+  attachmentId: number,
+  request: OcrRunRequest,
+  callbacks: OcrRunCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  const res = await fetch(`/api/attachments/${attachmentId}/ocr`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify(request),
+    signal,
+  });
+  if (!res.ok) {
+    await handleJsonResponse<unknown>(res);
+    return;
+  }
+  const reader = res.body?.getReader();
+  if (!reader) {
+    throw new Error('伺服器未回傳可讀串流 (ReadableStream unavailable)');
+  }
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  const dispatch = (block: string) => {
+    if (!block.trim()) return;
+    let eventType = 'message';
+    const dataLines: string[] = [];
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) eventType = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+    }
+    const dataStr = dataLines.join('\n').trim();
+    if (!dataStr) return;
+    let data: any;
+    try {
+      data = JSON.parse(dataStr);
+    } catch {
+      return;
+    }
+    switch (eventType) {
+      case 'meta':
+        callbacks.onMeta?.(data);
+        break;
+      case 'progress':
+        callbacks.onProgress?.(data);
+        break;
+      case 'done':
+        callbacks.onDone?.(data);
+        break;
+      case 'aborted':
+        callbacks.onAborted?.(data);
+        break;
+      case 'error':
+        callbacks.onError?.(data);
+        break;
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        if (buffer.trim()) dispatch(buffer.replace(/\r\n/g, '\n'));
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop() || '';
+      for (const part of parts) dispatch(part);
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }

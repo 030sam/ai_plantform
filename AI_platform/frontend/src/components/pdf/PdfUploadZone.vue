@@ -10,7 +10,9 @@ import {
   Ban,
   CheckCircle2,
   Loader2,
+  Info,
 } from 'lucide-vue-next';
+import PdfOcrPanel from './PdfOcrPanel.vue';
 import {
   uploadAttachment,
   listAttachments,
@@ -19,6 +21,7 @@ import {
   getErrorTitle,
   getFriendlyErrorMessage,
   type AttachmentItem,
+  type AttachmentAnalysis,
   type StructuredErrorPayload,
 } from '../../api/attachments';
 
@@ -28,11 +31,20 @@ const props = withDefaults(
     attachments?: AttachmentItem[];
     selectedAttachmentId?: number | null;
     disabled?: boolean;
+    /** D-042：視覺模型 OCR 使用目前選取的金鑰、模型與自架網址 */
+    ocrApiKeyId?: number | null;
+    ocrModel?: string | null;
+    ocrBaseUrl?: string;
+    ocrKeyAlias?: string;
   }>(),
   {
     attachments: undefined,
     selectedAttachmentId: null,
     disabled: false,
+    ocrApiKeyId: null,
+    ocrModel: null,
+    ocrBaseUrl: '',
+    ocrKeyAlias: '',
   }
 );
 
@@ -42,6 +54,9 @@ const emit = defineEmits<{
   (e: 'select', attachment: AttachmentItem | null): void;
   (e: 'update:attachments', attachments: AttachmentItem[]): void;
   (e: 'error', error: StructuredErrorPayload): void;
+  /** D-042：OCR 完成（或保存了部分頁面）後，附件的分析結果已更新 */
+  (e: 'ocr-updated', attachment: AttachmentItem): void;
+  (e: 'ocr-running', running: boolean): void;
 }>();
 
 const fileInputEl = ref<HTMLInputElement | null>(null);
@@ -54,6 +69,8 @@ const uploadingFileSize = ref(0);
 const uploadError = ref<StructuredErrorPayload | null>(null);
 const deduplicatedNotice = ref(false);
 const deletingId = ref<number | null>(null);
+const ocrRunning = ref(false);
+const actionsDisabled = computed(() => props.disabled || ocrRunning.value);
 
 let uploadAbortController: AbortController | null = null;
 
@@ -74,6 +91,13 @@ const isMixedLowTextWarning = computed(() => {
   if (!att?.analysis || att.analysis.is_scanned_suspected) return false;
   if (att.analysis.page_count <= 0) return false;
   return att.analysis.low_text_pages / att.analysis.page_count > 0.5;
+});
+
+const ocrEngineLabel = computed(() => {
+  const engine = selectedAttachment.value?.analysis?.ocr_engine;
+  if (engine === 'tesseract') return '本機 Tesseract';
+  if (engine === 'vision') return '視覺模型';
+  return 'OCR';
 });
 
 function syncAttachments(next: AttachmentItem[]) {
@@ -289,6 +313,35 @@ function dismissError() {
   uploadError.value = null;
 }
 
+// ---- D-042：掃描檔 OCR ----
+function onOcrRunning(running: boolean) {
+  ocrRunning.value = running;
+  emit('ocr-running', running);
+}
+
+function onOcrDone(attachmentId: number, payload: { analysis: AttachmentAnalysis }) {
+  const target = activeAttachments.value.find((a) => a.id === attachmentId);
+  if (!target) return;
+  const updated: AttachmentItem = { ...target, analysis: payload.analysis };
+  syncAttachments(activeAttachments.value.map((a) => (a.id === attachmentId ? updated : a)));
+  emit('ocr-updated', updated);
+}
+
+// 視覺模型中止或失敗時，已完成（已付費）的頁面已寫回：重新載入附件分析
+async function onOcrPartialSaved(attachmentId: number) {
+  if (!props.conversationId) return;
+  try {
+    const items = await listAttachments(props.conversationId);
+    syncAttachments(items);
+    const updated = items.find((a) => a.id === attachmentId);
+    if (updated) emit('ocr-updated', updated);
+  } catch (err) {
+    if (err instanceof AttachmentApiError) {
+      emit('error', err.payload);
+    }
+  }
+}
+
 // D-035：PDF 功能面板開啟時，ChatView 會把丟在畫面任何位置的檔案轉交給本元件上傳
 // （包含面板已有附件、上傳區未顯示的情況）。回傳 false 表示目前停用或正在上傳而未受理。
 function uploadFile(file: File): boolean {
@@ -384,7 +437,7 @@ defineExpose({
           </button>
         </template>
       </div>
-      <p class="dropzone-hint">僅支援 .pdf 文字型文件（上限 20 MB、500 頁；本系統不支援 OCR）</p>
+      <p class="dropzone-hint">僅支援 .pdf 文件（上限 20 MB、500 頁；掃描檔上傳後可執行 OCR 文字辨識）</p>
     </div>
 
     <!-- 狀態 D：已上傳附件列表（AttachmentChip 管理列） -->
@@ -430,6 +483,13 @@ defineExpose({
             </span>
             <span class="chip-sep">・</span>
             <span class="chip-stat">{{ formatFileSize(att.file_size_bytes) }}</span>
+            <span
+              v-if="(att.analysis?.ocr_done_pages ?? 0) > 0"
+              class="chip-ocr-badge"
+              :data-testid="`ocr-badge-${att.id}`"
+            >
+              含 OCR 文字
+            </span>
           </button>
 
           <div class="chip-actions">
@@ -437,7 +497,7 @@ defineExpose({
               type="button"
               class="chip-action-btn"
               title="更換 PDF 檔案"
-              :disabled="disabled"
+              :disabled="actionsDisabled"
               @click="triggerFilePicker"
             >
               <RefreshCw :size="13" /> 更換
@@ -447,7 +507,7 @@ defineExpose({
               class="chip-action-btn danger"
               :data-testid="`delete-attachment-${att.id}`"
               title="移除附件"
-              :disabled="disabled || deletingId === att.id"
+              :disabled="actionsDisabled || deletingId === att.id"
               @click="handleDelete(att)"
             >
               <Trash2 :size="13" />
@@ -476,6 +536,19 @@ defineExpose({
         </div>
       </div>
 
+      <!-- D-042：含 OCR 文字的提醒（OCR 結果可能有辨識錯誤） -->
+      <div
+        v-if="selectedAttachment?.analysis && !selectedAttachment.analysis.is_scanned_suspected && (selectedAttachment.analysis.ocr_done_pages ?? 0) > 0"
+        class="ocr-text-notice"
+        data-testid="ocr-text-notice"
+        role="status"
+      >
+        <Info :size="15" />
+        <span>
+          此文件含 {{ selectedAttachment.analysis.ocr_done_pages }} 頁 OCR 文字（{{ ocrEngineLabel }}），可能有辨識錯誤；重要的數字與專有名詞請對照原檔。
+        </span>
+      </div>
+
       <!-- 掃描疑似檔嚴格封鎖提示 -->
       <div
         v-if="selectedAttachment?.analysis?.is_scanned_suspected"
@@ -485,20 +558,46 @@ defineExpose({
       >
         <div class="scanned-header">
           <Ban :size="17" />
-          <strong>偵測為掃描疑似檔案 — 無法執行 AI 分析</strong>
+          <strong>
+            {{
+              (selectedAttachment.analysis.ocr_candidate_pages ?? 0) > 0
+                ? '偵測為掃描疑似檔案 — 請先執行 OCR 文字辨識'
+                : '偵測為掃描疑似檔案 — 無法執行 AI 分析'
+            }}
+          </strong>
         </div>
         <p class="scanned-reason">
           原因：{{
             selectedAttachment.analysis.scan_note ||
-            '每頁平均可抽取文字低於門檻，可能是掃描檔；本系統不支援 OCR。'
+            '每頁平均可抽取文字低於門檻，可能是掃描檔；可先執行 OCR 文字辨識。'
           }}
         </p>
-        <p class="scanned-suggestion">
-          建議：請先使用其他工具進行 OCR 文字辨識並存為可選取文字的 PDF 後再重新上傳。
+        <p v-if="(selectedAttachment.analysis.ocr_candidate_pages ?? 0) > 0" class="scanned-suggestion">
+          建議：用下方的 OCR 把掃描頁轉成文字（預設使用本機 Tesseract，免費），完成後即可使用摘要與問答。
+        </p>
+        <p v-else-if="(selectedAttachment.analysis.ocr_done_pages ?? 0) > 0" class="scanned-suggestion">
+          建議：OCR 後文字仍然過少，可能是解析度太低或頁面本身沒有文字；請改用較清晰的掃描檔重新上傳。
+        </p>
+        <p v-else class="scanned-suggestion">
+          建議：這份文件沒有可辨識的影像頁面，請確認檔案內容，或改用可選取文字的 PDF 重新上傳。
         </p>
         <p class="scanned-note">
-          （說明：為避免消耗無效額度並產出空洞結果，系統已停用所有分析功能且不會呼叫模型。）
+          （說明：為避免消耗無效額度並產出空洞結果，OCR 完成前系統已停用所有分析功能且不會呼叫模型。）
         </p>
+
+        <PdfOcrPanel
+          v-if="(selectedAttachment.analysis.ocr_candidate_pages ?? 0) > 0"
+          :key="selectedAttachment.id"
+          :attachment="selectedAttachment"
+          :api-key-id="ocrApiKeyId"
+          :model="ocrModel"
+          :base-url="ocrBaseUrl"
+          :key-alias="ocrKeyAlias"
+          :disabled="disabled"
+          @running="onOcrRunning"
+          @done="(p) => onOcrDone(selectedAttachment!.id, p)"
+          @partial-saved="() => onOcrPartialSaved(selectedAttachment!.id)"
+        />
       </div>
     </div>
 
@@ -535,6 +634,29 @@ defineExpose({
 </template>
 
 <style scoped>
+.chip-ocr-badge {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--t-warn-bg);
+  border: 1px solid var(--t-warn-border);
+  color: var(--t-warn-fg);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.ocr-text-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--t-warn-bg);
+  border: 1px solid var(--t-warn-border);
+  color: var(--t-warn-fg);
+  font-size: 0.8rem;
+}
+
 .pdf-upload-zone {
   display: flex;
   flex-direction: column;

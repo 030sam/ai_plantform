@@ -45,7 +45,9 @@ from app.services.pdf_actions import (
     get_action_definition,
     validate_action_params,
 )
+from app.services.embedding import EmbeddingUnavailableError
 from app.services.pdf_chunker import ActionDocTooLongError, build_pdf_estimate
+from app.services.pdf_index import RetrievalNoMatchError
 from app.services.pdf_prompts import format_user_action_label
 from app.services.storage import StorageService
 
@@ -130,7 +132,7 @@ async def pdf_run_stream(
         _raise_pdf_run_error(
             422,
             "PDF_SCANNED_SUSPECTED",
-            stats.get("scan_note") or "偵測為疑似掃描型 PDF，本系統不支援 OCR，無法執行模型處理",
+            stats.get("scan_note") or "偵測為疑似掃描型 PDF，請先執行 OCR 文字辨識",
             details={"analysis": stats},
         )
 
@@ -178,6 +180,22 @@ async def pdf_run_stream(
             str(exc),
             details={"doc_tokens": exc.doc_tokens, "limit_tokens": exc.limit_tokens},
         )
+    except EmbeddingUnavailableError as exc:
+        # P3-01：本地 Embedding 未就緒，不呼叫模型（#26）
+        _raise_pdf_run_error(
+            422, exc.code, f"{exc.message}。{exc.hint}", details={"reason": exc.reason, "hint": exc.hint}
+        )
+    except RetrievalNoMatchError as exc:
+        # P3-02 / AC-A2：找不到相關段落，不呼叫模型、不扣額度
+        _raise_pdf_run_error(
+            422,
+            exc.code,
+            exc.message,
+            details={
+                "best_score": round(exc.best_score, 4) if exc.best_score is not None else None,
+                "min_score": exc.min_score,
+            },
+        )
 
     estimate_data = est_bundle["estimate"]
     chunks = est_bundle["chunks"]
@@ -186,6 +204,18 @@ async def pdf_run_stream(
     strategy = str(estimate_data["strategy"])
     chunk_count = int(estimate_data["chunk_count"])
     expected_digest = str(estimate_data["estimate_digest"])
+    # P3-02：只記錄檢索段落的頁碼與分數（不含原文，#22）
+    retrieval_meta: Optional[Dict[str, Any]] = None
+    if estimate_data.get("retrieval"):
+        r = estimate_data["retrieval"]
+        retrieval_meta = {
+            "passage_count": r.get("passage_count"),
+            "passages": [
+                {"page_start": p.get("page_start"), "page_end": p.get("page_end"), "score": p.get("score")}
+                for p in (r.get("passages") or [])
+            ],
+            "embedding_model": r.get("embedding_model"),
+        }
 
     # 7. 驗證 estimate_digest（硬性規範 #23）
     provided_digest = (req_body.estimate_digest or "").strip()
@@ -284,6 +314,7 @@ async def pdf_run_stream(
             "strategy": strategy,
             "chunk_count": chunk_count,
             "attachment_id": att.id,
+            **({"retrieval": retrieval_meta} if retrieval_meta else {}),
         },
         created_at=now_utc,
     )
@@ -455,6 +486,8 @@ async def pdf_run_stream(
                             "chunk_count": chunk_count,
                             "attachment_id": attachment_id_val,
                         }
+                        if retrieval_meta:
+                            meta_payload["retrieval"] = retrieval_meta
                         if completed_map_results:
                             meta_payload["pdf_map_results"] = completed_map_results
                         if last_progress:

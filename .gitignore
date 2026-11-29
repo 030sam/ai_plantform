@@ -37,6 +37,8 @@ storage/
 AI_platform/storage/
 logs/
 AI_platform/logs/
+# Phase 3 local model files (embedding / OCR), downloaded on this machine (#26)
+AI_platform/models/
 *.log
 
 # Database backups & local files

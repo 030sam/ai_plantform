@@ -318,3 +318,36 @@ def block_external_network(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", guarded_connect)
     monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
     monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
+
+
+@pytest.fixture(autouse=True)
+def use_fake_embedder(monkeypatch, tmp_path):
+    """
+    P3-01 / #26：測試一律使用 FakeEmbedder（雜湊向量），絕不載入真正的模型或 PyTorch。
+    EMBEDDING_DIR 指向暫存目錄，避免讀到本機已下載的模型。
+    """
+    from app.services import embedding as embedding_mod
+
+    monkeypatch.setattr(settings, "EMBEDDING_BACKEND", "fake")
+    monkeypatch.setattr(settings, "EMBEDDING_DIR", str(tmp_path / "embedding-models"))
+    embedding_mod.reset_embedder_cache()
+    yield
+    embedding_mod.reset_embedder_cache()
+
+
+@pytest.fixture(autouse=True)
+def isolate_tesseract(monkeypatch):
+    """
+    P3-09 / #26：測試一律不執行本機真正的 Tesseract（即使 PO 電腦已安裝）。
+    預設視為「未安裝」，並把外部程式呼叫換成會報錯的替身；需要 Tesseract 的測試自行換成假的執行器。
+    """
+    from app.services import ocr as ocr_mod
+
+    def _forbidden_run(*args, **kwargs):
+        raise AssertionError("測試期間不可執行外部 Tesseract 程式（請改用假的執行器）")
+
+    monkeypatch.setattr(ocr_mod, "resolve_tesseract_cmd", lambda: None)
+    monkeypatch.setattr(ocr_mod, "_run_command", _forbidden_run)
+    ocr_mod.reset_tesseract_status_cache()
+    yield
+    ocr_mod.reset_tesseract_status_cache()

@@ -113,6 +113,14 @@ class StorageService:
             return norm[:-4] + ".extracted.json"
         return norm + ".extracted.json"
 
+    def get_index_relpath(self, pdf_relpath: str) -> str:
+        """D-041：由 PDF 相對路徑推導檢索索引路徑：<uuid>.index.json（含段落與向量，不進 log，#22）"""
+        self.resolve_safe_path(pdf_relpath)
+        norm = pdf_relpath.replace("\\", "/")
+        if norm.lower().endswith(".pdf"):
+            return norm[:-4] + ".index.json"
+        return norm + ".index.json"
+
     @staticmethod
     def _open_temp_for_write(abs_path: Path) -> BinaryIO:
         abs_path.parent.mkdir(parents=True, exist_ok=True)
@@ -244,6 +252,53 @@ class StorageService:
             return None
         return json.loads(raw)
 
+    async def replace_json_sidecar(self, pdf_relpath: str, payload: Dict[str, Any]) -> str:
+        """D-042：OCR 完成後整份換掉抽取 sidecar（先寫暫存檔再換名，中途失敗不留半成品）。"""
+        sidecar_relpath = self.get_sidecar_relpath(pdf_relpath)
+        sidecar_abs = self.resolve_safe_path(sidecar_relpath)
+        serialized = json.dumps(payload, ensure_ascii=False)
+
+        def _write_atomic() -> None:
+            tmp = sidecar_abs.with_name(sidecar_abs.name + ".tmp")
+            self._write_text_sync(tmp, serialized)
+            os.replace(tmp, sidecar_abs)
+
+        await run_in_threadpool(_write_atomic)
+        return sidecar_relpath
+
+    async def delete_index_sidecar(self, pdf_relpath: str) -> None:
+        """D-042：文件文字改變（OCR）後刪除舊的檢索索引，下次問答時重建。"""
+        try:
+            await self.delete_file(self.get_index_relpath(pdf_relpath))
+        except PathTraversalError:
+            pass
+
+    async def write_index_sidecar(self, pdf_relpath: str, payload: Dict[str, Any]) -> str:
+        """D-041：寫入檢索索引（先寫暫存檔再換名，避免中途失敗留下半成品）。"""
+        index_relpath = self.get_index_relpath(pdf_relpath)
+        index_abs = self.resolve_safe_path(index_relpath)
+        serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+        def _write_atomic() -> None:
+            tmp = index_abs.with_name(index_abs.name + ".tmp")
+            self._write_text_sync(tmp, serialized)
+            os.replace(tmp, index_abs)
+
+        await run_in_threadpool(_write_atomic)
+        return index_relpath
+
+    async def read_index_sidecar(self, pdf_relpath: str) -> Optional[Dict[str, Any]]:
+        """D-041：讀取檢索索引；不存在或損毀時回傳 None（呼叫端會重建）。"""
+        index_abs = self.resolve_safe_path(self.get_index_relpath(pdf_relpath))
+        raw = await run_in_threadpool(self._read_text_sync, index_abs)
+        if raw is None:
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            logger.warning("檢索索引損毀，將重建: %s", index_abs.name)
+            return None
+
     async def delete_file(self, relpath: str) -> bool:
         """依相對路徑安全刪除單一檔案，遇 PermissionError 僅記 log 不失敗。"""
         try:
@@ -254,10 +309,11 @@ class StorageService:
         return await run_in_threadpool(self._delete_path_sync, abs_path)
 
     async def delete_attachment_files(self, pdf_relpath: str) -> None:
-        """刪除附件 PDF 與其對應的 sidecar JSON。"""
+        """刪除附件 PDF 與其對應的 sidecar JSON、檢索索引（D-041）。"""
         await self.delete_file(pdf_relpath)
         try:
             sidecar_relpath = self.get_sidecar_relpath(pdf_relpath)
             await self.delete_file(sidecar_relpath)
+            await self.delete_file(self.get_index_relpath(pdf_relpath))
         except PathTraversalError:
             pass

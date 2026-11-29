@@ -115,10 +115,12 @@ PDF_ACTIONS_REGISTRY: Dict[str, Dict[str, Any]] = {
     "qa": {
         "id": "qa",
         "label": "問答",
-        "description": "針對短文件內容回答指定問題（附來源頁碼）",
+        "description": "針對文件內容回答指定問題（附來源頁碼）；長文件只送出與問題相關的段落",
         "pattern": "direct",
         "chunk_overlap_tokens": 0,
         "doc_token_limit": QA_DOC_TOKEN_LIMIT,
+        # P3-02：超過 doc_token_limit 時改用本地 Embedding 檢索相關段落（仍為單次呼叫）
+        "retrieval_fallback": True,
         "front_token_limit": None,
         "params": [
             {
@@ -130,7 +132,7 @@ PDF_ACTIONS_REGISTRY: Dict[str, Dict[str, Any]] = {
             }
         ],
         "allow_optional_instruction": False,
-        "cost_note": "僅限短文件",
+        "cost_note": "單次呼叫；長文件只送出檢索到的段落",
         "prompt_spec": ACTION_PROMPT_SPECS["qa"],
     },
     "custom": {
@@ -175,6 +177,7 @@ def list_public_actions() -> List[Dict[str, Any]]:
                 "description": action["description"],
                 "pattern": action["pattern"],
                 "doc_token_limit": action["doc_token_limit"],
+                "retrieval_fallback": bool(action.get("retrieval_fallback", False)),
                 "params": [dict(p) for p in action["params"]],
                 "cost_note": action["cost_note"],
             }

@@ -7,6 +7,7 @@ PDF 附件管理、預估確認與快速功能目錄 API (P2-03, P2-06, P2-11, P
 - DELETE /api/attachments/{attachment_id}           刪除 DB 列與實檔／sidecar（204）
 - POST   /api/attachments/{attachment_id}/estimate  切塊與 Token／費用預估（不呼叫模型）
 - GET    /api/pdf-actions                           取得預設快速功能公開目錄（不含提示詞）
+（第三階段 OCR 端點在 api/ocr.py，D-042）
 """
 
 import datetime
@@ -30,17 +31,21 @@ from app.services.pdf import (
     PDFError,
     PDFTooManyPagesError,
     PDFUnreadableError,
+    analyze_extracted_pages,
     extract_pdf,
 )
+from app.core.config import settings
 from app.services.pdf_actions import (
     ActionNotFoundError,
     ActionParamInvalidError,
     list_public_actions,
 )
+from app.services.embedding import EmbeddingUnavailableError
 from app.services.pdf_chunker import (
     ActionDocTooLongError,
     build_pdf_estimate,
 )
+from app.services.pdf_index import RetrievalNoMatchError
 from app.services.quota import check_projected_quota
 from app.services.storage import (
     AttachmentTooLargeError,
@@ -62,6 +67,10 @@ class AttachmentAnalysisResponse(BaseModel):
     low_text_pages: int
     is_scanned_suspected: bool
     scan_note: Optional[str] = None
+    # D-042：OCR 相關（可 OCR 的頁數、已 OCR 頁數、使用的引擎）
+    ocr_candidate_pages: int = 0
+    ocr_done_pages: int = 0
+    ocr_engine: Optional[str] = None
 
 
 class AttachmentResponse(BaseModel):
@@ -103,6 +112,20 @@ def _raise_api_error(
     raise HTTPException(status_code=http_status, detail={"error": payload})
 
 
+def _sidecar_stats(sidecar: Any) -> Optional[Dict[str, Any]]:
+    """
+    D-042：取出 sidecar 統計。D-042 之前建立的 sidecar 沒有 OCR 欄位（ocr_candidate_pages 等），
+    依頁面資料重新計算一次（只在記憶體，不寫回），讓舊附件也能顯示 OCR 按鈕與新的提示文字。
+    """
+    if not isinstance(sidecar, dict):
+        return None
+    stats = sidecar.get("stats")
+    pages = sidecar.get("pages")
+    if isinstance(stats, dict) and "ocr_candidate_pages" not in stats and isinstance(pages, list):
+        stats = {**stats, **analyze_extracted_pages(pages, scan_avg_chars=int(settings.PDF_SCAN_AVG_CHARS))}
+    return stats
+
+
 def _to_analysis_response(stats: Optional[Dict[str, Any]]) -> Optional[AttachmentAnalysisResponse]:
     if not stats:
         return None
@@ -113,6 +136,9 @@ def _to_analysis_response(stats: Optional[Dict[str, Any]]) -> Optional[Attachmen
         low_text_pages=int(stats.get("low_text_pages", 0)),
         is_scanned_suspected=bool(stats.get("is_scanned_suspected", False)),
         scan_note=stats.get("scan_note"),
+        ocr_candidate_pages=int(stats.get("ocr_candidate_pages", 0) or 0),
+        ocr_done_pages=int(stats.get("ocr_done_pages", 0) or 0),
+        ocr_engine=(stats.get("ocr") or {}).get("engine"),
     )
 
 
@@ -206,7 +232,7 @@ async def upload_attachment(
             sidecar = await extract_pdf(existing_abs, sha256=existing.sha256)
             await storage.write_json_sidecar(existing.storage_relpath, sidecar)
         response.status_code = status.HTTP_200_OK
-        return _to_attachment_response(existing, sidecar.get("stats"), deduplicated=True)
+        return _to_attachment_response(existing, _sidecar_stats(sidecar), deduplicated=True)
 
     # 抽取文字與掃描檔偵測（若解析失敗須清理實檔）
     abs_pdf = storage.resolve_safe_path(pdf_relpath)
@@ -267,7 +293,7 @@ async def list_attachments(conv_id: int, db: AsyncSession = Depends(get_db)):
             sidecar = await storage.read_json_sidecar(att.storage_relpath)
         except Exception:
             sidecar = None
-        stats = sidecar.get("stats") if isinstance(sidecar, dict) else None
+        stats = _sidecar_stats(sidecar)
         items.append(_to_attachment_response(att, stats, deduplicated=False))
     return items
 
@@ -322,13 +348,13 @@ async def estimate_attachment(
     except Exception:
         _raise_api_error(422, "PDF_UNREADABLE", "無法讀取附件解析內容")
 
-    stats = sidecar.get("stats") or {}
+    stats = _sidecar_stats(sidecar) or {}
     if stats.get("is_scanned_suspected"):
         _raise_api_error(
             422,
             "PDF_SCANNED_SUSPECTED",
-            stats.get("scan_note") or "偵測為疑似掃描型 PDF，本系統不支援 OCR，無法執行模型處理",
-            details={"analysis": stats},
+            stats.get("scan_note") or "偵測為疑似掃描型 PDF，請先執行 OCR 文字辨識",
+            details={"analysis": stats, "ocr_available": int(stats.get("ocr_candidate_pages", 0) or 0) > 0},
         )
 
     try:
@@ -354,6 +380,25 @@ async def estimate_attachment(
             "ACTION_DOC_TOO_LONG",
             str(exc),
             details={"doc_tokens": exc.doc_tokens, "limit_tokens": exc.limit_tokens},
+        )
+    except EmbeddingUnavailableError as exc:
+        # P3-01：本地 Embedding 未就緒時只停用長文件問答，不呼叫模型（#26）
+        _raise_api_error(
+            422,
+            exc.code,
+            f"{exc.message}。{exc.hint}",
+            details={"reason": exc.reason, "hint": exc.hint},
+        )
+    except RetrievalNoMatchError as exc:
+        # P3-02 / AC-A2：找不到相關段落，不呼叫模型、不扣額度
+        _raise_api_error(
+            422,
+            exc.code,
+            exc.message,
+            details={
+                "best_score": round(exc.best_score, 4) if exc.best_score is not None else None,
+                "min_score": exc.min_score,
+            },
         )
 
     est = result["estimate"]

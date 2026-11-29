@@ -5,6 +5,8 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_STORAGE_DIR = Path(__file__).resolve().parents[3] / "storage"
+# D-041：本地 Embedding 模型存放位置（AI_platform/models/embedding，不進版控，#11、#26）
+DEFAULT_EMBEDDING_DIR = Path(__file__).resolve().parents[3] / "models" / "embedding"
 
 
 class Settings(BaseSettings):
@@ -51,11 +53,42 @@ class Settings(BaseSettings):
     DIRECT_CONFIRM_TOKEN_THRESHOLD: Optional[int] = None
     PDF_PARSE_TIMEOUT_SECONDS: int = 60
 
+    # 第三階段模組 A：長文件問答（本地 Embedding 檢索，D-039 / D-041）
+    # EMBEDDING_BACKEND：local = sentence-transformers 本機模型；fake = 測試用雜湊向量（#26）
+    EMBEDDING_BACKEND: str = "local"
+    EMBEDDING_MODEL: str = "intfloat/multilingual-e5-small"
+    EMBEDDING_DIR: str = str(DEFAULT_EMBEDDING_DIR)
+    RETRIEVAL_PASSAGE_TOKENS: int = 400
+    RETRIEVAL_PASSAGE_OVERLAP_TOKENS: int = 50
+    RETRIEVAL_TOP_K: int = 6
+    RETRIEVAL_MAX_TOKENS: int = 3000
+    # 餘弦相似度門檻（本地模型適用；低於門檻視為找不到相關段落，不呼叫模型）。實際值請 PO 實機調整
+    RETRIEVAL_MIN_SCORE: float = 0.75
+
+    # 第三階段模組 C：掃描檔 OCR（D-039 / D-042）
+    # TESSERACT_CMD 留空 = 自動尋找（PATH → C:\Program Files\Tesseract-OCR\tesseract.exe）
+    TESSERACT_CMD: str = ""
+    OCR_LANGS: str = "chi_tra+eng"
+    MAX_OCR_PAGES: int = 50
+    OCR_PAGE_TIMEOUT_SECONDS: int = 60
+    OCR_RENDER_DPI: int = 200
+    # 視覺模型 OCR：頁面轉圖解析度與每頁預估 Token（本機估算，實際以供應商回應為準）
+    OCR_VISION_DPI: int = 150
+    OCR_VISION_INPUT_TOKENS_PER_PAGE: int = 1800
+    OCR_VISION_OUTPUT_TOKENS_PER_PAGE: int = 1500
+
     @field_validator("STORAGE_DIR", mode="before")
     @classmethod
     def _default_storage_dir(cls, v):
         if v is None or str(v).strip() == "":
             return str(DEFAULT_STORAGE_DIR)
+        return str(v)
+
+    @field_validator("EMBEDDING_DIR", mode="before")
+    @classmethod
+    def _default_embedding_dir(cls, v):
+        if v is None or str(v).strip() == "":
+            return str(DEFAULT_EMBEDDING_DIR)
         return str(v)
 
     @field_validator("DIRECT_CONFIRM_TOKEN_THRESHOLD", mode="before")
@@ -68,6 +101,10 @@ class Settings(BaseSettings):
     @property
     def storage_path(self) -> Path:
         return Path(self.STORAGE_DIR).resolve()
+
+    @property
+    def embedding_path(self) -> Path:
+        return Path(self.EMBEDDING_DIR).resolve()
 
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env", "../../.env"),

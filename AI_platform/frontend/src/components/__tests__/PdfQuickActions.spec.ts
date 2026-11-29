@@ -303,4 +303,58 @@ describe('PdfQuickActions.vue', () => {
     await summaryBtn.trigger('click');
     expect(wrapper.emitted('select-action')).toHaveLength(1);
   });
+
+  it('P3-02：qa 帶 retrieval_fallback 時長文件仍可提問，並說明只送出相關段落', async () => {
+    const actions = MOCK_ACTIONS.map((a) =>
+      a.id === 'qa' ? { ...a, retrieval_fallback: true, cost_note: '單次呼叫；長文件只送出檢索到的段落' } : a
+    );
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ actions }), { status: 200 })
+    );
+
+    const longAttachment = createAttachment({
+      id: 11,
+      original_filename: '長報告.pdf',
+      analysis: {
+        page_count: 60,
+        char_count: 55000,
+        avg_chars_per_page: 916.7,
+        low_text_pages: 0,
+        is_scanned_suspected: false,
+        scan_note: null,
+      },
+    });
+
+    const wrapper = mount(PdfQuickActions, {
+      props: { attachment: longAttachment, documentTokens: 48200 },
+    });
+    await flushPromises();
+
+    const qaBtn = wrapper.find('[data-testid="action-btn-qa"]');
+    const qaInput = wrapper.find('[data-testid="param-input-qa-question"]');
+    expect((qaBtn.element as HTMLButtonElement).disabled).toBe(false);
+    expect((qaInput.element as HTMLInputElement).disabled).toBe(false);
+    expect(wrapper.find('[data-testid="action-disabled-reason-qa"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="action-retrieval-badge-qa"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="action-retrieval-note-qa"]').text()).toContain('最相關的段落');
+
+    await qaInput.setValue('第 12 頁的預算是多少？');
+    await wrapper.find('[data-testid="submit-param-qa"]').trigger('click');
+    const emitted = wrapper.emitted('select-action');
+    expect(emitted).toHaveLength(1);
+    expect(emitted![0][0]).toMatchObject({ params: { question: '第 12 頁的預算是多少？' } });
+  });
+
+  it('P3-02：短文件問答不顯示段落檢索說明', async () => {
+    const actions = MOCK_ACTIONS.map((a) => (a.id === 'qa' ? { ...a, retrieval_fallback: true } : a));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ actions }), { status: 200 })
+    );
+    const wrapper = mount(PdfQuickActions, {
+      props: { attachment: createAttachment({ id: 12 }), documentTokens: 1200 },
+    });
+    await flushPromises();
+    expect((wrapper.find('[data-testid="action-btn-qa"]').element as HTMLButtonElement).disabled).toBe(false);
+    expect(wrapper.find('[data-testid="action-retrieval-note-qa"]').exists()).toBe(false);
+  });
 });

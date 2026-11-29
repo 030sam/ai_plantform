@@ -27,6 +27,9 @@ dist/
 
 # Storage & User Data
 storage/
+# Phase 3: local embedding / OCR model files (downloaded on this machine, #26)
+# Anchored with a leading slash so backend/app/models/ (code) is NOT ignored
+/models/
 logs/
 *.log
 

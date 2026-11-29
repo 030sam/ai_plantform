@@ -4,7 +4,7 @@ Windows Launcher 主控流程 (scripts/launcher.py)
 - 單一視窗彙整所有輸出，標記 [BE] 與 [FE]
 - 同步輸出至 logs/start-YYYYMMDD-HHMMSS.log
 - 乾淨的程序樹終止，失敗不閃退
-- 支援參數：--mock, --check, --no-browser, --reset-deps
+- 支援參數：--mock, --check, --no-browser, --reset-deps, --download-embedding-model
 """
 import sys
 import os
@@ -158,11 +158,25 @@ def main():
     parser.add_argument("--check", action="store_true", help="僅執行環境、設定與資料庫檢查，不安裝或啟動服務")
     parser.add_argument("--no-browser", action="store_true", help="服務啟動後不自動開啟瀏覽器")
     parser.add_argument("--reset-deps", action="store_true", help="忽略快取雜湊，強制重新安裝依賴")
+    parser.add_argument(
+        "--download-embedding-model",
+        action="store_true",
+        help="下載本地 Embedding 模型（長文件問答用，只需執行一次；之後離線使用）",
+    )
     args = parser.parse_args()
 
     timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     log_file = LOGS_DIR / f"start-{timestamp}.log"
     sys.stdout = Logger(log_file)
+
+    # D-041：只下載 Embedding 模型，不啟動服務（#20：在同一視窗顯示呼叫的檔案與指令）
+    if args.download_embedding_model:
+        print("=" * 62)
+        print("  下載本地 Embedding 模型（長文件問答）")
+        print("=" * 62)
+        dl_python = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
+        print(f">> 指令：{dl_python} scripts\\download_embedding_model.py")
+        return subprocess.call([dl_python, "scripts\\download_embedding_model.py"])
 
     if args.live:
         mode_label = "真實數據模式 (Live Mode)"
@@ -207,6 +221,14 @@ def main():
     # 步驟 3: 資料庫連線檢查
     print("\n[步驟 3] 資料庫連線檢查")
     ret_db = subprocess.call([sys.executable, "scripts\\check_db.py"])
+
+    # 步驟 3.1：本地 Embedding 模型檢查（D-041，未就緒只提示，不中止啟動）
+    print("\n[步驟 3.1] 本地 Embedding 模型檢查 (scripts\\check_embedding.py)")
+    subprocess.call([sys.executable, "scripts\\check_embedding.py"])
+
+    # 步驟 3.2：Tesseract OCR 檢查（D-042，未安裝只提示，不中止啟動）
+    print("\n[步驟 3.2] Tesseract OCR 檢查 (scripts\\check_tesseract.py)")
+    subprocess.call([sys.executable, "scripts\\check_tesseract.py"])
     # 若在 check 模式下，即便資料庫未就緒也輸出引導並完成檢查
     if args.check:
         print("\n" + "=" * 62)

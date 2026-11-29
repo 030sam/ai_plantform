@@ -31,6 +31,7 @@ from app.services.pdf_prompts import (
     build_direct_messages,
     build_map_messages,
     build_reduce_messages,
+    build_retrieval_qa_messages,
 )
 from app.services.rate_limiter import RateLimiterService
 from app.services.usage import UsageService
@@ -409,15 +410,24 @@ class MapReduceEngine:
                 "data": {"phase": "direct", "index": 1, "total": 1, "status": "start", "pages": pages_str},
             }
 
-            messages = build_direct_messages(
-                action_id=action_id,
-                document_text=first_chunk["text"],
-                source=source_filename,
-                page_start=p_start,
-                page_end=p_end,
-                params=params,
-                max_output_tokens=REDUCE_OUTPUT_MAX_TOKENS,
-            )
+            if first_chunk.get("retrieved_passages"):
+                # P3-02：長文件問答只送出檢索段落，包在 <retrieved_passages>（#25）
+                messages = build_retrieval_qa_messages(
+                    passages=first_chunk["retrieved_passages"],
+                    source=source_filename,
+                    params=params,
+                    index_total=first_chunk.get("index_passages"),
+                )
+            else:
+                messages = build_direct_messages(
+                    action_id=action_id,
+                    document_text=first_chunk["text"],
+                    source=source_filename,
+                    page_start=p_start,
+                    page_end=p_end,
+                    params=params,
+                    max_output_tokens=REDUCE_OUTPUT_MAX_TOKENS,
+                )
 
             call_status = "completed"
             call_gen = self._stream_single_call(

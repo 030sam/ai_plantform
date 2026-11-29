@@ -1,7 +1,7 @@
 # PROJECT-STATUS — 專案總進度總覽（活文件）
 
 > **更新日期**：2026-11-29  
-> **最新測試（2026-11-29，PO 執行）**：後端全量 **148 passed**；前端全量 **17 files / 91 tests passed**、`vue-tsc` 通過（含 `D-036`、`D-037`，**尚未提交**）。2026-11-29 稍早 PO 完成真實模式手動驗證，`D-031 ~ D-035` 已提交、推送。  
+> **最新測試（2026-11-29，PO 執行）**：後端全量 **148 passed**；前端全量 **17 files / 91 tests passed**、`vue-tsc` 通過（含 `D-036`、`D-037`，已由 PO 提交 `b767968`）。2026-11-29 稍早 PO 完成真實模式手動驗證，`D-031 ~ D-035` 已提交、推送。  
 > **最新提交基準**：`D-031 ~ D-035` 已於 2026-11-29 由 PO 提交並推送（前一基準：`940d1ff`＋`D-030`）。`D-031`（`P-15 ~ P-25`）自動化測試與真實模式驗證通過；`D-032`（LiteLLM 升級至 `1.109.3`）全量測試與真實模式驗證通過；`D-033`（Q18／Q20／Q22 決定）僅文件；`D-034`（模型上限校正、LiteLLM 離線模式標示、長上下文階梯價與同意確認、Alembic `0004`）全量測試與真實模式驗證通過；`D-035`（PDF 上傳入口整理）前端測試通過  
 > **目前定位**：**Phase 1（MVP＋缺口修正）、Phase 2（PDF 分析與快速功能＋體驗強化）與 HANDOFF 健檢修復（`P-01 ~ P-10`）已全部完成並通過 Mock 全量測試；尚未進入 Phase 3。**
 
@@ -16,7 +16,8 @@
 | **Phase 1 延後項目** | `P1-31` | LiteLLM 版本升級 | `[x]` **已完成** | 2026-11-28 升級至 `litellm==1.109.3`，`llm_patches.py` 改為相容性檢查（`D-032`，取代 `D-017`）；PO 已安裝並通過全量測試（最新：後端 **124 passed、無警告**，2026-11-28）；**2026-11-29 真實模式驗證通過**（LIVE 模式、離線標示、Gemini 串流回覆正常），已提交 |
 | **Phase 2 (PDF)** | `M4` ~ `M8` | `P2-00 ~ P2-19` | `[x]` **已完成** | 上傳驗證、抽取／掃描偵測、CJK 切塊預估、Map-Reduce / `map_only` / `direct` SSE、7 項快速功能、Q31-A 歷史載入修復（`acceptance-phase-2.md`） |
 | **Phase 2 體驗強化** | `D-028`（2026-11-28） | 自建端點同步、多對話併發隔離、輸入框直傳直生成 | `[x]` **已完成** | 見下方 §2 與 `docs/DECISIONS.md` `D-028` |
-| **Phase 3 / 範圍外** | 未排程 | OCR、BM25/Embedding、圖片/Gallery 等 | `[ ]` **未開始（依 #13 不提前做）** | 見下方 §5 |
+| **Phase 3 第一批** | `M9` ~ `M13` | `P3-00 ~ P3-14`：長文件問答（本地 Embedding）、完整用量儀表板、OCR | `[~]` **P3-00 完成；P3-06 ~ P3-08 完整儀表板完成、PO 測試通過（D-040）；P3-01 ~ P3-05 長文件問答完成、PO 測試通過（D-041）；P3-09 ~ P3-13 掃描檔 OCR 完成、PO 測試通過（D-042）；剩 P3-14 第一批驗收**（2026-11-29 PO 核准範圍與技術選擇，D-038、D-039：本地 Embedding、Tesseract＋視覺模型 OCR） | `docs/14-phase3-tasks.md`、`docs/15-phase3-open-questions.md` |
+| **Phase 3 第二批 / 範圍外** | 未核准 | 圖片輸入、圖片生成/Gallery、網頁搜尋、情境式快捷欄等 | `[ ]` **未核准（依 #13 不做）** | 見下方 §5 |
 
 ---
 
@@ -29,6 +30,7 @@
 | 2026-11-28 | `91a6535` | 修復多對話併發串流錯亂：點擊「新增對話」立即切回空白新對話；每個對話維護獨立 SSE 串流 session 與中止／訊息寫入目標，背景對話完成時正確回填原對話而不覆蓋當前畫面 | `ChatMultiConvStream.spec.ts` (2 passed) |
 | 2026-11-28 | `9643299` | 升級輸入框 PDF 上傳與生成體驗：輸入列直接點「上傳 PDF」與全對話區拖放遮罩、內聯進度列與掛載藥丸；單次呼叫（`direct`）送出免二次確認直通 SSE（留空自動摘要），多區塊（`map_reduce`）仍強制打開確認卡（#23），掃描檔禁用送出 | `ChatQuickUploadGenerate.spec.ts` (4 passed) |
 | 2026-11-28 | `D-030` | 完成 `HANDOFF.md` §6 `P-01 ~ P-10` 全面修復：聊天斷線 `aclose()`＋`CancelledError/GeneratorExit`＋上游卡住監看、`status="streaming"` 佔位與啟動清理、Alembic `0003` 模型欄位放寬為 255、金鑰 `base_url` 禁覆蓋防呆、`lazy="noload"`、聊天預估額度檢查、`PRICE_UNKNOWN` 導向按鈕與 `phase2/` 歸檔清理 | `test_handoff_fixes.py` (7 passed)、`ChatQuotaError.spec.ts` (3 passed) |
+| 2026-11-29 | `D-042` | 第三階段模組 C 掃描檔 OCR（P3-09 ~ P3-13）：本機 Tesseract（預設）與視覺模型（可選，先預估確認、每頁一次呼叫）；啟動器步驟 3.2 檢查 Tesseract；掃描提示卡內執行 OCR、逐頁進度與中止；結果寫回抽取 sidecar 並標示「含 OCR 文字」 | ✅ **PO 執行全部通過**（2026-11-29）：`test_pdf_ocr.py`、後端全量、前端全量（含 `PdfOcrPanel.spec.ts`）、`vue-tsc` |
 | 2026-11-29 | `D-037` | P-12 拆分 `ChatView.vue`（82 KB → 71 KB，畫面與行為不變）：分 3 次抽出 `useStreamSessions`、`useConvBanners`、`usePdfComposerUpload`、`useConversations` 四個 composable，各附單元測試 | ✅ **PO 執行全部通過**（2026-11-29）：前端全量 **17 files / 91 tests passed**、`vue-tsc` 通過 |
 | 2026-11-29 | `D-036` | P-13 模型註冊表移到 `AI_platform/config/model_registry.json`（啟動時驗證，格式錯誤即報錯）；註冊表查無的雲端模型改讀 LiteLLM 內附上限；自架端點不再固定送 `max_tokens=8192` | ✅ **PO 執行全部通過**（2026-11-29）：後端全量 **148 passed** |
 | 2026-11-28 | `D-035` | PDF 上傳入口整理：面板上傳區的拖放事件不再冒泡到聊天區（修正同一檔案被面板與聊天室各上傳一次）；依 PO 決定移除輸入列「上傳 PDF」按鈕，入口統一為「PDF 功能」按鈕＋拖放；面板開啟時拖放一律交給面板上傳 | ✅ **PO 執行全部通過**（2026-11-28）：前端全量 **14 Test Files / 65 Tests passed**（含拖放與面板路由新增測試） |

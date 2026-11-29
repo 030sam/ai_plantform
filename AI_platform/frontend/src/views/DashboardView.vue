@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import UsageAnalytics from '../components/dashboard/UsageAnalytics.vue';
 
 interface ReferenceMeta {
   last_reviewed: string | null;
@@ -97,6 +98,8 @@ const selectedKeyFilter = ref<string>('current');
 const includeDeletedKeys = ref(false);
 const selectedFilterModel = ref<string>('all');
 let pollTimer: any = null;
+// P3-07：分頁切換（限流監控／用量分析）
+const activeTab = ref<'limits' | 'usage'>('limits');
 
 async function fetchDashboard() {
   try {
@@ -218,7 +221,10 @@ function formatErrorTime(isoStr?: string): string {
 
 onMounted(() => {
   fetchDashboard();
-  pollTimer = setInterval(fetchDashboard, 5000); // 5 秒自動輪詢
+  // 5 秒自動輪詢（只在限流分頁輪詢）
+  pollTimer = setInterval(() => {
+    if (activeTab.value === 'limits') fetchDashboard();
+  }, 5000);
 });
 
 onUnmounted(() => {
@@ -242,6 +248,33 @@ function getSourceLabel(w: LimitWindow): string {
 
 <template>
   <div class="dashboard-page">
+    <!-- P3-07：分頁切換 -->
+    <nav class="dash-tabs" role="tablist" aria-label="儀表板分頁">
+      <button
+        id="dash-tab-limits"
+        type="button"
+        role="tab"
+        :aria-selected="activeTab === 'limits'"
+        :class="['dash-tab', { active: activeTab === 'limits' }]"
+        @click="activeTab = 'limits'"
+      >
+        限流監控
+      </button>
+      <button
+        id="dash-tab-usage"
+        type="button"
+        role="tab"
+        :aria-selected="activeTab === 'usage'"
+        :class="['dash-tab', { active: activeTab === 'usage' }]"
+        @click="activeTab = 'usage'"
+      >
+        用量分析
+      </button>
+    </nav>
+
+    <UsageAnalytics v-if="activeTab === 'usage'" />
+
+    <template v-else>
     <!-- 過期偵測提示橫幅 (D-013, T-19, F-12) -->
     <div v-if="referenceMeta?.stale" class="stale-banner" role="alert">
       <span class="stale-icon">⚠️</span>
@@ -586,6 +619,7 @@ function getSourceLabel(w: LimitWindow): string {
         </div>
       </div>
     </div>
+    </template>
   </div>
 </template>
 
@@ -594,6 +628,31 @@ function getSourceLabel(w: LimitWindow): string {
   padding: 32px 40px;
   max-width: 1320px;
   margin: 0 auto;
+}
+
+.dash-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--t-border, rgba(255, 255, 255, 0.08));
+}
+
+.dash-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--t-text-muted, #94a3b8);
+  padding: 8px 16px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  margin-bottom: -1px;
+}
+
+.dash-tab.active {
+  color: var(--t-primary-text, #60a5fa);
+  border-bottom-color: var(--t-primary, #3b82f6);
 }
 
 .stale-banner {

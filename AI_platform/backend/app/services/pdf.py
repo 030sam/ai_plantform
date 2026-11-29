@@ -7,7 +7,7 @@ PDF 文字抽取與掃描檔偵測服務 (P2-04, P2-05)
   (127.0.0.1)，不對外散布或作為網路服務提供第三方使用。
 - 全部抽取流程於 `run_in_threadpool` 執行，並設解析逾時上限，避免阻塞事件迴圈（規範 #3）。
 - 硬性規範 #21：抽取全文絕不得寫入 log 或錯誤訊息；log 僅可記錄頁數、字數與 sha256 前 8 碼。
-- 依 Q15：不做 OCR。
+- 依 Q15：本模組只抽取文字層；第三階段 OCR（D-042）在 services/ocr.py，只處理「低字數且含影像」的頁面。
 """
 
 import asyncio
@@ -122,6 +122,15 @@ def _release_if_not_started(call_state: Dict[str, bool]) -> None:
         _release_parse_slot()
 
 
+def is_ocr_candidate(page: Dict[str, Any], scan_avg_chars: int) -> bool:
+    """D-042：可做 OCR 的頁面＝字數低於門檻、含影像、且尚未做過 OCR。"""
+    return (
+        int(page.get("char_count", 0)) < int(scan_avg_chars)
+        and bool(page.get("has_images"))
+        and page.get("source") != "ocr"
+    )
+
+
 def analyze_extracted_pages(pages: List[Dict[str, Any]], scan_avg_chars: int) -> Dict[str, Any]:
     """
     依每頁字數與影像資訊計算掃描檔偵測指標 (P2-05, Q15, 設計文件 §3)：
@@ -136,10 +145,15 @@ def analyze_extracted_pages(pages: List[Dict[str, Any]], scan_avg_chars: int) ->
         1 for p in pages if int(p.get("char_count", 0)) < 10 and bool(p.get("has_images"))
     )
 
+    ocr_candidate_pages = sum(1 for p in pages if is_ocr_candidate(p, scan_avg_chars))
+    ocr_done_pages = sum(1 for p in pages if p.get("source") == "ocr")
+
     is_scanned = page_count > 0 and (avg_chars < float(scan_avg_chars))
     scan_note: Optional[str] = None
-    if is_scanned:
-        scan_note = f"{low_text_pages}／{page_count} 頁幾乎沒有文字，可能是掃描檔；本系統不支援 OCR"
+    if is_scanned and ocr_done_pages > 0:
+        scan_note = f"已對 {ocr_done_pages} 頁執行 OCR，但文字仍然過少（{low_text_pages}／{page_count} 頁幾乎沒有文字），無法送出模型處理"
+    elif is_scanned:
+        scan_note = f"{low_text_pages}／{page_count} 頁幾乎沒有文字，可能是掃描檔；可先執行 OCR 文字辨識"
     elif page_count > 0 and (low_text_pages / page_count) > 0.5:
         scan_note = f"{low_text_pages}／{page_count} 頁幾乎沒有文字（可能含投影片或圖表），部分頁面可能缺少可抽取文字"
 
@@ -151,6 +165,9 @@ def analyze_extracted_pages(pages: List[Dict[str, Any]], scan_avg_chars: int) ->
         "low_text_image_pages": low_text_image_pages,
         "is_scanned_suspected": is_scanned,
         "scan_note": scan_note,
+        # D-042：可做 OCR 的頁數與已 OCR 頁數
+        "ocr_candidate_pages": ocr_candidate_pages,
+        "ocr_done_pages": ocr_done_pages,
     }
 
 

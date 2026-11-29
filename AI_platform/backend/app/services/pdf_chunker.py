@@ -9,6 +9,8 @@ PDF Token 預估（CJK 感知）、智慧切塊與預估確認摘要服務 (P2-0
   - 使用啟發式時，input_high 乘以 1.2 緩衝係數
 - 切塊優先於頁界／段落界切分，記錄 page_start / page_end；map_only（翻譯）重疊強制為 0
 - estimate_digest 為無狀態 SHA-256，納入 attachment sha256、api_key_id、model、action_id、params、切塊參數與預估總量
+- P3-02：問答（qa）文件超過 doc_token_limit 時改為本地 Embedding 檢索相關段落，
+  只把檢索段落當成 direct 單次呼叫的輸入；檢索簽章納入 estimate_digest（#23）
 """
 
 import hashlib
@@ -336,8 +338,9 @@ def compute_estimate_digest(
     input_high: int,
     output_low: int,
     output_high: int,
+    extra: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """產生無狀態 SHA-256 estimate_digest（含 action_id 與 params）。"""
+    """產生無狀態 SHA-256 estimate_digest（含 action_id 與 params；extra 為 None 時與第二階段相同）。"""
     payload = {
         "v": ESTIMATE_DIGEST_VERSION,
         "sha256": attachment_sha256,
@@ -354,6 +357,8 @@ def compute_estimate_digest(
         "output_low": int(output_low),
         "output_high": int(output_high),
     }
+    if extra is not None:
+        payload["extra"] = extra
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
     return f"sha256:{digest}"
@@ -392,8 +397,19 @@ async def build_pdf_estimate(
     )
 
     doc_limit = action.get("doc_token_limit")
+    retrieval_info: Optional[Dict[str, Any]] = None
     if doc_limit is not None and doc_tokens > int(doc_limit):
-        raise ActionDocTooLongError(action_id=action_id, doc_tokens=doc_tokens, limit_tokens=int(doc_limit))
+        if not action.get("retrieval_fallback"):
+            raise ActionDocTooLongError(action_id=action_id, doc_tokens=doc_tokens, limit_tokens=int(doc_limit))
+        # P3-02：長文件問答改用本地檢索（建索引與檢索皆不呼叫 LLM；找不到相關段落時拋出 RetrievalNoMatchError）
+        from app.services.pdf_index import render_passages_for_estimate, retrieve  # 延遲 import 避免循環
+
+        retrieval_info = await retrieve(
+            attachment.storage_relpath,
+            attachment.sha256 or "",
+            pages,
+            str(normalized_params.get("question") or ""),
+        )
 
     req_target = int(chunk_target_tokens) if chunk_target_tokens is not None else DEFAULT_CHUNK_TARGET_TOKENS
     req_target = max(req_target, 50)
@@ -411,7 +427,15 @@ async def build_pdf_estimate(
     if pattern == "direct":
         strategy = "direct"
         front_limit = action.get("front_token_limit")
-        if front_limit is not None:
+        if retrieval_info is not None:
+            found = retrieval_info["passages"]
+            effective_text = render_passages_for_estimate(found)
+            p_start = min(p.page_start for p in found)
+            p_end = max(p.page_end for p in found)
+            eff_doc_tokens, _ = count_text_tokens(
+                effective_text, model_name=model, base_url=effective_base_url, llm_service=llm_svc
+            )
+        elif front_limit is not None:
             effective_text, p_start, p_end = extract_front_text(
                 pages, model_name=model, max_tokens=int(front_limit), base_url=effective_base_url
             )
@@ -424,16 +448,18 @@ async def build_pdf_estimate(
             p_end = int(pages[-1]["n"]) if pages else 1
             eff_doc_tokens = doc_tokens
 
-        chunks = [
-            {
-                "index": 1,
-                "page_start": p_start,
-                "page_end": p_end,
-                "core_text": effective_text,
-                "text": effective_text,
-                "tokens": eff_doc_tokens,
-            }
-        ]
+        direct_chunk: Dict[str, Any] = {
+            "index": 1,
+            "page_start": p_start,
+            "page_end": p_end,
+            "core_text": effective_text,
+            "text": effective_text,
+            "tokens": eff_doc_tokens,
+        }
+        if retrieval_info is not None:
+            direct_chunk["retrieved_passages"] = list(retrieval_info["passages"])
+            direct_chunk["index_passages"] = int(retrieval_info["index_passages"])
+        chunks = [direct_chunk]
         chunk_count = 1
         calls = {"map": 0, "reduce": 0, "total": 1}
         input_low = eff_doc_tokens + PROMPT_OVERHEAD_TOKENS
@@ -650,6 +676,7 @@ async def build_pdf_estimate(
         input_high=input_high,
         output_low=output_low,
         output_high=output_high,
+        extra={"retrieval": retrieval_info["signature"]} if retrieval_info is not None else None,
     )
 
     estimate_payload = {
@@ -671,6 +698,16 @@ async def build_pdf_estimate(
         "warnings": warnings,
         "estimate_digest": digest,
     }
+    if retrieval_info is not None:
+        # 只放頁碼、分數與 Token 數，不含段落原文（#22）
+        estimate_payload["retrieval"] = {
+            "used": True,
+            "passage_count": len(retrieval_info["passages"]),
+            "passages": [p.public() for p in retrieval_info["passages"]],
+            "embedding_model": retrieval_info["model"],
+            "index_passages": int(retrieval_info["index_passages"]),
+            "doc_token_limit": int(doc_limit) if doc_limit is not None else None,
+        }
 
     return {
         "estimate": estimate_payload,

@@ -15,7 +15,9 @@ from app.api.models import router as models_router
 from app.api.pricing import router as pricing_router
 from app.api.attachments import router as attachments_router
 from app.api.pdf_run import router as pdf_run_router
+from app.api.ocr import router as ocr_router
 from app.services.llm import litellm_offline_status
+from app.services.embedding import embedding_status
 
 logger = logging.getLogger("app.main")
 
@@ -78,6 +80,7 @@ app.include_router(models_router)
 app.include_router(pricing_router)
 app.include_router(attachments_router)
 app.include_router(pdf_run_router)
+app.include_router(ocr_router)
 
 
 @app.get("/api/health", tags=["Health"])
@@ -93,6 +96,8 @@ async def health_check():
         "bind_host": settings.HOST,
         # D-034：LiteLLM 離線模式狀態（介面頂端顯示「離線模式」標示）
         "litellm": litellm_offline_status(),
+        # P3-01：本地 Embedding 就緒狀態（不載入模型，只檢查套件與模型檔）
+        "embedding": embedding_status(),
     }
 
 

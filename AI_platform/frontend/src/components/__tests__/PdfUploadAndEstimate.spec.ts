@@ -47,7 +47,7 @@ function createScannedAttachment(): AttachmentItem {
       avg_chars_per_page: 10.0,
       low_text_pages: 38,
       is_scanned_suspected: true,
-      scan_note: '38／42 頁幾乎沒有文字，可能是掃描檔；本系統不支援 OCR',
+      scan_note: '38／42 頁幾乎沒有文字，可能是掃描檔；可先執行 OCR 文字辨識',
     },
   });
 }
@@ -161,6 +161,12 @@ describe('attachments.ts API Client 與錯誤碼對應', () => {
       ['QUOTA_HARD_LIMIT', '硬上限'],
       ['PRICE_UNKNOWN', '單價'],
     ];
+
+    // P3-02：檢索相關錯誤直接顯示後端文字（後端訊息已是給使用者看的說明）
+    expect(getFriendlyErrorMessage('RETRIEVAL_NO_MATCH', '文件中找不到與問題相關的段落')).toBe(
+      '文件中找不到與問題相關的段落'
+    );
+    expect(getFriendlyErrorMessage('EMBEDDING_NOT_READY', '尚未下載 Embedding 模型')).toBe('尚未下載 Embedding 模型');
 
     for (const [code, keyword] of cases) {
       const msg = getFriendlyErrorMessage(code);
@@ -363,7 +369,8 @@ describe('PdfUploadZone.vue', () => {
     const scannedBox = wrapper.find('[data-testid="scanned-warning-box"]');
     expect(scannedBox.exists()).toBe(true);
     expect(scannedBox.text()).toContain('38／42 頁幾乎沒有文字');
-    expect(scannedBox.text()).toContain('不支援 OCR');
+    expect(scannedBox.text()).toContain('可先執行 OCR 文字辨識');
+    expect(scannedBox.text()).not.toContain('不支援 OCR');
   });
 
   it('拖放到上傳區只由本元件上傳一次，事件不冒泡到外層聊天區（避免重複上傳）', async () => {
@@ -542,5 +549,56 @@ describe('PdfEstimateCard.vue', () => {
     // 缺欄必須明確渲染「未提供」
     const notProvidedMatches = text.match(/未提供/g) || [];
     expect(notProvidedMatches.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('P3-02：長文件問答顯示「將送出 N 段（第 x、y 頁）」，不顯示段落原文', () => {
+    const wrapper = mount(PdfEstimateCard, {
+      props: {
+        attachment: createNormalAttachment(),
+        estimate: createEstimate({
+          action_id: 'qa',
+          strategy: 'direct',
+          chunk_count: 1,
+          calls: { map: 0, reduce: 0, total: 1 },
+          warnings: [],
+          retrieval: {
+            used: true,
+            passage_count: 3,
+            passages: [
+              { page_start: 12, page_end: 12, score: 0.88, tokens: 410 },
+              { page_start: 12, page_end: 12, score: 0.81, tokens: 400 },
+              { page_start: 30, page_end: 31, score: 0.79, tokens: 420 },
+            ],
+            embedding_model: 'intfloat/multilingual-e5-small',
+            index_passages: 140,
+          },
+        }),
+        actionLabel: '問答',
+        billingMode: 'free',
+        keyAlias: 'Gemini 個人',
+        modelName: 'gemini-3.5-flash-lite',
+      },
+    });
+
+    const notice = wrapper.find('[data-testid="estimate-retrieval-notice"]');
+    expect(notice.exists()).toBe(true);
+    expect(notice.text()).toContain('將送出 3 段（第 12、30-31 頁）');
+    expect(notice.text()).toContain('140 段');
+    expect(notice.text()).toContain('intfloat/multilingual-e5-small');
+    expect(wrapper.text()).toContain('只送出檢索到的 3 段');
+  });
+
+  it('P3-02：一般預估沒有 retrieval 欄位時不顯示檢索說明', () => {
+    const wrapper = mount(PdfEstimateCard, {
+      props: {
+        attachment: createNormalAttachment(),
+        estimate: createEstimate(),
+        actionLabel: '摘要',
+        billingMode: 'free',
+        keyAlias: 'Gemini 個人',
+        modelName: 'gemini-3.5-flash-lite',
+      },
+    });
+    expect(wrapper.find('[data-testid="estimate-retrieval-notice"]').exists()).toBe(false);
   });
 });

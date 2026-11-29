@@ -34,6 +34,7 @@ import {
 } from '../api/sse';
 import {
   estimateAttachment,
+  fetchPdfActions,
   parseApiErrorResponse,
   AttachmentApiError,
   type AttachmentItem,
@@ -375,6 +376,8 @@ function getRequestKeyContext() {
 
 async function togglePdfPanel() {
   if (isStreaming.value) return;
+  // D-042：OCR 進行中不收合工作區（收合會中止 OCR）
+  if (showPdfPanel.value && isPdfOcrRunning.value) return;
   if (!showPdfPanel.value && !activeConvId.value) {
     await createNewConversation();
   }
@@ -402,6 +405,45 @@ function onPdfSelected(att: AttachmentItem | null) {
     selectedAttachment.value = att;
     composerAttachment.value = att;
     resetPdfFlowState(false);
+  }
+}
+
+// D-042：OCR 完成（或視覺模型保存部分頁面）後，以最新分析結果取代目前附件並重設預估
+const isPdfOcrRunning = ref(false);
+const ocrKeyContext = computed(() => getRequestKeyContext());
+
+function onPdfOcrRunning(running: boolean) {
+  isPdfOcrRunning.value = running;
+}
+
+function onPdfOcrUpdated(att: AttachmentItem) {
+  pdfAttachments.value = pdfAttachments.value.map(a => (a.id === att.id ? att : a));
+  if (selectedAttachment.value?.id === att.id) {
+    selectedAttachment.value = att;
+    resetPdfFlowState(false);
+  }
+  if (composerAttachment.value?.id === att.id) {
+    composerAttachment.value = att;
+  }
+  void autoEstimateSummaryAfterOcr(att);
+}
+
+// P3-12：OCR 完成、文件已可處理時，自動計算「摘要」的預估卡（只預估，不呼叫模型；仍需使用者按確認）
+async function autoEstimateSummaryAfterOcr(att: AttachmentItem) {
+  if (!att.analysis || att.analysis.is_scanned_suspected) return;
+  const { effectiveApiKeyId, trimmedCustomBaseUrl } = getRequestKeyContext();
+  if (!effectiveApiKeyId && !trimmedCustomBaseUrl) return;
+  try {
+    const actions = await fetchPdfActions();
+    const summary = actions.find(a => a.id === 'summary');
+    if (!summary || selectedAttachment.value?.id !== att.id || selectedAction.value) return;
+    const params: Record<string, string> = {};
+    for (const p of summary.params || []) {
+      params[p.name] = p.default ?? p.options?.[0] ?? '';
+    }
+    await onSelectPdfAction({ action: summary, params });
+  } catch {
+    // 取不到功能清單時不影響 OCR 結果，使用者仍可手動點選快速功能
   }
 }
 
@@ -476,7 +518,10 @@ async function runEstimate(action: PdfActionItem, params: Record<string, string>
           qa: { disabledReason: '文件過長，目前只支援短文件問答' },
         };
         quickActionsError.value = err.friendlyMessage;
-      } else if (err.code === 'ACTION_PARAM_INVALID' || err.code === 'ACTION_DOC_TOO_LONG') {
+      } else if (
+        ['ACTION_PARAM_INVALID', 'ACTION_DOC_TOO_LONG', 'RETRIEVAL_NO_MATCH', 'EMBEDDING_NOT_READY'].includes(err.code)
+      ) {
+        // P3-02：長文件問答找不到相關段落或本機模型未就緒時，提示顯示在問題輸入框旁（問答不停用，可換個問法）
         quickActionsError.value = err.friendlyMessage;
       }
       estimateError.value = err.payload;
@@ -956,7 +1001,7 @@ async function sendWithComposerAttachment(att: AttachmentItem, text: string) {
 
   if (att.analysis?.is_scanned_suspected) {
     selectedAttachment.value = att;
-    setConvError(targetConvId, '此檔案疑似掃描型 PDF（無足夠可抽取文字），系統不支援 OCR，無法送出模型處理。');
+    setConvError(targetConvId, '此檔案疑似掃描型 PDF（無足夠可抽取文字），請先在 PDF 工作區執行 OCR 文字辨識，完成後即可送出。');
     showPdfPanel.value = true;
     return;
   }
@@ -1379,6 +1424,7 @@ onMounted(() => {
             type="button"
             class="pdf-collapse-btn"
             title="收合 PDF 工作區"
+            :disabled="isPdfOcrRunning"
             @click="showPdfPanel = false"
           >
             <ChevronUp :size="15" /> 收合
@@ -1390,6 +1436,12 @@ onMounted(() => {
           :conversation-id="activeConvId"
           :selected-attachment-id="selectedAttachment?.id ?? null"
           :disabled="isStreaming || isPdfRunning"
+          :ocr-api-key-id="ocrKeyContext.effectiveApiKeyId"
+          :ocr-model="selectedModel"
+          :ocr-base-url="ocrKeyContext.trimmedCustomBaseUrl"
+          :ocr-key-alias="effectiveKeyObj?.alias || (customBaseUrl.trim() ? '自架 API' : '')"
+          @ocr-updated="onPdfOcrUpdated"
+          @ocr-running="onPdfOcrRunning"
           @update:attachments="onPdfAttachmentsUpdated"
           @uploaded="onPdfUploaded"
           @select="onPdfSelected"
@@ -1467,10 +1519,13 @@ onMounted(() => {
               <span class="composer-pdf-stats">
                 {{ composerAttachment.analysis?.page_count ?? 0 }} 頁
                 <template v-if="composerAttachment.analysis?.is_scanned_suspected">
-                  · ⚠️ 疑似掃描檔（無文字，不支援 OCR）
+                  · ⚠️ 疑似掃描檔（請先在 PDF 工作區執行 OCR）
                 </template>
                 <template v-else>
                   · 已就緒，輸入問題或留空直接送出即可生成
+                  <template v-if="(composerAttachment.analysis?.ocr_done_pages ?? 0) > 0">
+                    · 含 OCR 文字，可能有辨識錯誤
+                  </template>
                 </template>
               </span>
             </div>
