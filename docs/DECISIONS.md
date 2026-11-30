@@ -22,7 +22,7 @@
 - 日期：2026-11-30
 - 角色：【BE 小核】、【FE 小管】、【QA 小測】
 - 關聯：D-045 第 5 點、Q46-B、`14-phase3-tasks.md` P3-36 ~ P3-39、CLAUDE.md #5、#8、#24、#25
-- 決定（AI 未執行測試，待 PO 執行）：
+- 決定：
   1. **呼叫時機**：一般對話（`/chat`）回覆完成（`done.status=completed`）後，前端另外呼叫 `POST /api/conversations/{conv}/messages/{msg}/quick-replies`，模型、金鑰、自架網址與剛才那次送出相同。PDF 快速功能的回覆不產生建議。用獨立端點而不是塞進同一條串流，原因是回答可以先結束、建議失敗不影響回答，也比較好單獨中止。
   2. **送給模型的內容**：只有最後一輪（上一則使用者訊息最多 1,500 字＋這則回覆最多 3,000 字），圖片與 PDF 只留檔名佔位，不送整段歷史，控制額外用量。內容包在 `<conversation_excerpt>` 裡並中和標籤（比照 #25），請模型只輸出 JSON 陣列 `[{label, prompt}]`。全部放在一則 user 訊息（Gemma 等自架模型不一定支援 system 角色）。
   3. **解析**：可接受 ```json 圍欄與前後多餘文字；標籤最多 16 字、提示詞最多 300 字、去除重複、最多 4 個；格式不符就存空清單，不重試（#24）。
@@ -33,13 +33,13 @@
 - 測試：後端 `tests/test_quick_replies.py`（T-P3-40 ~ T-P3-45）；前端 `src/views/__tests__/ChatQuickReplies.spec.ts`（T-P3-46）；手動驗證 V-G1。
 - 理由：照 PO 選的模型建議（Q46-B）實作；只送最後一輪、存結果不重算、可關閉，讓額外用量可控。
 - 替代方案：點按鈕直接送出（少一步，但誤按就多一次呼叫）；建議放在同一條 SSE 串流結尾（回答要等建議產生完才結束）。都不採用；如果想改成直接送出，只要改 `onQuickReplyPick` 一行。
-- PO 狀態：待 PO 執行測試確認
+- PO 狀態：PO 執行測試通過（2026-11-30：後端 196 passed、前端 21 個檔案全過），已提交 `5a54d39`（master）
 
 ### D-046　圖片輸入（P3-20 ~ P3-24，第三階段第二批模組 D）
 - 日期：2026-11-30
 - 角色：【BE 小料】、【BE 小核】、【FE 小管】、【QA 小測】
 - 關聯：D-045、`14-phase3-tasks.md` P3-20 ~ P3-24、CLAUDE.md #3、#7、#8、#21、#22
-- 決定（AI 未執行測試，待 PO 執行）：
+- 決定：
   1. **上傳**：沿用 `POST /api/conversations/{id}/attachments`，依副檔名分流。圖片檢查副檔名（png／jpg／jpeg／webp）、Content-Type、檔頭魔術位元組（三者必須一致）與大小（`MAX_IMAGE_MB=10`，邊讀邊檢查）；再以 Pillow 在 threadpool 驗證可解碼、讀寬高，像素數超過 `MAX_IMAGE_PIXELS=40,000,000` 拒絕。實檔 `uploads/<conv>/<uuid>.<png|jpg|webp>`（副檔名依檔頭決定），同對話 sha256 去重，`attachment_type='image'`，回應多 `image: {width, height}`。錯誤碼：415 `ATTACHMENT_TYPE_UNSUPPORTED`、413 `ATTACHMENT_TOO_LARGE`、422 `IMAGE_UNREADABLE`／`IMAGE_TOO_MANY_PIXELS`；任何失敗都刪掉已寫入的檔案。Pillow 已隨 sentence-transformers 安裝（12.3.0），`requirements.txt` 明列 `pillow>=11,<13`，不需另外安裝。
   2. **原檔端點**：`GET /api/attachments/{id}/content` 只回圖片附件（PDF 一律 404，原文不經此外流），不含伺服器路徑。PDF 預估、`/pdf-run`、OCR 收到圖片附件時拒絕（422 `ATTACHMENT_NOT_PDF` 或 404）。
   3. **看圖能力**（`services/vision.py`）：雲端模型依 `model_registry.json` 的 `supports_vision` → LiteLLM → 查不到視為不支援。自架端點（LM Studio 等）一律依使用者勾選，存在 `STORAGE_DIR/settings/vision_models.json`（依模型名稱，不新增資料表，不進版控）。原本在 D-045 寫「金鑰設定勾選」，實作改成「依模型勾選、在附圖區操作」，因為 LM Studio 可以不建金鑰、只填自架網址使用。API：`GET /api/vision-models/check`、`PUT /api/vision-models`（雲端模型不開放手動改，422 `VISION_FLAG_CLOUD_MODEL`）；兩者都可帶 `api_key_id`，網址判斷規則同 `/chat`（P-06）。
@@ -49,7 +49,7 @@
 - 測試：後端 `tests/test_image_input.py`（T-P3-30 ~ T-P3-36）；前端 `src/views/__tests__/ChatImageInput.spec.ts`（T-P3-37）；手動驗證 V-D1。
 - 理由：照 D-045 的範圍與上限實作；檢查都放在建立訊息與呼叫模型之前，被擋下時不扣額度。
 - 替代方案：自架模型看圖改在金鑰設定勾選；不採用，無金鑰的 LM Studio 用法會無法設定。
-- PO 狀態：待 PO 執行測試確認
+- PO 狀態：PO 執行測試通過（2026-11-30：後端 196 passed、前端 21 個檔案全過），已提交 `5a54d39`（master）
 
 ### D-045　第三階段第二批範圍：圖片輸入（D）＋情境式快捷欄（G）；E、F 延後但先記下 PO 偏好
 - 日期：2026-11-30

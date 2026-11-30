@@ -1,6 +1,6 @@
 # 14 — 第三階段任務分解
 
-> **狀態**：✅ **第一批 A、B、C 已完成（D-038 ~ D-044）。PO 已於 2026-11-30 核准第二批：D 圖片輸入、G 情境式快捷欄（模型建議）（D-045）；E、F 本批不做。**P3-00 已完成（D-039）：檢索採**本地 Embedding**，OCR 採 **Tesseract（預設）＋視覺模型（可選）**，其餘採預設。
+> **狀態**：✅ **第一批 A、B、C 已完成（D-038 ~ D-044）。第二批 D 圖片輸入、G 情境式快捷欄（模型建議）已完成（D-045 ~ D-047，提交 `5a54d39`）；E、F 延後。**P3-00 已完成（D-039）：檢索採**本地 Embedding**，OCR 採 **Tesseract（預設）＋視覺模型（可選）**，其餘採預設。
 > **問題回覆**：見 `docs/15-phase3-open-questions.md`。第一批相關的 Q37 ~ Q39、Q43、Q45、Q47 皆已決定；Q40 ~ Q42、Q44、Q46 屬第二批。
 > **依據**：規劃書 `00-system-plan.md` §三「第三階段」、`06-spec-amendments.md` §B.4（完整儀表板維持第三階段）、`08-phase2-tasks.md`「範圍外」清單、`PROJECT-STATUS.md` §5。
 > **全程規範**：#14（禁止真實 API 呼叫，Mock 測試）、#15（測試庫 `_test`）、#16（錯誤透明）、#20（單一視窗啟動）、#22（抽取內容不外洩）、#23（預估未確認不呼叫）、#24（逐呼叫控管）、#25（標籤隔離）。**測試一律由 PO 親自執行**，AI 只提供指令。
@@ -193,25 +193,25 @@ P3-05、P3-08、P3-13 ─► P3-14
 
 > PO 決定（D-045）：只有本次送出的圖片會傳給模型，歷史圖片換成文字「〔圖片：檔名〕」；每則最多 4 張、單張 10 MB、長邊超過 2048 px 送出前自動縮小；png／jpg／webp；自架模型需手動勾「支援看圖」。
 
-### [~] P3-20　圖片上傳與驗證　【BE 小料】
-> **進度（2026-11-30）**：P3-20 ~ P3-24 程式與測試已寫好（D-046），待 PO 執行測試。自架模型「支援看圖」改為在附圖區依模型勾選（無金鑰的 LM Studio 也能用）。
+### [x] P3-20　圖片上傳與驗證　【BE 小料】
+> **進度（2026-11-30）**：P3-20 ~ P3-24 完成（D-046），PO 執行測試通過（2026-11-30：後端 196 passed、前端 21 個檔案全過），已提交 `5a54d39`（master）。自架模型「支援看圖」改為在附圖區依模型勾選（無金鑰的 LM Studio 也能用）。
 
 - **內容**：沿用 `POST /api/conversations/{id}/attachments`，依副檔名分流 PDF 與圖片。圖片同時檢查副檔名（`.png/.jpg/.jpeg/.webp`）、Content-Type、檔頭魔術位元組、大小（`MAX_IMAGE_MB`，預設 10，邊讀邊檢查）；以 Pillow 在 `run_in_threadpool` 內驗證可解碼並讀取寬高，像素數超過 `MAX_IMAGE_PIXELS`（預設 40,000,000）拒絕（#21）。實檔 `uploads/<conv>/<uuid>.<ext>`，同對話 sha256 去重，`attachment_type='image'`，回應多 `image: {width, height}`。新增 `GET /api/attachments/{id}/content`（只限圖片，供縮圖顯示，不回傳伺服器路徑）。`requirements.txt` 明列 Pillow（已隨 sentence-transformers 安裝，不需另外安裝）。
 - **完成定義**：合法 png／jpg／webp 上傳成功；副檔名、Content-Type、檔頭不符、過大、像素過多、壞檔皆拒絕且不留檔。
 
-### [~] P3-21　看圖能力判斷　【BE 小核】
+### [x] P3-21　看圖能力判斷　【BE 小核】
 - **內容**：`services/vision.py`：`model_supports_vision(model, base_url)`。雲端模型依 `model_registry.json` 的 `supports_vision` → LiteLLM → 查不到視為不支援；自架端點（LM Studio 等）一律依使用者設定（`storage/settings/vision_models.json`，依模型名稱記錄，不新增資料表）。API：`GET /api/vision-models/check?model=&base_url=`（回傳是否支援與來源）、`PUT /api/vision-models`（只限自架模型勾選／取消）。視覺模型 OCR 改用同一個判斷函式。
 - **完成定義**：雲端支援／不支援、註冊表查無、自架未勾／已勾五種情況測試通過。
 
-### [~] P3-22　送出含圖片的訊息　【BE 小料】
+### [x] P3-22　送出含圖片的訊息　【BE 小料】
 - **內容**：`/chat` 接受 `image` 區塊（只存 `attachment_id` 與檔名，#7）：最多 4 張、必須是本對話的圖片附件，否則 422；模型不支援看圖 → 422 `MODEL_NO_VISION`（不建訊息、不呼叫模型）。只有本次訊息的圖片在送出前於記憶體讀檔、必要時縮小，轉成 data URL 的 `image_url` 區塊（LiteLLM 轉成各家格式）；Base64 不落地、不進 log、不存 DB。歷史圖片由 `MessageNormalizer` 換成「〔圖片：檔名〕」。額度預檢的預估 Token 每張加 `IMAGE_INPUT_TOKENS_ESTIMATE`（預設 1600，本機估算）；供應商沒回報時 `is_estimated=True`（#8）。送出後把圖片附件的 `message_id` 指向該則訊息。
 - **完成定義**：只送本次圖片、歷史換文字、張數上限、跨對話附件被拒、不支援看圖被拒且不呼叫模型、縮圖、log 無 Base64 的測試通過。
 
-### [~] P3-23　前端：附圖、縮圖與「支援看圖」　【FE 小管】
+### [x] P3-23　前端：附圖、縮圖與「支援看圖」　【FE 小管】
 - **內容**：輸入框可貼上（Ctrl+V）、拖放、按鈕選圖；送出前顯示縮圖列（可移除、張數與大小先在前端檢查）；拖放時 PDF 仍走原本的 PDF 流程，圖片走附圖。選用的模型不支援看圖時，附圖區顯示說明並停用送出；自架模型顯示「這個模型支援看圖」勾選。歷史訊息以縮圖顯示圖片，點開看原圖。
 - **完成定義**：Vitest 覆蓋貼上、拖放分流、移除、超過張數或大小、不支援看圖、自架勾選、歷史縮圖。
 
-### [~] P3-24　圖片輸入測試　【QA 小測】
+### [x] P3-24　圖片輸入測試　【QA 小測】
 - **內容**：T-P3-30 ~ T-P3-37（後端 `tests/test_image_input.py`、前端 `ChatImageInput.spec.ts`），`manual-verification.md` 加 V-D1（用 LM Studio Gemma 4 E2B 與 Gemini 各傳一張截圖提問，由 PO 決定是否執行）。
 - **完成定義**：PO 執行前後端全量測試全綠、`vue-tsc` 通過。
 
@@ -230,21 +230,21 @@ P3-05、P3-08、P3-13 ─► P3-14
 
 > PO 決定（Q46-B）：每次回覆完成後多呼叫一次模型，請它建議 2 ~ 4 個下一步按鈕（短標籤＋要送出的提示詞），結果存在 assistant 訊息的 `messages.metadata`（不新增欄位）。這次呼叫同樣逐呼叫寫 `usage_logs`、不重試、斷線取消（#5、#24）；用雲端模型時會多佔額度，介面要能關閉。原本建議的規則式不做。
 
-### [~] P3-36　建議請求與解析　【BE 小核】
-> **進度（2026-11-30）**：P3-36 ~ P3-39 程式與測試已寫好（D-047），待 PO 執行測試。
+### [x] P3-36　建議請求與解析　【BE 小核】
+> **進度（2026-11-30）**：P3-36 ~ P3-39 完成（D-047），PO 執行測試通過（2026-11-30：後端 196 passed、前端 21 個檔案全過），已提交 `5a54d39`（master）。
 
 - **內容**：`services/quick_replies.py`：只取最後一輪（使用者 1,500 字＋回覆 3,000 字，圖片與 PDF 只留檔名），包在 `<conversation_excerpt>` 並中和標籤，請模型只輸出 `[{label, prompt}]`；解析容許 ```json 圍欄與多餘文字，標籤 16 字、提示詞 300 字、去重、最多 4 個，格式不符回傳空清單。FakeProvider 對建議請求回固定 JSON。
 - **完成定義**：解析與組請求的單元測試通過。
 
-### [~] P3-37　建議 API　【BE 小核】
+### [x] P3-37　建議 API　【BE 小核】
 - **內容**：`POST /api/conversations/{conv}/messages/{msg}/quick-replies`（`model`、`api_key_id`、`base_url`，規則同 `/chat`）。只接受本對話已完成的 assistant 訊息（否則 404／409）；已產生過直接回傳 `cached=true`。付費額度預檢 → 呼叫（不重試）→ 寫 `usage_logs` → 存 `metadata.quick_replies`。斷線時取消上游、記 `aborted`（499）；上游失敗回傳分類後的錯誤、記 `failed`、不存建議。
 - **完成定義**：成功、快取、不合法訊息與金鑰、上游失敗、斷線、只送最後一輪的測試通過。
 
-### [~] P3-38　前端快捷欄　【FE 小管】
+### [x] P3-38　前端快捷欄　【FE 小管】
 - **內容**：回覆完成後自動請求；輸入框上方顯示按鈕（只跟著最後一則已完成的回覆），點按鈕把提示詞放進輸入框；「建議：開／關」記在 `localStorage`，預設開啟，關閉時不呼叫；送出新訊息、刪除對話、關閉開關、離開頁面時中止請求；失敗只顯示一行。
 - **完成定義**：Vitest 覆蓋產生與點擊、關閉、歷史已有建議、失敗、送出新訊息時中止。
 
-### [~] P3-39　快捷欄測試　【QA 小測】
+### [x] P3-39　快捷欄測試　【QA 小測】
 - **內容**：T-P3-40 ~ T-P3-46（後端 `tests/test_quick_replies.py`、前端 `ChatQuickReplies.spec.ts`），`manual-verification.md` 加 V-G1。
 - **完成定義**：PO 執行前後端全量測試全綠、`vue-tsc` 通過。
 
