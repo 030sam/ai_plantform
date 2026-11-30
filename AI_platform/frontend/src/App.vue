@@ -8,21 +8,7 @@ import ModesView from './views/ModesView.vue';
 import OnboardingModal from './components/OnboardingModal.vue';
 import { useTheme } from './composables/useTheme';
 
-interface HealthData {
-  status: string;
-  app: string;
-  version: string;
-  llm_mode: string;
-  litellm?: {
-    offline_mode: boolean;
-    local_cost_map: boolean;
-    litellm_version?: string | null;
-    message: string;
-  };
-}
-
 const currentTab = ref<'chat' | 'dashboard' | 'keys' | 'modes'>('chat');
-const health = ref<HealthData | null>(null);
 const showOnboarding = ref(false);
 
 // 目前只有首頁(對話室)支援淺色/深色；其他頁面維持原本的深色
@@ -33,7 +19,7 @@ function handleNavigateTab(tab: 'chat' | 'dashboard' | 'keys' | 'modes') {
   currentTab.value = tab;
 }
 
-onMounted(async () => {
+onMounted(() => {
   // 檢查是否初次進入 (若尚未完成則自動展開新手指引)
   try {
     const completed = localStorage.getItem('ai_platform_onboarding_completed');
@@ -42,15 +28,6 @@ onMounted(async () => {
     }
   } catch (err) {
     console.error('檢查新手指引紀錄失敗:', err);
-  }
-
-  try {
-    const res = await fetch('/api/health');
-    if (res.ok) {
-      health.value = await res.json();
-    }
-  } catch (err) {
-    console.error('無法連線後端:', err);
   }
 });
 </script>
@@ -67,18 +44,7 @@ onMounted(async () => {
           <h1 class="app-title">AI Platform <span class="byok-tag">BYOK</span></h1>
           <span class="app-sub">Multi-Model Local Console</span>
         </div>
-        <div v-if="health" :class="['mode-indicator', health.llm_mode]">
-          <span class="status-dot"></span>
-          <span class="mode-text">{{ health.llm_mode === 'mock' ? 'MOCK 本機模擬' : 'LIVE 正式模式' }}</span>
-        </div>
-        <!-- D-034：LiteLLM 離線模式標示 -->
-        <div
-          v-if="health && health.litellm"
-          :class="['offline-indicator', { online: !(health.litellm.offline_mode || health.litellm.local_cost_map) }]"
-          data-testid="litellm-offline-indicator"
-          :title="`${health.litellm.message}（LiteLLM ${health.litellm.litellm_version || '版本未知'}）。價格與 context 資料只會隨套件升級更新。`"
-        >
-          {{ (health.litellm.offline_mode || health.litellm.local_cost_map) ? '離線模式：不連外更新價格表' : '注意：價格表可能連外更新' }}
+        <!-- LIVE / 離線模式標示已移到「金鑰管理 > 模型單價管理」標題旁（KeysView.vue） -->
         </div>
       </div>
 
@@ -211,67 +177,6 @@ onMounted(async () => {
   font-size: 0.7rem;
   color: var(--t-text-subtle);
   line-height: 1.2;
-}
-
-.mode-indicator {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 9999px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  border: 1px solid transparent;
-  margin-left: 8px;
-}
-
-.mode-indicator.mock {
-  background: var(--t-warn-bg);
-  color: var(--t-warn-fg);
-  border-color: var(--t-warn-border);
-}
-
-.mode-indicator.live {
-  background: var(--t-ok-bg);
-  color: var(--t-ok-fg);
-  border-color: var(--t-ok-border);
-}
-
-.offline-indicator {
-  display: flex;
-  align-items: center;
-  padding: 4px 10px;
-  border-radius: 9999px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  margin-left: 6px;
-  border: 1px solid var(--t-ok-border);
-  background: var(--t-ok-bg);
-  color: var(--t-ok-fg);
-  cursor: help;
-}
-
-.offline-indicator.online {
-  background: var(--t-warn-bg);
-  color: var(--t-warn-fg);
-  border-color: var(--t-warn-border);
-}
-
-.status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-
-.mode-indicator.mock .status-dot {
-  background: var(--t-warn-dot);
-  box-shadow: 0 0 8px var(--t-warn-dot);
-}
-
-.mode-indicator.live .status-dot {
-  background: var(--t-ok-dot);
-  box-shadow: 0 0 8px var(--t-ok-dot);
 }
 
 .header-right {

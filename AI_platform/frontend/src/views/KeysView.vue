@@ -95,6 +95,33 @@ const isNonLocalNewBaseUrl = computed(() => {
 // 軟刪除確認
 const deletingKey = ref<APIKeyItem | null>(null);
 
+// 模式標示：與頂部導航列相同的「LIVE 正式模式 / 離線模式」，資料同樣來自 /api/health
+interface HealthInfo {
+  llm_mode: string;
+  litellm?: {
+    offline_mode: boolean;
+    local_cost_map: boolean;
+    litellm_version?: string | null;
+    message: string;
+  };
+}
+const health = ref<HealthInfo | null>(null);
+const priceTableOffline = computed(() =>
+  Boolean(health.value?.litellm && (health.value.litellm.offline_mode || health.value.litellm.local_cost_map)),
+);
+
+async function loadHealth() {
+  try {
+    const res = await fetch('/api/health');
+    if (res.ok) {
+      health.value = await res.json();
+    }
+  } catch (err) {
+    // 取不到就不顯示標示，不影響金鑰與單價功能
+    console.error('讀取模式狀態失敗:', err);
+  }
+}
+
 async function loadKeys() {
   loading.value = true;
   try {
@@ -311,7 +338,10 @@ async function testConnection(id: number) {
   }
 }
 
-onMounted(loadKeys);
+onMounted(() => {
+  loadKeys();
+  loadHealth();
+});
 </script>
 
 <template>
@@ -483,7 +513,25 @@ onMounted(loadKeys);
     <section class="pricing-section">
       <div class="pricing-header">
         <div>
-          <h3>模型單價管理 (USD / 1M Tokens)</h3>
+          <div class="pricing-title-row">
+            <h3>模型單價管理 (USD / 1M Tokens)</h3>
+            <span
+              v-if="health && health.llm_mode"
+              :class="['pricing-mode-badge', health.llm_mode]"
+              data-testid="pricing-llm-mode-badge"
+            >
+              <span class="status-dot"></span>
+              {{ health.llm_mode === 'mock' ? 'MOCK 本機模擬' : 'LIVE 正式模式' }}
+            </span>
+            <span
+              v-if="health && health.litellm"
+              :class="['pricing-offline-badge', { online: !priceTableOffline }]"
+              data-testid="pricing-offline-badge"
+              :title="`${health.litellm.message}（LiteLLM ${health.litellm.litellm_version || '版本未知'}）。價格與 context 資料只會隨套件升級更新。`"
+            >
+              {{ priceTableOffline ? '離線模式：不連外更新價格表' : '注意：價格表可能連外更新' }}
+            </span>
+          </div>
           <p class="subtitle">
             依官方定價頁由使用者手動維護；付費 Key 設有 USD 上限但模型查無單價時將啟動防呆阻擋。
           </p>
@@ -900,6 +948,58 @@ onMounted(loadKeys);
   font-weight: 700;
   color: #f8fafc;
   margin-bottom: 4px;
+}
+
+/* 單價標題旁的模式標示（樣式與頂部導航列一致） */
+.pricing-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.pricing-title-row h3 {
+  margin-bottom: 0;
+}
+
+.pricing-mode-badge,
+.pricing-offline-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--t-ok-border);
+  background: var(--t-ok-bg);
+  color: var(--t-ok-fg);
+}
+
+.pricing-offline-badge {
+  cursor: help;
+}
+
+.pricing-mode-badge.mock,
+.pricing-offline-badge.online {
+  background: var(--t-warn-bg);
+  color: var(--t-warn-fg);
+  border-color: var(--t-warn-border);
+}
+
+.pricing-mode-badge .status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--t-ok-dot);
+  box-shadow: 0 0 8px var(--t-ok-dot);
+}
+
+.pricing-mode-badge.mock .status-dot {
+  background: var(--t-warn-dot);
+  box-shadow: 0 0 8px var(--t-warn-dot);
 }
 
 .pricing-form-row {
