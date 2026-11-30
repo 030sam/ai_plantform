@@ -97,6 +97,9 @@ async def _load_attachment_and_sidecar(db: AsyncSession, attachment_id: int):
     att = await db.get(Attachment, attachment_id)
     if not att:
         _raise(404, "NOT_FOUND", "找不到指定的附件")
+    if att.attachment_type == "image":
+        # D-046：OCR 只處理 PDF；圖片請直接附在訊息裡給支援看圖的模型
+        _raise(422, "ATTACHMENT_NOT_PDF", "OCR 只支援 PDF 附件")
     storage = StorageService()
     try:
         sidecar = await storage.read_json_sidecar(att.storage_relpath)

@@ -18,6 +18,55 @@
 
 ## 紀錄
 
+### D-047　情境式快捷欄：模型建議的下一步按鈕（P3-36 ~ P3-39，第三階段第二批模組 G）
+- 日期：2026-11-30
+- 角色：【BE 小核】、【FE 小管】、【QA 小測】
+- 關聯：D-045 第 5 點、Q46-B、`14-phase3-tasks.md` P3-36 ~ P3-39、CLAUDE.md #5、#8、#24、#25
+- 決定（AI 未執行測試，待 PO 執行）：
+  1. **呼叫時機**：一般對話（`/chat`）回覆完成（`done.status=completed`）後，前端另外呼叫 `POST /api/conversations/{conv}/messages/{msg}/quick-replies`，模型、金鑰、自架網址與剛才那次送出相同。PDF 快速功能的回覆不產生建議。用獨立端點而不是塞進同一條串流，原因是回答可以先結束、建議失敗不影響回答，也比較好單獨中止。
+  2. **送給模型的內容**：只有最後一輪（上一則使用者訊息最多 1,500 字＋這則回覆最多 3,000 字），圖片與 PDF 只留檔名佔位，不送整段歷史，控制額外用量。內容包在 `<conversation_excerpt>` 裡並中和標籤（比照 #25），請模型只輸出 JSON 陣列 `[{label, prompt}]`。全部放在一則 user 訊息（Gemma 等自架模型不一定支援 system 角色）。
+  3. **解析**：可接受 ```json 圍欄與前後多餘文字；標籤最多 16 字、提示詞最多 300 字、去除重複、最多 4 個；格式不符就存空清單，不重試（#24）。
+  4. **儲存**：存在該則回覆的 `messages.metadata.quick_replies = {items, model, created_at}`（沿用既有欄位，不新增資料表或欄位）。已產生過就直接回傳（`cached=true`），重新整理或切換對話不會重複呼叫。
+  5. **用量與中止**：和一般對話一樣先做付費額度預檢（被擋就不呼叫）、`num_retries=0`、每次呼叫寫一筆 `usage_logs`（成功／失敗／中止）。前端送出新訊息、刪除對話、關閉開關或離開頁面時中止請求，後端偵測到斷線就取消上游呼叫並記為 `aborted`（HTTP 499，#5）。`usage_logs` 沒有「用途」欄位，建議呼叫在儀表板上和一般對話一起計算。
+  6. **前端**：輸入框上方顯示建議按鈕，只跟著目前對話「最後一則已完成的回覆」。點按鈕會把提示詞放進輸入框，使用者可以修改後再送出（不直接送出，避免誤按就多花一次呼叫）。輸入列有「建議：開／關」按鈕，設定記在這台瀏覽器（`localStorage`），預設開啟；關閉時完全不呼叫。產生中顯示「正在想下一步…」，失敗只顯示一行「沒有產生建議：原因」，不出現錯誤橫幅。
+  7. **Mock**：FakeProvider 收到建議請求時回傳固定的三個建議（包在 ```json 內）。
+- 測試：後端 `tests/test_quick_replies.py`（T-P3-40 ~ T-P3-45）；前端 `src/views/__tests__/ChatQuickReplies.spec.ts`（T-P3-46）；手動驗證 V-G1。
+- 理由：照 PO 選的模型建議（Q46-B）實作；只送最後一輪、存結果不重算、可關閉，讓額外用量可控。
+- 替代方案：點按鈕直接送出（少一步，但誤按就多一次呼叫）；建議放在同一條 SSE 串流結尾（回答要等建議產生完才結束）。都不採用；如果想改成直接送出，只要改 `onQuickReplyPick` 一行。
+- PO 狀態：待 PO 執行測試確認
+
+### D-046　圖片輸入（P3-20 ~ P3-24，第三階段第二批模組 D）
+- 日期：2026-11-30
+- 角色：【BE 小料】、【BE 小核】、【FE 小管】、【QA 小測】
+- 關聯：D-045、`14-phase3-tasks.md` P3-20 ~ P3-24、CLAUDE.md #3、#7、#8、#21、#22
+- 決定（AI 未執行測試，待 PO 執行）：
+  1. **上傳**：沿用 `POST /api/conversations/{id}/attachments`，依副檔名分流。圖片檢查副檔名（png／jpg／jpeg／webp）、Content-Type、檔頭魔術位元組（三者必須一致）與大小（`MAX_IMAGE_MB=10`，邊讀邊檢查）；再以 Pillow 在 threadpool 驗證可解碼、讀寬高，像素數超過 `MAX_IMAGE_PIXELS=40,000,000` 拒絕。實檔 `uploads/<conv>/<uuid>.<png|jpg|webp>`（副檔名依檔頭決定），同對話 sha256 去重，`attachment_type='image'`，回應多 `image: {width, height}`。錯誤碼：415 `ATTACHMENT_TYPE_UNSUPPORTED`、413 `ATTACHMENT_TOO_LARGE`、422 `IMAGE_UNREADABLE`／`IMAGE_TOO_MANY_PIXELS`；任何失敗都刪掉已寫入的檔案。Pillow 已隨 sentence-transformers 安裝（12.3.0），`requirements.txt` 明列 `pillow>=11,<13`，不需另外安裝。
+  2. **原檔端點**：`GET /api/attachments/{id}/content` 只回圖片附件（PDF 一律 404，原文不經此外流），不含伺服器路徑。PDF 預估、`/pdf-run`、OCR 收到圖片附件時拒絕（422 `ATTACHMENT_NOT_PDF` 或 404）。
+  3. **看圖能力**（`services/vision.py`）：雲端模型依 `model_registry.json` 的 `supports_vision` → LiteLLM → 查不到視為不支援。自架端點（LM Studio 等）一律依使用者勾選，存在 `STORAGE_DIR/settings/vision_models.json`（依模型名稱，不新增資料表，不進版控）。原本在 D-045 寫「金鑰設定勾選」，實作改成「依模型勾選、在附圖區操作」，因為 LM Studio 可以不建金鑰、只填自架網址使用。API：`GET /api/vision-models/check`、`PUT /api/vision-models`（雲端模型不開放手動改，422 `VISION_FLAG_CLOUD_MODEL`）；兩者都可帶 `api_key_id`，網址判斷規則同 `/chat`（P-06）。
+  4. **送出**（`/chat`）：`image` 區塊只存 `attachment_id`、檔名、mime（以資料庫為準，前端送的值會被覆寫，#7）。建立訊息與呼叫模型之前先檢查：最多 4 張（422 `TOO_MANY_IMAGES`）、必須是本對話的圖片且不重複（422 `IMAGE_ATTACHMENT_INVALID`）、模型能看圖（422 `MODEL_NO_VISION`）。只有本次圖片在送出前於記憶體讀檔，長邊超過 `IMAGE_SEND_MAX_EDGE_PX=2048` 時依 EXIF 轉正後縮小（有透明度存 PNG，否則 JPEG 90），轉成 OpenAI 相容的 `image_url` data URL 交給 LiteLLM；Base64 不落地、不寫 log、不存 DB。歷史圖片由 `MessageNormalizer` 換成「〔圖片：檔名〕」（原本是 `[圖片：附件編號]`）。額度預檢與用量估算每張加 `IMAGE_INPUT_TOKENS_ESTIMATE=1600`（本機估算，供應商有回報時以回報為準，#8）。送出後圖片附件的 `message_id` 指向該則訊息。
+  5. **前端**：輸入框可貼上截圖、拖放（圖片一律走附圖，不論 PDF 工作區是否開啟；PDF 照舊）、按「圖片」按鈕選檔；選好就先上傳，縮圖可移除（移除時刪掉伺服器上的暫存圖）。有附圖時才查詢模型能否看圖：雲端不能看圖顯示說明並擋下送出；自架模型顯示「這個模型支援看圖」勾選。送出被後端擋下（訊息尚未建立）時圖片放回附圖區。PDF 與圖片不能同一則送出。歷史訊息以縮圖顯示，點開看原圖。PDF 工作區列表不顯示圖片，拖進 PDF 工作區的圖片會提示改用輸入框。
+  6. **Mock**：FakeProvider 在本次訊息含圖片時回應開頭加 `[IMAGES_n]`，供測試確認圖片確實送出。
+- 測試：後端 `tests/test_image_input.py`（T-P3-30 ~ T-P3-36）；前端 `src/views/__tests__/ChatImageInput.spec.ts`（T-P3-37）；手動驗證 V-D1。
+- 理由：照 D-045 的範圍與上限實作；檢查都放在建立訊息與呼叫模型之前，被擋下時不扣額度。
+- 替代方案：自架模型看圖改在金鑰設定勾選；不採用，無金鑰的 LM Studio 用法會無法設定。
+- PO 狀態：待 PO 執行測試確認
+
+### D-045　第三階段第二批範圍：圖片輸入（D）＋情境式快捷欄（G）；E、F 延後但先記下 PO 偏好
+- 日期：2026-11-30
+- 角色：【PM 小專】
+- 關聯：`14-phase3-tasks.md` §5、`15-phase3-open-questions.md` Q40 ~ Q42、Q44、Q46、CLAUDE.md #13、#21
+- 決定（PO 2026-11-30 回覆）：
+  1. **範圍**：第二批只做 **D 圖片輸入**與 **G 情境式快捷欄**；E 圖片生成＋Gallery、F 網頁搜尋**本批不做**（Q40 = A 先做看圖）。
+  2. **D 舊圖片不重送**：只有「這次送出的訊息」裡的圖片會真的傳給模型；歷史訊息中的圖片一律換成文字「〔圖片：檔名〕」。代價：之後追問舊圖的細節時模型看不到，要重新附圖。
+  3. **D 上限**（AI 建議，PO 採用）：每則訊息最多 4 張、單張 10 MB；送出前長邊超過 2048 px 自動縮小（只在記憶體，原檔不變）。接受 png／jpg／webp。
+  4. **D 自架模型能不能看圖**：系統無法自動得知，預設不允許；由使用者對該模型手動勾「支援看圖」。PO 的 LM Studio 只有 `gemma-4-E2B-it`（資料夾內有 `mmproj-gemma-4-E2B-it-BF16.gguf`，LM Studio 官方頁標示 Vision Input），可以勾選。另一個 `Nomic-embed-text-v1.5` 是向量模型，不能對話。
+  5. **G 產生方式**（Q46，PO 在決定卡選「模型建議」）：每次回覆完成後**多呼叫一次模型**建議下一步按鈕。用 Gemini 等雲端模型時每則多一次呼叫並佔額度；用本機 Gemma 不花錢但要多等幾秒。實作細節（是否可關閉、用哪個模型、逐呼叫寫 `usage_logs`）於 G 開工時另記。
+  6. **E 先記下的偏好（之後開工才生效）**：預設用 LM Studio 的模型，不行再用 Google，介面要寫明哪些模型可用、哪些不可用。查證結果：LM Studio 本身不能生圖（外掛是轉呼叫 Hugging Face 或 Draw Things），PO 電腦上也沒有生圖模型，所以實際只能用 Google 生圖模型；PO 已關閉 Cloud Billing（D-033），免費層能否使用待開工時確認。每張生成前預估費用並按確認：同意。「每月最多 N 張」上限：**不做**。`attachments` 新增 `source`、`prompt` 欄位（Alembic `0005`，Q44）：同意。刪除對話時一併刪除其生成的圖片：同意。
+  7. **F 先記下的偏好**：PO 主要用本機 Gemma 4 E2B，而 Google 搜尋（grounding）只開放給 Gemini 模型（官方文件 2026-10-28：Gemini 3 以上每月共用 5,000 次免費搜尋，之後每 1,000 次 14 美元），Gemma 無法使用，所以之後改用第三方搜尋（Brave、Tavily 等）。
+- 理由：D、G 不需新費用（G 用本機模型時）、不需新資料表；E、F 牽涉費用與外部服務，PO 決定延後。
+- 替代方案：四個模組一起做；不採用，PO 選擇分批。
+- PO 狀態：✅ PO 已決定（2026-11-30）
+
 ### D-044　長文件問答相似度門檻預設改為 0.82（V-A1 實測）
 - 日期：2026-11-29
 - 角色：【BE 小核】、【QA 小測】

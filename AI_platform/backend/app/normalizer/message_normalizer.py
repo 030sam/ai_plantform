@@ -1,6 +1,18 @@
 from typing import List, Dict, Any
 
 
+def image_placeholder(block: Dict[str, Any]) -> str:
+    """圖片區塊的文字佔位「〔圖片：檔名〕」（D-045）；沒有檔名時用附件編號。檔名中的換行與括號先清掉。"""
+    filename = str(block.get("filename") or "").replace("\r", " ").replace("\n", " ").strip()
+    filename = filename.replace("〔", "").replace("〕", "")[:120]
+    if not filename:
+        filename = f"image_{block.get('attachment_id', 'unknown')}"
+    caption = str(block.get("caption") or "").replace("\r", " ").replace("\n", " ").strip()[:200]
+    if caption:
+        return f"〔圖片：{filename}（{caption}）〕"
+    return f"〔圖片：{filename}〕"
+
+
 class MessageNormalizer:
     """
     訊息正規化器 (P1-10，依 expected-issues.md E2 保守規則)
@@ -45,12 +57,8 @@ class MessageNormalizer:
                             filename = f"attachment_{att_id}"
                         text_parts.append(f"[附件：{filename}]")
                     elif b_type == "image":
-                        att_id = b.get("attachment_id", "unknown")
-                        caption = str(b.get("caption") or "").strip()
-                        if caption:
-                            text_parts.append(f"[圖片：{att_id}（{caption}）]")
-                        else:
-                            text_parts.append(f"[圖片：{att_id}]")
+                        # D-045：歷史圖片不重送，一律換成文字佔位；本次訊息的圖片由 /chat 在正規化之後另外附上
+                        text_parts.append(image_placeholder(b))
                 content_str = "\n".join(text_parts).strip()
             else:
                 content_str = str(content).strip()

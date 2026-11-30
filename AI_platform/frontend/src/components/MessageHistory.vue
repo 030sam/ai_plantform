@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { User, Sparkles, Square, TriangleAlert, FileText, OctagonAlert } from 'lucide-vue-next';
 import { renderMarkdown } from '../utils/markdown';
-import { formatMissingField, type StructuredErrorPayload } from '../api/attachments';
+import { attachmentContentUrl, formatMissingField, type StructuredErrorPayload } from '../api/attachments';
 
 export interface MessageContentBlock {
   type: string;
@@ -49,6 +49,18 @@ defineProps<{
 function getFileBlocks(msg: ChatMessage): MessageContentBlock[] {
   if (!msg.content_blocks) return [];
   return msg.content_blocks.filter(b => b.type === 'file');
+}
+
+// D-046：圖片區塊（只存 attachment_id，縮圖由 /api/attachments/{id}/content 取得）
+function getImageBlocks(msg: ChatMessage): MessageContentBlock[] {
+  if (!msg.content_blocks) return [];
+  return msg.content_blocks.filter(b => b.type === 'image' && (b.attachment_id || b.preview_url));
+}
+
+function imageSrc(block: MessageContentBlock): string {
+  // 樂觀顯示（尚未重新載入）時先用本機預覽
+  if (typeof block.preview_url === 'string' && block.preview_url) return block.preview_url;
+  return block.attachment_id ? attachmentContentUrl(block.attachment_id) : '';
 }
 
 function getMessageText(msg: ChatMessage): string {
@@ -137,6 +149,21 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
               </span>
             </div>
           </div>
+        </div>
+
+        <!-- D-046：圖片縮圖（點開看原圖） -->
+        <div v-if="getImageBlocks(msg).length > 0" class="image-thumbs" data-testid="message-images">
+          <a
+            v-for="(imgBlock, iIdx) in getImageBlocks(msg)"
+            :key="imgBlock.attachment_id ?? iIdx"
+            class="image-thumb"
+            :href="imageSrc(imgBlock)"
+            target="_blank"
+            rel="noopener"
+            :title="imgBlock.filename || '圖片'"
+          >
+            <img :src="imageSrc(imgBlock)" :alt="imgBlock.filename || '圖片'" loading="lazy" />
+          </a>
         </div>
 
         <!-- 中止說明 (保留已完成分塊進度與不可續傳提示) -->
@@ -421,6 +448,30 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
 
 .calls-badge {
   color: var(--t-text-subtle);
+}
+
+.image-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.image-thumb {
+  display: block;
+  width: 120px;
+  height: 120px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--t-border);
+  background: var(--t-chip-bg);
+}
+
+.image-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .attachment-chips {

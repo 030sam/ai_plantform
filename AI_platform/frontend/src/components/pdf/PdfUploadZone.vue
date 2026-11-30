@@ -16,6 +16,7 @@ import PdfOcrPanel from './PdfOcrPanel.vue';
 import {
   uploadAttachment,
   listAttachments,
+  looksLikeImageFile,
   deleteAttachment,
   AttachmentApiError,
   getErrorTitle,
@@ -196,6 +197,25 @@ function onDrop(evt: DragEvent) {
 }
 
 async function handleUpload(file: File) {
+  // D-046：圖片不進 PDF 工作區，請直接附在訊息裡
+  if (looksLikeImageFile(file)) {
+    const imgPayload: StructuredErrorPayload = {
+      code: 'ATTACHMENT_TYPE_UNSUPPORTED',
+      http_status: 415,
+      provider: null,
+      model: null,
+      api_key_alias: null,
+      message: 'PDF 工作區只接受 PDF。圖片請拖到對話區、貼上，或用輸入框的「附加圖片」按鈕。',
+      upstream_message: null,
+      retry_after_seconds: null,
+      suspected_windows: null,
+      local_estimate: null,
+      details: null,
+    };
+    uploadError.value = imgPayload;
+    emit('error', imgPayload);
+    return;
+  }
   if (!props.conversationId) {
     const errPayload: StructuredErrorPayload = {
       code: 'NOT_FOUND',

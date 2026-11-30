@@ -33,6 +33,31 @@ export interface AttachmentItem {
   analysis: AttachmentAnalysis;
   created_at: string;
   deduplicated?: boolean;
+  /** D-046：圖片附件的寬高（PDF 為 null） */
+  image?: { width: number; height: number } | null;
+}
+
+// ---- D-046（模組 D）：圖片輸入 ----
+/** 與後端 MAX_IMAGES_PER_MESSAGE、MAX_IMAGE_MB 預設值一致（後端仍會再檢查） */
+export const MAX_IMAGES_PER_MESSAGE = 4;
+export const MAX_IMAGE_MB = 10;
+export const IMAGE_ACCEPT = '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp';
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp)$/i;
+const IMAGE_MIME_RE = /^image\/(png|jpe?g|webp)$/i;
+
+/** 是否為可附加的圖片（副檔名或 MIME 符合 png／jpg／webp；貼上的截圖可能沒有副檔名） */
+export function isSupportedImageFile(file: File): boolean {
+  return IMAGE_EXT_RE.test(file.name || '') || IMAGE_MIME_RE.test(file.type || '');
+}
+
+/** 看起來是圖片（含不支援的格式，例如 gif），用來決定拖放要走圖片還是 PDF 流程 */
+export function looksLikeImageFile(file: File): boolean {
+  return (file.type || '').toLowerCase().startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|tiff?|heic)$/i.test(file.name || '');
+}
+
+/** 圖片原檔網址（縮圖與檢視用；只限圖片附件） */
+export function attachmentContentUrl(attachmentId: number): string {
+  return `/api/attachments/${attachmentId}/content`;
 }
 
 export interface PdfActionParamDef {
@@ -174,7 +199,13 @@ export interface StructuredErrorPayload {
 
 export const ERROR_CODE_MESSAGES: Record<string, string> = {
   ATTACHMENT_TOO_LARGE: '檔案大小超過上傳上限（預設 20 MB），請壓縮或拆分後再試。',
-  ATTACHMENT_TYPE_UNSUPPORTED: '檔案格式不支援，僅接受有效的 PDF 文件（請確認副檔名與檔頭一致）。',
+  ATTACHMENT_TYPE_UNSUPPORTED: '檔案格式不支援，僅接受有效的 PDF 文件或 png／jpg／webp 圖片（請確認副檔名與檔頭一致）。',
+  IMAGE_UNREADABLE: '無法讀取這張圖片，檔案可能已損毀，請重新截圖或另存後再試。',
+  IMAGE_TOO_MANY_PIXELS: '圖片尺寸過大，請縮小後再附加。',
+  TOO_MANY_IMAGES: '每則訊息最多附 4 張圖片。',
+  IMAGE_ATTACHMENT_INVALID: '找不到附加的圖片或它不屬於目前的對話，請重新附加。',
+  MODEL_NO_VISION: '目前選用的模型不能看圖，請改選支援看圖的模型，或移除圖片。',
+  ATTACHMENT_NOT_PDF: '這個功能只支援 PDF 附件。',
   PDF_ENCRYPTED: '此 PDF 設有密碼保護，本系統不支援解密，請先移除密碼後再上傳。',
   PDF_UNREADABLE: '此 PDF 檔案已損毀或無法解析，請確認檔案是否完整。',
   PDF_TOO_MANY_PAGES: '此 PDF 頁數超過系統上限，請拆分頁數後再處理。',
@@ -218,6 +249,11 @@ export const ERROR_CODE_TITLES: Record<string, string> = {
   OCR_NOT_NEEDED: '不需要 OCR',
   OCR_TOO_MANY_PAGES: 'OCR 頁數超過上限',
   OCR_MODEL_NO_VISION: '模型無法看圖',
+  MODEL_NO_VISION: '模型不能看圖',
+  IMAGE_UNREADABLE: '圖片無法讀取',
+  IMAGE_TOO_MANY_PIXELS: '圖片尺寸過大',
+  TOO_MANY_IMAGES: '圖片張數超過上限',
+  IMAGE_ATTACHMENT_INVALID: '圖片附件無效',
   OCR_ENGINE_INVALID: '不支援的 OCR 引擎',
   OCR_FAILED: 'OCR 執行失敗',
   PDF_PARSER_BUSY: 'PDF 解析忙碌中',
@@ -517,9 +553,18 @@ async function handleJsonResponse<T>(res: Response): Promise<T> {
 }
 
 /**
- * 列出指定對話的附件（不含伺服器路徑與抽取全文）。
+ * 列出指定對話的 PDF 附件（不含伺服器路徑與抽取全文）。
+ * D-046：圖片附件不列入（只給 PDF 工作區使用），圖片顯示在訊息裡。
  */
 export async function listAttachments(
+  conversationId: number,
+  signal?: AbortSignal
+): Promise<AttachmentItem[]> {
+  const all = await listAllAttachments(conversationId, signal);
+  return all.filter((a) => a.attachment_type !== 'image');
+}
+
+async function listAllAttachments(
   conversationId: number,
   signal?: AbortSignal
 ): Promise<AttachmentItem[]> {

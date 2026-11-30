@@ -42,6 +42,10 @@ class InvalidPDFHeaderError(StorageError):
     """檔案為空或檔頭非 %PDF-"""
 
 
+class InvalidImageHeaderError(StorageError):
+    """D-046：檔案為空或檔頭不是 png／jpeg／webp"""
+
+
 class AttachmentTooLargeError(StorageError):
     """串流讀取期間檔案大小超過 MAX_UPLOAD_MB 上限"""
 
@@ -224,6 +228,78 @@ class StorageService:
             await run_in_threadpool(self._delete_path_sync, temp_abs)
             raise
 
+    async def stream_save_image(
+        self,
+        conversation_id: int,
+        upload_file: UploadFile,
+        max_bytes: Optional[int] = None,
+        chunk_size: int = DEFAULT_CHUNK_SIZE,
+    ) -> Tuple[str, str, int, str]:
+        """
+        D-046（模組 D）：邊讀邊檢查圖片檔頭（png／jpeg／webp）與大小上限，計算 sha256 並以 UUID 存檔。
+        實檔：uploads/<conversation_id>/<uuid>.<ext>（副檔名由伺服器依檔頭決定，不採用使用者檔名）。
+        回傳：(relpath, sha256_hex, file_size_bytes, detected_format)
+        """
+        from app.services.images import IMAGE_HEADER_BYTES, detect_image_format
+
+        limit_bytes = max_bytes if max_bytes is not None else int(settings.MAX_IMAGE_MB) * 1024 * 1024
+        await self.ensure_dirs()
+
+        temp_relpath = f"uploads/{int(conversation_id)}/.tmp_{uuid.uuid4().hex}.img"
+        temp_abs = self.resolve_safe_path(temp_relpath)
+
+        hasher = hashlib.sha256()
+        total_bytes = 0
+        header_buffer = bytearray()
+        detected: Optional[str] = None
+        fp: Optional[BinaryIO] = None
+
+        try:
+            while True:
+                chunk = await upload_file.read(chunk_size)
+                if not chunk:
+                    break
+
+                total_bytes += len(chunk)
+                if total_bytes > limit_bytes:
+                    raise AttachmentTooLargeError(limit_bytes, total_bytes)
+
+                if detected is None:
+                    header_buffer.extend(chunk)
+                    if len(header_buffer) >= IMAGE_HEADER_BYTES:
+                        detected = detect_image_format(bytes(header_buffer[:IMAGE_HEADER_BYTES]))
+                        if detected is None:
+                            raise InvalidImageHeaderError("檔案標頭不是 png／jpeg／webp 圖片")
+                        fp = await run_in_threadpool(self._open_temp_for_write, temp_abs)
+                        first_data = bytes(header_buffer)
+                        hasher.update(first_data)
+                        await run_in_threadpool(self._write_bytes_sync, fp, first_data)
+                        header_buffer.clear()
+                else:
+                    hasher.update(chunk)
+                    await run_in_threadpool(self._write_bytes_sync, fp, chunk)
+
+            if detected is None:
+                # 檔案為空或短於檔頭長度
+                raise InvalidImageHeaderError("檔案為空或不是有效的圖片")
+
+            await run_in_threadpool(self._close_sync, fp)
+            fp = None
+            ext = {"png": "png", "jpeg": "jpg", "webp": "webp"}[detected]
+            final_relpath = f"uploads/{int(conversation_id)}/{uuid.uuid4().hex}.{ext}"
+            final_abs = self.resolve_safe_path(final_relpath)
+            await run_in_threadpool(self._finalize_temp_sync, temp_abs, final_abs)
+            return final_relpath, hasher.hexdigest(), total_bytes, detected
+
+        except Exception:
+            if fp is not None:
+                try:
+                    await run_in_threadpool(self._close_sync, fp)
+                except Exception:
+                    pass
+            await run_in_threadpool(self._delete_path_sync, temp_abs)
+            raise
+
     @staticmethod
     def _write_text_sync(abs_path: Path, text: str) -> None:
         abs_path.parent.mkdir(parents=True, exist_ok=True)
@@ -309,8 +385,10 @@ class StorageService:
         return await run_in_threadpool(self._delete_path_sync, abs_path)
 
     async def delete_attachment_files(self, pdf_relpath: str) -> None:
-        """刪除附件 PDF 與其對應的 sidecar JSON、檢索索引（D-041）。"""
+        """刪除附件 PDF 與其對應的 sidecar JSON、檢索索引（D-041）；圖片附件（D-046）只有實檔本身。"""
         await self.delete_file(pdf_relpath)
+        if not pdf_relpath.replace("\\", "/").lower().endswith(".pdf"):
+            return
         try:
             sidecar_relpath = self.get_sidecar_relpath(pdf_relpath)
             await self.delete_file(sidecar_relpath)

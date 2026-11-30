@@ -18,6 +18,7 @@ import {
   Upload,
   Loader2,
   Ban,
+  ImagePlus,
 } from 'lucide-vue-next';
 import MessageHistory, { ChatMessage } from '../components/MessageHistory.vue';
 import StreamingMessage from '../components/StreamingMessage.vue';
@@ -35,6 +36,8 @@ import {
 import {
   estimateAttachment,
   fetchPdfActions,
+  IMAGE_ACCEPT,
+  MAX_IMAGES_PER_MESSAGE,
   parseApiErrorResponse,
   AttachmentApiError,
   type AttachmentItem,
@@ -46,7 +49,10 @@ import { useTheme } from '../composables/useTheme';
 import { useStreamSessions } from '../composables/useStreamSessions';
 import { useConvBanners } from '../composables/useConvBanners';
 import { usePdfComposerUpload } from '../composables/usePdfComposerUpload';
+import { useImageAttachments, type PendingImage } from '../composables/useImageAttachments';
 import { useConversations } from '../composables/useConversations';
+import { useQuickReplies, quickReplyItemsOf } from '../composables/useQuickReplies';
+import type { QuickReplyItem } from '../api/quickReplies';
 
 const emit = defineEmits<{
   (e: 'navigate-tab', tab: 'chat' | 'dashboard' | 'keys' | 'modes'): void;
@@ -114,12 +120,57 @@ const {
     resetPdfFlowState(true);
   },
   onConversationDeleted: (convId) => {
+    cancelQuickReplies(convId);
     removeStreamSession(convId);
     setConvError(convId, '');
     setConvWarning(convId, '');
   },
   onActiveMessagesLoaded: () => scrollToBottom(),
 });
+
+// D-047：情境式快捷欄（模型建議的下一步按鈕）
+const {
+  quickRepliesEnabled,
+  quickReplyLoading,
+  quickReplyErrors,
+  requestQuickRepliesFor,
+  cancelQuickReplies,
+  cancelAllQuickReplies,
+  setQuickRepliesEnabled,
+  clearQuickReplyError,
+} = useQuickReplies({ messagesByConv });
+
+/** 目前對話最後一則、已完成的回覆（快捷欄只跟著最新的回覆） */
+const lastCompletedAssistant = computed(() => {
+  const list = messages.value;
+  const last = list[list.length - 1];
+  return last && last.role === 'assistant' && last.status === 'completed' ? last : null;
+});
+const quickReplyItems = computed(() => quickReplyItemsOf(lastCompletedAssistant.value));
+const quickReplyIsLoading = computed(
+  () =>
+    activeConvId.value !== null &&
+    lastCompletedAssistant.value !== null &&
+    quickReplyLoading.value[activeConvId.value] === lastCompletedAssistant.value.id
+);
+const quickReplyError = computed(() =>
+  activeConvId.value !== null && lastCompletedAssistant.value ? quickReplyErrors.value[activeConvId.value] || '' : ''
+);
+const showQuickReplyBar = computed(
+  () =>
+    quickRepliesEnabled.value &&
+    !isStreaming.value &&
+    lastCompletedAssistant.value !== null &&
+    (quickReplyItems.value.length > 0 || quickReplyIsLoading.value || !!quickReplyError.value)
+);
+
+function onQuickReplyPick(item: QuickReplyItem) {
+  applySuggestion(item.prompt);
+}
+
+function toggleQuickReplies() {
+  setQuickRepliesEnabled(!quickRepliesEnabled.value);
+}
 
 const keys = ref<APIKeyItem[]>([]);
 const selectedKeyId = ref<number | null>(null);
@@ -271,6 +322,64 @@ const estimatesByAction = ref<Record<string, { calls?: number; disabledReason?: 
 const lastEstimateDocTokens = ref<number | null>(null);
 const isLongDocForQa = ref(false);
 
+// ---- D-046（模組 D）：輸入框附圖（貼上、拖放、按鈕），只送本次訊息的圖片 ----
+const imageFileInputEl = ref<HTMLInputElement | null>(null);
+const {
+  pendingImages,
+  readyImages,
+  isUploadingImages,
+  visionInfo,
+  visionChecking,
+  visionError,
+  visionBlocked,
+  addImageFiles,
+  removeImage,
+  takeReadyImages,
+  restoreImages,
+  clearImages,
+  onComposerPaste,
+  refreshVision,
+  setSelfHostedVisionFlag,
+} = useImageAttachments({
+  activeConvId,
+  ensureConversation: () => createNewConversation(),
+  setError: (convId, msg) => setConvError(convId, msg),
+  getVisionTarget: () => {
+    const { effectiveApiKeyId, trimmedCustomBaseUrl } = getRequestKeyContext();
+    return { model: selectedModel.value, apiKeyId: effectiveApiKeyId, baseUrl: trimmedCustomBaseUrl };
+  },
+});
+
+function triggerImagePicker() {
+  if (isStreaming.value || pendingImages.value.length >= MAX_IMAGES_PER_MESSAGE) return;
+  imageFileInputEl.value?.click();
+}
+
+function onImageInputChange(evt: Event) {
+  const input = evt.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = '';
+  if (files.length > 0) addImageFiles(files);
+}
+
+async function onSelfHostedVisionToggle(evt: Event) {
+  await setSelfHostedVisionFlag((evt.target as HTMLInputElement).checked);
+}
+
+// 有附圖時才查詢模型能否看圖（換模型、金鑰或自架網址時重查）；沒附圖不多打 API
+watch(
+  [() => pendingImages.value.length > 0, selectedModel, selectedKeyId, customBaseUrl],
+  ([hasImages]) => {
+    if (hasImages) refreshVision();
+  }
+);
+
+// 切換對話時丟掉尚未送出的圖片（已上傳的檔案隨對話保存，刪除對話時一併刪除）。
+// 從「沒有對話」到「剛建立的對話」（附圖時自動建立）不清，否則剛加入的圖會被清掉。
+watch(activeConvId, (_newId, oldId) => {
+  if (oldId !== null) clearImages();
+});
+
 // ---- 輸入框直覺式 PDF 上傳與夾帶生成狀態（P-12：上傳與拖放邏輯已抽到 usePdfComposerUpload，行為不變） ----
 const pdfUploadZoneRef = ref<InstanceType<typeof PdfUploadZone> | null>(null);
 const {
@@ -300,6 +409,10 @@ const {
     pdfUploadZoneRef.value?.uploadFile(file);
   },
   canQuickUpload: () => !(isStreaming.value || isEstimating.value),
+  onImageFiles: (files) => {
+    if (isStreaming.value) return;
+    addImageFiles(files);
+  },
 });
 
 const selectedKeyObj = computed(() => keys.value.find(k => k.id === selectedKeyId.value) ?? null);
@@ -1076,11 +1189,17 @@ async function sendWithComposerAttachment(att: AttachmentItem, text: string) {
 async function sendMessage() {
   const text = inputText.value.trim();
   if (isStreaming.value || isEstimating.value) return;
+  const hasImages = readyImages.value.length > 0;
   if (composerAttachment.value) {
+    if (hasImages) {
+      if (activeConvId.value) setConvError(activeConvId.value, 'PDF 與圖片請分開送出：請先移除其中一種附件。');
+      return;
+    }
     await sendWithComposerAttachment(composerAttachment.value, text);
     return;
   }
-  if (!text) return;
+  if (isUploadingImages.value) return;
+  if (!text && !hasImages) return;
 
   if (!activeConvId.value) {
     await createNewConversation();
@@ -1093,6 +1212,31 @@ async function sendMessage() {
     setConvError(targetConvId, '請先在上方選擇可用的 API Key，或於右下角「自架 API」設定自架端點位置');
     return;
   }
+  if (hasImages && visionBlocked.value) {
+    setConvError(
+      targetConvId,
+      visionInfo.value?.custom_endpoint
+        ? `模型「${selectedModel.value}」尚未標記為支援看圖，請在附圖區勾選「這個模型支援看圖」，或移除圖片。`
+        : `模型「${selectedModel.value}」不能看圖，請改選支援看圖的模型，或移除圖片。`
+    );
+    return;
+  }
+
+  // D-047：送出新訊息時中止上一則回覆還在產生的建議
+  cancelQuickReplies(targetConvId);
+  clearQuickReplyError(targetConvId);
+
+  // D-046：本次要送的圖片（只帶 attachment_id 與檔名，#7）；送出被擋時放回附圖區
+  const sentImages: PendingImage[] = takeReadyImages();
+  const imageBlocks = sentImages.map((p) => ({
+    type: 'image' as const,
+    attachment_id: p.attachment!.id,
+    filename: p.attachment!.original_filename,
+  }));
+  const requestBlocks: Array<Record<string, unknown>> = [
+    ...(text ? [{ type: 'text', text }] : []),
+    ...imageBlocks,
+  ];
 
   const sendModel = selectedModel.value;
   const confirmTiered = confirmTieredForNextSend;
@@ -1109,7 +1253,10 @@ async function sendMessage() {
     conversation_id: targetConvId,
     role: 'user',
     status: 'completed',
-    content_blocks: [{ type: 'text', text }],
+    content_blocks: [
+      ...(text ? [{ type: 'text', text }] : []),
+      ...imageBlocks.map((b, i) => ({ ...b, preview_url: sentImages[i].previewUrl })),
+    ],
     created_at: new Date().toISOString(),
   };
   const session = startStreamSession(targetConvId, {
@@ -1129,7 +1276,7 @@ async function sendMessage() {
     await fetchSSE(
       `/api/conversations/${targetConvId}/chat`,
       {
-        content_blocks: [{ type: 'text', text }],
+        content_blocks: requestBlocks,
         api_key_id: effectiveApiKeyId,
         model: sendModel,
         base_url: trimmedCustomBaseUrl || undefined,
@@ -1153,11 +1300,20 @@ async function sendMessage() {
           const upstream = err?.upstream_message ? `：${err.upstream_message}` : '';
           setConvError(targetConvId, `[${err?.code || 'ERROR'}] ${err?.message || '發生錯誤'}${upstream}`);
         },
-        onDone: async () => {
+        onDone: async (doneData) => {
           finishStreamSession(targetConvId);
           // 重新載入清單與該對話專屬訊息（絕不誤寫入目前切換中的其他對話）
           await loadConversations();
           await reloadConversationMessages(targetConvId);
+          // D-047：回覆完成後請模型建議下一步（關閉時不呼叫；失敗只在快捷欄顯示一行）
+          const assistantId = session.receivedMeta?.assistant_message_id;
+          if (doneData?.status === 'completed' && typeof assistantId === 'number') {
+            void requestQuickRepliesFor(targetConvId, assistantId, {
+              model: sendModel,
+              apiKeyId: effectiveApiKeyId,
+              baseUrl: trimmedCustomBaseUrl,
+            });
+          }
         },
       },
       session.abortController.signal
@@ -1180,6 +1336,10 @@ async function sendMessage() {
     } else {
       setConvError(targetConvId, err.message || '連線錯誤');
     }
+    // D-046：訊息尚未建立（例如模型不能看圖、階梯價待同意）時把圖片放回附圖區，改設定後可再送
+    if (err?.name !== 'AbortError' && !session.receivedMeta && activeConvId.value === targetConvId) {
+      restoreImages(sentImages);
+    }
     finishStreamSession(targetConvId);
     await reloadConversationMessages(targetConvId);
   } finally {
@@ -1192,6 +1352,7 @@ function stopGeneration() {
 }
 
 onUnmounted(() => {
+  cancelAllQuickReplies();
   cancelComposerUpload();
   clearAllFlushTimers();
 });
@@ -1484,6 +1645,28 @@ onMounted(() => {
 
       <!-- 底部輸入列 -->
       <footer class="chat-input-area">
+        <!-- D-047：情境式快捷欄（模型建議的下一步；點按鈕會把內容放進輸入框，可修改後再送出） -->
+        <div v-if="showQuickReplyBar" class="quick-reply-bar" data-testid="quick-reply-bar">
+          <span v-if="quickReplyIsLoading" class="quick-reply-state" data-testid="quick-reply-loading">
+            <Loader2 :size="13" class="spin-icon" /> 正在想下一步…
+          </span>
+          <span v-else-if="quickReplyError" class="quick-reply-state error" data-testid="quick-reply-error">
+            沒有產生建議：{{ quickReplyError }}
+          </span>
+          <template v-else>
+            <button
+              v-for="item in quickReplyItems"
+              :key="item.label"
+              type="button"
+              class="quick-reply-btn"
+              data-testid="quick-reply-btn"
+              :title="item.prompt"
+              @click="onQuickReplyPick(item)"
+            >
+              {{ item.label }}
+            </button>
+          </template>
+        </div>
         <div class="input-wrapper">
           <!-- 上傳中即時進度列 -->
           <div
@@ -1550,12 +1733,62 @@ onMounted(() => {
             </div>
           </div>
 
+          <!-- D-046：附圖縮圖列（只有這次送出的圖片會傳給模型，舊訊息的圖片會換成文字） -->
+          <div v-if="pendingImages.length > 0" class="composer-image-bar" data-testid="composer-image-bar">
+            <div class="composer-image-list">
+              <div
+                v-for="img in pendingImages"
+                :key="img.localId"
+                :class="['composer-image-item', img.status]"
+                :title="img.error || img.filename"
+                data-testid="composer-image-item"
+              >
+                <img v-if="img.previewUrl" :src="img.previewUrl" :alt="img.filename" />
+                <span v-else class="composer-image-name">{{ img.filename }}</span>
+                <span v-if="img.status === 'uploading'" class="composer-image-state"><Loader2 :size="14" class="spin-icon" /></span>
+                <span v-else-if="img.status === 'error'" class="composer-image-state error">失敗</span>
+                <button
+                  type="button"
+                  class="composer-image-remove"
+                  data-testid="composer-image-remove"
+                  title="移除這張圖片"
+                  @click="removeImage(img.localId)"
+                >
+                  <X :size="12" />
+                </button>
+              </div>
+            </div>
+            <div class="composer-image-note" data-testid="composer-vision-note">
+              <template v-if="visionChecking">確認模型能否看圖中…</template>
+              <template v-else-if="visionInfo && visionInfo.custom_endpoint">
+                <label class="vision-toggle" data-testid="self-hosted-vision-toggle">
+                  <input
+                    type="checkbox"
+                    :checked="visionInfo.supports_vision"
+                    @change="onSelfHostedVisionToggle"
+                  />
+                  這個模型支援看圖（例如 LM Studio 載入了含 mmproj 檔案的模型）
+                </label>
+              </template>
+              <template v-else-if="visionInfo && !visionInfo.supports_vision">
+                <span class="vision-warning">目前模型「{{ selectedModel }}」不能看圖，請改選支援看圖的模型，或移除圖片。</span>
+              </template>
+              <template v-else-if="visionError">
+                <span class="vision-warning">{{ visionError }}</span>
+              </template>
+              <template v-else>
+                最多 {{ MAX_IMAGES_PER_MESSAGE }} 張。只有這次的圖片會送給模型，之後的提問只會看到圖片檔名。
+              </template>
+            </div>
+          </div>
+
           <textarea
             ref="textareaEl"
             v-model="inputText"
-            :placeholder="composerAttachment ? '輸入針對這份 PDF 的指令（留空直接按發送＝自動產生摘要）…' : '輸入訊息，或拖曳 PDF 到此處上傳…'"
+            :placeholder="composerAttachment ? '輸入針對這份 PDF 的指令（留空直接按發送＝自動產生摘要）…' : '輸入訊息，可貼上截圖，或拖曳 PDF／圖片到此處…'"
             rows="1"
             @keydown.enter.exact.prevent="sendMessage"
+            @paste="onComposerPaste"
           ></textarea>
 
           <div class="input-bar">
@@ -1570,6 +1803,37 @@ onMounted(() => {
               >
                 <Paperclip :size="15" />
                 <span>PDF 功能</span>
+              </button>
+              <button
+                type="button"
+                class="pdf-toggle-btn"
+                data-testid="attach-image-btn"
+                :disabled="isStreaming || pendingImages.length >= MAX_IMAGES_PER_MESSAGE"
+                title="附加圖片（png／jpg／webp，也可以直接貼上或拖放）"
+                @click="triggerImagePicker"
+              >
+                <ImagePlus :size="15" />
+                <span>圖片</span>
+              </button>
+              <input
+                ref="imageFileInputEl"
+                type="file"
+                class="hidden-file-input"
+                data-testid="image-file-input"
+                :accept="IMAGE_ACCEPT"
+                multiple
+                @change="onImageInputChange"
+              />
+              <button
+                type="button"
+                :class="['pdf-toggle-btn', { active: quickRepliesEnabled }]"
+                data-testid="quick-reply-toggle"
+                :aria-pressed="quickRepliesEnabled"
+                :title="quickRepliesEnabled ? '回覆後會請模型建議下一步（多呼叫一次模型，雲端模型會多佔額度）。按一下關閉' : '目前不產生下一步建議。按一下開啟'"
+                @click="toggleQuickReplies"
+              >
+                <Sparkles :size="15" />
+                <span>{{ quickRepliesEnabled ? '建議：開' : '建議：關' }}</span>
               </button>
               <span class="input-hint"><kbd>Enter</kbd> 發送　<kbd>Shift</kbd> + <kbd>Enter</kbd> 換行</span>
             </div>
@@ -1587,7 +1851,7 @@ onMounted(() => {
               v-else
               type="button"
               class="send-btn"
-              :disabled="isEstimating || (!inputText.trim() && !(composerAttachment && !composerAttachment.analysis?.is_scanned_suspected))"
+              :disabled="isEstimating || isUploadingImages || (!inputText.trim() && readyImages.length === 0 && !(composerAttachment && !composerAttachment.analysis?.is_scanned_suspected))"
               :title="isEstimating ? '正在預估費用…' : '發送'"
               @click="sendMessage"
             >
@@ -1617,6 +1881,144 @@ onMounted(() => {
   color: var(--t-text);
   position: relative;
   transition: background-color 0.25s ease;
+}
+
+/* ───────── D-047：情境式快捷欄 ───────── */
+.quick-reply-bar {
+  max-width: 960px;
+  margin: 0 auto 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.quick-reply-btn {
+  max-width: 100%;
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--t-border-strong);
+  background: var(--t-surface-2);
+  color: var(--t-text);
+  font-family: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.quick-reply-btn:hover {
+  border-color: var(--t-border-accent);
+}
+
+.quick-reply-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  color: var(--t-text-subtle);
+}
+
+.quick-reply-state.error {
+  color: var(--t-text-muted);
+}
+
+/* ───────── D-046：輸入框附圖 ───────── */
+.hidden-file-input {
+  display: none;
+}
+
+.composer-image-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 0;
+}
+
+.composer-image-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.composer-image-item {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--t-border);
+  background: var(--t-chip-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.composer-image-item.error {
+  border-color: #dc2626;
+}
+
+.composer-image-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.composer-image-name {
+  font-size: 0.65rem;
+  padding: 2px;
+  word-break: break-all;
+  color: var(--t-text-subtle);
+}
+
+.composer-image-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+  color: #ffffff;
+  font-size: 0.7rem;
+}
+
+.composer-image-state.error {
+  background: rgba(220, 38, 38, 0.6);
+}
+
+.composer-image-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.composer-image-note {
+  font-size: 0.75rem;
+  color: var(--t-text-subtle);
+}
+
+.vision-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.vision-warning {
+  color: #b45309;
 }
 
 /* ───────── 主對話區 ───────── */

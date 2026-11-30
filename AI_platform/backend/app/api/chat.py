@@ -20,6 +20,9 @@ from app.services.llm import LLMService
 from app.services.usage import UsageService, compute_request_cost, describe_tier_impact, resolve_model_pricing
 from app.services.quota import check_projected_quota
 from app.services.fake_provider import FakeProviderError
+from app.models.attachments import Attachment
+from app.core.config import settings
+from fastapi.concurrency import run_in_threadpool
 
 logger = logging.getLogger("app.api.chat")
 router = APIRouter(prefix="/api/conversations", tags=["Chat"])
@@ -185,10 +188,124 @@ class FileContentBlock(BaseModel):
 
 
 class ImageContentBlock(BaseModel):
+    # D-046：只存 attachment_id 與檔名（#7）；檔名與 mime_type 一律以資料庫為準，前端送的值會被覆寫
     type: Literal["image"]
     attachment_id: int
     mime_type: str = "image/png"
-    caption: Optional[str] = None
+    filename: Optional[str] = Field(None, max_length=255)
+    caption: Optional[str] = Field(None, max_length=500)
+
+
+def _chat_error(http_status: int, code: str, message: str, model_name: str, details: Optional[Dict[str, Any]] = None) -> None:
+    raise HTTPException(
+        status_code=http_status,
+        detail={
+            "error": {
+                "code": code,
+                "http_status": http_status,
+                "provider": None,
+                "model": model_name,
+                "api_key_alias": None,
+                "message": message,
+                "upstream_message": None,
+                "retry_after_seconds": None,
+                "suspected_windows": [],
+                "local_estimate": None,
+                "details": details or {},
+            }
+        },
+    )
+
+
+async def _validate_image_blocks(
+    db: AsyncSession,
+    conv_id: int,
+    image_blocks: List["ImageContentBlock"],
+    model_name: str,
+    base_url: Optional[str],
+) -> List[Attachment]:
+    """
+    D-046（P3-22）：檢查本次訊息的圖片。全部在建立訊息、呼叫模型之前完成，不通過就 422（不扣額度）。
+    - 張數上限 MAX_IMAGES_PER_MESSAGE
+    - 每張都必須是本對話的圖片附件
+    - 模型必須支援看圖（自架模型依使用者勾選，D-045 第 4 點）
+    """
+    max_images = int(settings.MAX_IMAGES_PER_MESSAGE)
+    if len(image_blocks) > max_images:
+        _chat_error(
+            422,
+            "TOO_MANY_IMAGES",
+            f"每則訊息最多附 {max_images} 張圖片",
+            model_name,
+            {"count": len(image_blocks), "max_images": max_images},
+        )
+    attachments: List[Attachment] = []
+    seen: set = set()
+    for blk in image_blocks:
+        if blk.attachment_id in seen:
+            _chat_error(422, "IMAGE_ATTACHMENT_INVALID", "同一張圖片重複附加", model_name)
+        seen.add(blk.attachment_id)
+        att = await db.get(Attachment, blk.attachment_id)
+        if att is None or att.conversation_id != conv_id or att.attachment_type != "image":
+            _chat_error(
+                422,
+                "IMAGE_ATTACHMENT_INVALID",
+                "找不到這張圖片，或它不屬於目前的對話，請重新附加",
+                model_name,
+                {"attachment_id": blk.attachment_id},
+            )
+        attachments.append(att)
+
+    from app.services.vision import resolve_vision_support
+
+    vision = await resolve_vision_support(model_name, base_url)
+    if not vision["supports_vision"]:
+        if vision.get("custom_endpoint"):
+            msg = (
+                f"模型「{model_name}」尚未標記為支援看圖。若它可以看圖（例如 LM Studio 載入了含 mmproj 的模型），"
+                "請在附圖區勾選「這個模型支援看圖」後再送出。"
+            )
+        else:
+            msg = f"模型「{model_name}」不支援看圖，請改選支援看圖的模型，或移除圖片後再送出。"
+        _chat_error(422, "MODEL_NO_VISION", msg, model_name, {"source": vision.get("source")})
+    return attachments
+
+
+async def _build_image_parts(storage_relpaths: List[str]) -> List[Dict[str, Any]]:
+    """
+    D-046：送出前才在記憶體讀檔、必要時縮小，轉成 OpenAI 相容的 image_url 區塊（LiteLLM 轉成各家格式）。
+    data URL 只存在這次請求的記憶體中，不寫 log、不存 DB（#7、#21）。讀檔與縮圖放 threadpool（#3）。
+    """
+    from app.services.images import build_image_data_url
+    from app.services.storage import StorageService
+
+    storage = StorageService()
+    parts: List[Dict[str, Any]] = []
+    for relpath in storage_relpaths:
+        abs_path = storage.resolve_safe_path(relpath)
+        data_url, _meta = await run_in_threadpool(
+            build_image_data_url,
+            abs_path,
+            int(settings.IMAGE_SEND_MAX_EDGE_PX),
+            int(settings.MAX_IMAGE_PIXELS),
+        )
+        parts.append({"type": "image_url", "image_url": {"url": data_url}})
+    return parts
+
+
+def _attach_images_to_last_user(messages: List[Dict[str, Any]], image_parts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """把本次圖片接到正規化後最後一則 user 訊息（Normalizer 保證最後一則為 user）。回傳新清單，不改原本的。"""
+    if not image_parts or not messages:
+        return messages
+    out = [dict(m) for m in messages]
+    last = out[-1]
+    text = str(last.get("content") or "")
+    content: List[Dict[str, Any]] = []
+    if text:
+        content.append({"type": "text", "text": text})
+    content.extend(image_parts)
+    last["content"] = content
+    return out
 
 
 def _default_block_type(v: Any) -> Any:
@@ -226,11 +343,13 @@ def resolve_usage_tokens(
     accumulated_text: str,
     final_usage: Optional[Dict[str, Any]],
     base_url: Optional[str] = None,
+    extra_input_tokens: int = 0,
 ) -> tuple[int, int, bool]:
     """
     統一解析本次對話的輸入／輸出 Token 數與是否為估算值，避免多處重複或使用粗略字數 // 4。
+    extra_input_tokens：D-046 圖片的本機預估 Token（normalized_messages 只含文字）。
     """
-    est_in = max(llm_service.estimate_tokens(model_name, normalized_messages, base_url=base_url), 1)
+    est_in = max(llm_service.estimate_tokens(model_name, normalized_messages, base_url=base_url), 1) + int(extra_input_tokens)
     est_out = llm_service.estimate_text_tokens(model_name, accumulated_text, base_url=base_url) if accumulated_text else 0
 
     if final_usage:
@@ -288,8 +407,20 @@ async def chat_stream(
 
     user_text_parts = [b.text for b in req_body.content_blocks if isinstance(b, TextContentBlock)]
     user_text = "".join(user_text_parts)
-    stored_user_blocks = [b.model_dump() for b in req_body.content_blocks]
     model_name = req_body.model
+
+    # 3.0 D-046：本次訊息的圖片（張數、歸屬、模型能否看圖）先檢查，不通過不建訊息、不呼叫模型
+    image_blocks = [b for b in req_body.content_blocks if isinstance(b, ImageContentBlock)]
+    image_attachments: List[Attachment] = []
+    if image_blocks:
+        image_attachments = await _validate_image_blocks(db, conv_id, image_blocks, model_name, effective_base_url)
+        att_by_id = {a.id: a for a in image_attachments}
+        for blk in image_blocks:
+            att = att_by_id[blk.attachment_id]
+            blk.filename = att.original_filename
+            blk.mime_type = att.mime_type
+    stored_user_blocks = [b.model_dump(exclude_none=True) if isinstance(b, ImageContentBlock) else b.model_dump() for b in req_body.content_blocks]
+    image_tokens_estimate = len(image_attachments) * int(settings.IMAGE_INPUT_TOKENS_ESTIMATE)
 
     effective_mode_id = req_body.mode_id if req_body.mode_id is not None else conv.mode_id
     mode_system_prompt: Optional[str] = None
@@ -334,7 +465,7 @@ async def chat_stream(
     projected_tokens_high = sum(
         llm_est_svc.estimate_text_tokens(model_name, str(m.get("content") or ""), base_url=effective_base_url) + 4
         for m in normalized_messages
-    )
+    ) + image_tokens_estimate
     projected_usd_high: Optional[float] = None
     tier_impact: Optional[Dict[str, Any]] = None
     if key_obj is not None and (key_obj.billing_mode or "free").lower() == "paid":
@@ -402,6 +533,19 @@ async def chat_stream(
             },
         )
 
+    # 4.2 D-046：本次圖片轉成送出用的區塊（只在記憶體）；讀檔失敗時不建訊息、不呼叫模型
+    send_messages = normalized_messages
+    if image_attachments:
+        from app.services.images import ImageError
+
+        try:
+            image_parts = await _build_image_parts([a.storage_relpath for a in image_attachments])
+        except ImageError as exc:
+            _chat_error(422, exc.code, f"無法讀取附加的圖片：{exc.message}", model_name)
+        except Exception:
+            _chat_error(422, "IMAGE_UNREADABLE", "無法讀取附加的圖片，請重新附加", model_name)
+        send_messages = _attach_images_to_last_user(normalized_messages, image_parts)
+
     # 5. 解密金鑰（若為無金鑰之本機自架服務，帶入預設佔位字串）
     if key_obj is not None:
         crypto = get_crypto_service()
@@ -443,10 +587,18 @@ async def chat_stream(
             first_file = next((b for b in req_body.content_blocks if isinstance(b, FileContentBlock)), None)
             if first_file and first_file.filename:
                 conv.title = first_file.filename[:30].strip()
+            elif image_blocks and image_blocks[0].filename:
+                conv.title = image_blocks[0].filename[:30].strip()
 
     await db.commit()
     await db.refresh(user_msg)
     await db.refresh(asst_msg)
+
+    # D-046：圖片附件記錄屬於哪一則訊息（刪除對話時與其他附件一起刪除）
+    if image_attachments:
+        for att in image_attachments:
+            att.message_id = user_msg.id
+        await db.commit()
 
     asst_msg_id = asst_msg.id
     api_key_id_val = key_obj.id if key_obj else None
@@ -493,7 +645,7 @@ async def chat_stream(
         try:
             stream = llm_service.stream_chat(
                 model_name=model_name,
-                messages=normalized_messages,
+                messages=send_messages,
                 decrypted_api_key=decrypted_key,
                 base_url=effective_base_url,
                 scenario=req_body.scenario or "normal"
@@ -547,6 +699,7 @@ async def chat_stream(
                     accumulated_text=accumulated_text,
                     final_usage=final_usage,
                     base_url=effective_base_url,
+                    extra_input_tokens=image_tokens_estimate,
                 )
 
                 yield sse_format("usage", {
@@ -636,6 +789,7 @@ async def chat_stream(
                             accumulated_text=accumulated_text,
                             final_usage=final_usage,
                             base_url=effective_base_url,
+                            extra_input_tokens=image_tokens_estimate,
                         )
                         effective_is_estimated = bool(is_aborted or is_failed or tok_is_est)
 

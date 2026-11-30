@@ -29,6 +29,10 @@ sentence-transformers==5.1.2
 transformers>=4.41.0,<5.0.0
 torch>=2.2.0,<3.0.0
 
+# Image input (Phase 3 batch 2 module D, D-046): decode / verify / downscale uploaded images.
+# Already installed as a dependency of sentence-transformers; listed here so it stays explicit.
+pillow>=11.0.0,<13.0.0
+
 # Database and ORM
 sqlalchemy>=2.0.35,<2.1.0
 aiomysql>=0.2.0,<0.3.0

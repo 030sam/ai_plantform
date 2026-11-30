@@ -1,5 +1,5 @@
 import { ref, type Ref } from 'vue';
-import { uploadAttachment, AttachmentApiError, type AttachmentItem } from '../api/attachments';
+import { uploadAttachment, AttachmentApiError, looksLikeImageFile, type AttachmentItem } from '../api/attachments';
 
 /**
  * 輸入框 PDF 快速上傳與聊天區拖放（P-12 第 2 次，自 ChatView.vue 抽出；行為不變）。
@@ -22,6 +22,8 @@ export interface PdfComposerUploadDeps {
   uploadToPanel: (file: File) => void;
   /** 面板關閉時，目前是否允許快速上傳（串流或預估中不允許） */
   canQuickUpload: () => boolean;
+  /** D-046：拖放的是圖片時交給附圖流程（不論 PDF 面板是否開啟）；未提供時維持舊行為 */
+  onImageFiles?: (files: File[]) => void;
 }
 
 export function hasDragFiles(evt: DragEvent): boolean {
@@ -65,7 +67,14 @@ export function usePdfComposerUpload(deps: PdfComposerUploadDeps) {
     evt.preventDefault();
     dragEnterCounter = 0;
     isChatDragOver.value = false;
-    const file = evt.dataTransfer?.files?.[0];
+    const droppedFiles = Array.from(evt.dataTransfer?.files ?? []);
+    // D-046：拖放圖片一律附到輸入框（可一次多張），PDF 仍走原本流程
+    const imageFiles = droppedFiles.filter((f) => looksLikeImageFile(f));
+    if (imageFiles.length > 0 && deps.onImageFiles) {
+      deps.onImageFiles(imageFiles);
+      return;
+    }
+    const file = droppedFiles[0];
     if (!file) return;
     // D-035：PDF 功能面板開啟時，拖放一律交給面板上傳（加入面板清單並設為目前檔案），不走聊天快速上傳
     if (deps.isPdfPanelOpen()) {

@@ -2,9 +2,10 @@
 PDF 附件管理、預估確認與快速功能目錄 API (P2-03, P2-06, P2-11, P2-16)
 
 端點清單 (依 09-phase2-api-contract.md)：
-- POST   /api/conversations/{conv_id}/attachments   上傳 PDF、驗證、UUID 存檔、sha256 去重、抽取與掃描檔偵測
+- POST   /api/conversations/{conv_id}/attachments   上傳 PDF 或圖片（D-046）、驗證、UUID 存檔、sha256 去重；PDF 另做抽取與掃描檔偵測
 - GET    /api/conversations/{conv_id}/attachments   列出對話附件（不含伺服器路徑與全文）
 - DELETE /api/attachments/{attachment_id}           刪除 DB 列與實檔／sidecar（204）
+- GET    /api/attachments/{attachment_id}/content   取得圖片原檔（只限圖片附件，供縮圖顯示，D-046）
 - POST   /api/attachments/{attachment_id}/estimate  切塊與 Token／費用預估（不呼叫模型）
 - GET    /api/pdf-actions                           取得預設快速功能公開目錄（不含提示詞）
 （第三階段 OCR 端點在 api/ocr.py，D-042）
@@ -16,6 +17,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,8 +50,17 @@ from app.services.pdf_chunker import (
 )
 from app.services.pdf_index import RetrievalNoMatchError
 from app.services.quota import check_projected_quota
+from app.services.images import (
+    ImageError,
+    ImageTooManyPixelsError,
+    content_type_matches,
+    format_from_extension,
+    is_image_filename,
+    probe_image_file,
+)
 from app.services.storage import (
     AttachmentTooLargeError,
+    InvalidImageHeaderError,
     InvalidPDFHeaderError,
     StorageService,
 )
@@ -73,6 +85,11 @@ class AttachmentAnalysisResponse(BaseModel):
     ocr_engine: Optional[str] = None
 
 
+class ImageMetaResponse(BaseModel):
+    width: int
+    height: int
+
+
 class AttachmentResponse(BaseModel):
     id: int
     conversation_id: int
@@ -81,6 +98,8 @@ class AttachmentResponse(BaseModel):
     mime_type: str
     file_size_bytes: int
     analysis: Optional[AttachmentAnalysisResponse] = None
+    # D-046：圖片附件的寬高（PDF 為 null）
+    image: Optional[ImageMetaResponse] = None
     created_at: datetime.datetime
     deduplicated: bool = False
 
@@ -146,6 +165,7 @@ def _to_attachment_response(
     att: Attachment,
     stats: Optional[Dict[str, Any]],
     deduplicated: bool = False,
+    image_meta: Optional[Dict[str, int]] = None,
 ) -> AttachmentResponse:
     return AttachmentResponse(
         id=att.id,
@@ -155,9 +175,114 @@ def _to_attachment_response(
         mime_type=att.mime_type,
         file_size_bytes=int(att.file_size_bytes),
         analysis=_to_analysis_response(stats),
+        image=ImageMetaResponse(**image_meta) if image_meta else None,
         created_at=att.created_at,
         deduplicated=deduplicated,
     )
+
+
+async def _probe_stored_image(storage: StorageService, att: Attachment) -> Optional[Dict[str, int]]:
+    """讀取已存圖片的寬高（只讀檔頭，放 threadpool，#3）；讀不到時回傳 None，不影響列表。"""
+    fmt = format_from_extension(att.storage_relpath)
+    if fmt is None:
+        return None
+    try:
+        abs_path = storage.resolve_safe_path(att.storage_relpath)
+        info = await run_in_threadpool(probe_image_file, abs_path, fmt[0], int(settings.MAX_IMAGE_PIXELS))
+        return {"width": info.width, "height": info.height}
+    except Exception:
+        return None
+
+
+async def _upload_image(
+    conv_id: int,
+    file: UploadFile,
+    display_filename: str,
+    response: Response,
+    db: AsyncSession,
+) -> AttachmentResponse:
+    """
+    D-046（P3-20）：圖片上傳。副檔名、Content-Type、檔頭魔術位元組三者一致，大小邊讀邊檢查，
+    再以 Pillow 驗證可解碼與像素上限（#21）。任何一步失敗都會刪除已寫入的檔案。
+    """
+    ext_fmt = format_from_extension(display_filename)
+    assert ext_fmt is not None
+    expected_fmt, expected_mime = ext_fmt
+
+    content_type = (file.content_type or "").split(";")[0].strip().lower()
+    if not content_type_matches(expected_fmt, content_type):
+        _raise_api_error(
+            415,
+            "ATTACHMENT_TYPE_UNSUPPORTED",
+            f"圖片的 Content-Type 必須與副檔名相符（{expected_mime}）",
+            details={"content_type": content_type or None},
+        )
+
+    storage = StorageService()
+    try:
+        relpath, sha256_hex, file_size, detected = await storage.stream_save_image(conv_id, file)
+    except AttachmentTooLargeError as exc:
+        _raise_api_error(
+            413,
+            "ATTACHMENT_TOO_LARGE",
+            f"圖片大小超過上限（{exc.max_bytes // (1024 * 1024)} MB）",
+            details={"max_bytes": exc.max_bytes},
+        )
+    except InvalidImageHeaderError:
+        _raise_api_error(415, "ATTACHMENT_TYPE_UNSUPPORTED", "檔案為空或不是有效的 png／jpg／webp 圖片")
+
+    if detected != expected_fmt:
+        await storage.delete_file(relpath)
+        _raise_api_error(415, "ATTACHMENT_TYPE_UNSUPPORTED", "圖片內容與副檔名不符")
+
+    try:
+        info = await run_in_threadpool(
+            probe_image_file, storage.resolve_safe_path(relpath), detected, int(settings.MAX_IMAGE_PIXELS)
+        )
+    except ImageTooManyPixelsError as exc:
+        await storage.delete_file(relpath)
+        _raise_api_error(
+            422,
+            exc.code,
+            exc.message,
+            details={"width": exc.width, "height": exc.height, "max_pixels": exc.max_pixels},
+        )
+    except ImageError as exc:
+        await storage.delete_file(relpath)
+        _raise_api_error(422, exc.code, exc.message)
+
+    image_meta = {"width": info.width, "height": info.height}
+
+    # 同對話 sha256 去重
+    dup_stmt = (
+        select(Attachment)
+        .where(
+            Attachment.conversation_id == conv_id,
+            Attachment.sha256 == sha256_hex,
+            Attachment.attachment_type == "image",
+        )
+        .order_by(Attachment.id.asc())
+    )
+    existing = (await db.execute(dup_stmt)).scalars().first()
+    if existing is not None:
+        await storage.delete_file(relpath)
+        response.status_code = status.HTTP_200_OK
+        return _to_attachment_response(existing, None, deduplicated=True, image_meta=image_meta)
+
+    att = Attachment(
+        conversation_id=conv_id,
+        message_id=None,
+        attachment_type="image",
+        original_filename=display_filename,
+        mime_type=info.mime_type,
+        file_size_bytes=file_size,
+        storage_relpath=relpath,
+        sha256=sha256_hex,
+    )
+    db.add(att)
+    await db.commit()
+    await db.refresh(att)
+    return _to_attachment_response(att, None, deduplicated=False, image_meta=image_meta)
 
 
 @router.post(
@@ -177,11 +302,18 @@ async def upload_attachment(
 
     raw_filename = (file.filename or "").strip()
     base_name = Path(raw_filename.replace("\\", "/")).name if raw_filename else ""
+
+    # D-046：圖片（png／jpg／webp）走圖片驗證流程
+    if base_name and is_image_filename(base_name):
+        suffix = Path(base_name).suffix
+        display_name = base_name if len(base_name) <= 255 else f"{Path(base_name).stem[:255 - len(suffix)]}{suffix}"
+        return await _upload_image(conv_id, file, display_name, response, db)
+
     if not base_name or Path(base_name).suffix.lower() != ".pdf":
         _raise_api_error(
             415,
             "ATTACHMENT_TYPE_UNSUPPORTED",
-            "僅支援 .pdf 副檔名的 PDF 檔案",
+            "僅支援 PDF（.pdf）與圖片（.png、.jpg、.webp）",
         )
     if len(base_name) > 255:
         display_filename = f"{Path(base_name).stem[:251]}.pdf"
@@ -288,6 +420,9 @@ async def list_attachments(conv_id: int, db: AsyncSession = Depends(get_db)):
 
     items: List[AttachmentResponse] = []
     for att in rows:
+        if att.attachment_type == "image":
+            items.append(_to_attachment_response(att, None, image_meta=await _probe_stored_image(storage, att)))
+            continue
         sidecar = None
         try:
             sidecar = await storage.read_json_sidecar(att.storage_relpath)
@@ -312,6 +447,30 @@ async def delete_attachment(attachment_id: int, db: AsyncSession = Depends(get_d
     return None
 
 
+@router.get("/attachments/{attachment_id}/content")
+async def get_attachment_content(attachment_id: int, db: AsyncSession = Depends(get_db)):
+    """
+    D-046：回傳圖片原檔供前端縮圖與檢視。只限圖片附件（PDF 原文不經此端點外流，#22）；
+    回應不含伺服器路徑，下載檔名一律用伺服器產生的名稱。
+    """
+    att = await db.get(Attachment, attachment_id)
+    if not att or att.attachment_type != "image":
+        _raise_api_error(404, "NOT_FOUND", "找不到指定的圖片")
+    storage = StorageService()
+    try:
+        abs_path = storage.resolve_safe_path(att.storage_relpath)
+    except Exception:
+        _raise_api_error(404, "NOT_FOUND", "找不到指定的圖片")
+    exists = await run_in_threadpool(abs_path.is_file)
+    if not exists:
+        _raise_api_error(404, "NOT_FOUND", "圖片檔案已不存在")
+    return FileResponse(
+        abs_path,
+        media_type=att.mime_type,
+        headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.post("/attachments/{attachment_id}/estimate")
 async def estimate_attachment(
     attachment_id: int,
@@ -321,6 +480,8 @@ async def estimate_attachment(
     att = await db.get(Attachment, attachment_id)
     if not att:
         _raise_api_error(404, "NOT_FOUND", "找不到指定的附件")
+    if att.attachment_type == "image":
+        _raise_api_error(422, "ATTACHMENT_NOT_PDF", "PDF 功能只支援 PDF 附件；圖片請直接附在訊息裡")
 
     key_obj: Optional[APIKey] = None
     if req.api_key_id is not None:

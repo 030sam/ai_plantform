@@ -78,6 +78,16 @@ class Settings(BaseSettings):
     OCR_VISION_INPUT_TOKENS_PER_PAGE: int = 1800
     OCR_VISION_OUTPUT_TOKENS_PER_PAGE: int = 1500
 
+    # 第三階段第二批模組 D：圖片輸入（D-045 / D-046）
+    # 單張大小上限（MB）、像素數上限（防解壓縮炸彈）、每則訊息最多幾張
+    MAX_IMAGE_MB: int = 10
+    MAX_IMAGE_PIXELS: int = 40_000_000
+    MAX_IMAGES_PER_MESSAGE: int = 4
+    # 送出前長邊超過此值就在記憶體縮小（原檔不變）
+    IMAGE_SEND_MAX_EDGE_PX: int = 2048
+    # 額度預檢時每張圖片的預估輸入 Token（本機估算，實際以供應商回報為準）
+    IMAGE_INPUT_TOKENS_ESTIMATE: int = 1600
+
     @field_validator("STORAGE_DIR", mode="before")
     @classmethod
     def _default_storage_dir(cls, v):

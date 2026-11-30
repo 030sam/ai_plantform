@@ -45,7 +45,6 @@ onMounted(() => {
           <span class="app-sub">Multi-Model Local Console</span>
         </div>
         <!-- LIVE / 離線模式標示已移到「金鑰管理 > 模型單價管理」標題旁（KeysView.vue） -->
-        </div>
       </div>
 
       <div class="header-right">

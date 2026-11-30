@@ -111,7 +111,8 @@ async def pdf_run_stream(
 
     # 3. 驗證附件存在且屬於此對話
     att = await db.get(Attachment, req_body.attachment_id)
-    if not att or att.conversation_id != conv_id:
+    if not att or att.conversation_id != conv_id or att.attachment_type == "image":
+        # D-046：圖片附件不能走 PDF 流程
         _raise_pdf_run_error(404, "NOT_FOUND", "找不到指定的 PDF 附件")
 
     # 4. 讀取 sidecar 並檢查是否為掃描疑似檔（嚴禁呼叫模型）

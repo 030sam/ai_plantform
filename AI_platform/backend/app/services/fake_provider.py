@@ -89,6 +89,18 @@ class FakeProvider:
             _extract_message_text(m) for m in messages if m.get("role") == "user"
         )
 
+        # D-047：情境式快捷欄的建議請求，回傳固定的 JSON（包在 ```json 內，順便驗證解析）
+        from app.services.quick_replies import QUICK_REPLY_MARKER
+
+        if QUICK_REPLY_MARKER in combined_user_text:
+            return (
+                "```json\n"
+                '[{"label": "舉個例子", "prompt": "請針對剛才的回答舉一個具體例子。"}, '
+                '{"label": "整理重點", "prompt": "請把剛才的回答整理成三點重點。"}, '
+                '{"label": "再簡單一點", "prompt": "請用更簡單的方式再解釋一次。"}]\n'
+                "```"
+            )
+
         # D-042：視覺模型 OCR（每頁一次呼叫），回傳固定的模擬辨識文字（足以通過掃描檔門檻）
         ocr_match = re.search(r'<ocr_page page="(\d+)"', combined_user_text)
         if ocr_match:
@@ -117,6 +129,13 @@ class FakeProvider:
             return f"[CHUNK_{idx}] 【{model} 分塊處理 {idx}/{total}（頁 {pages}）】本塊已完成分析與重點整理。"
 
         last_prompt = _extract_message_text(messages[-1]) if messages else ""
+        # D-046：本次訊息附圖時，回應帶 [IMAGES_n] 標記，供測試確認圖片確實送出（不解讀圖片內容）
+        last_content = messages[-1].get("content") if messages else None
+        image_count = 0
+        if isinstance(last_content, list):
+            image_count = sum(1 for part in last_content if isinstance(part, dict) and part.get("type") == "image_url")
+        if image_count:
+            return f"[IMAGES_{image_count}] 【{model} 模擬回應】已收到 {image_count} 張圖片與文字「{last_prompt[:15]}」：本機 Mock 調度成功。"
         return f"【{model} 模擬回應】針對「{last_prompt[:15]}」：本機 Mock 調度成功，系統串流運作正常。"
 
     def validate_message_structure(self, messages: List[Dict[str, Any]], provider: str = "gemini"):
