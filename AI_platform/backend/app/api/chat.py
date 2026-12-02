@@ -3,7 +3,7 @@ import re
 import asyncio
 import datetime
 import logging
-from typing import Annotated, List, Literal, Optional, Dict, Any, Union
+from typing import Annotated, Awaitable, Callable, List, Literal, Optional, Dict, Any, Tuple, Union
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
@@ -363,6 +363,73 @@ def resolve_usage_tokens(
     return est_in, est_out, True
 
 
+
+PersistTurn = Callable[[Optional[APIKey]], Awaitable[Tuple[int, int]]]
+
+
+async def resolve_key_and_base_url(
+    db: AsyncSession, api_key_id: Optional[int], base_url: Optional[str]
+) -> Tuple[Optional[APIKey], Optional[str]]:
+    """驗證金鑰或自架 API 位置（P-06）；/chat 與 D-048 重跑／重新生成／編輯共用。"""
+    key_obj = None
+    if api_key_id is not None:
+        repo = KeysRepository(db)
+        key_obj = await repo.get_by_id(api_key_id, include_deleted=False)
+        if not key_obj:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"error": {"code": "KEY_UNUSABLE", "message": "此金鑰不存在或已被刪除，無法發送訊息"}}
+            )
+
+    try:
+        effective_base_url = resolve_effective_base_url(key_obj, base_url)
+    except BaseUrlOverrideError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": {"code": "KEY_UNUSABLE", "message": str(exc)}},
+        )
+
+    if key_obj is None and not effective_base_url:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": {"code": "KEY_UNUSABLE", "message": "請先選擇可用 API Key，或設定自架 API 位置"}}
+        )
+    return key_obj, effective_base_url
+
+
+async def load_context_rows(db: AsyncSession, conv_id: int, before_id: Optional[int] = None) -> List[Message]:
+    """
+    載入要送給模型的歷史訊息（依 id 排序）。D-048：去掉隱藏的訊息，且每組回答只留被選為後續上下文的那一份
+    （MessageNormalizer 會合併連續的 assistant 訊息，沒先過濾的話多份回答會被合併送出）。
+    before_id：只取 id 小於它的訊息（重跑／編輯時只送「到那個問題之前」的歷史）。
+    """
+    from app.services.answer_groups import filter_context_rows
+
+    stmt = select(Message).where(Message.conversation_id == conv_id)
+    if before_id is not None:
+        stmt = stmt.where(Message.id < before_id)
+    rows = (await db.execute(stmt.order_by(Message.id.asc()))).scalars().all()
+    return filter_context_rows(rows)
+
+
+async def validate_stored_image_blocks(
+    db: AsyncSession,
+    conv_id: int,
+    stored_blocks: List[Dict[str, Any]],
+    model_name: str,
+    base_url: Optional[str],
+) -> List[Attachment]:
+    """D-048：重跑／重新生成／編輯時，把已存的圖片區塊照 D-046 規則重新檢查（新模型必須能看圖）。"""
+    image_blocks = [
+        ImageContentBlock(**{k: v for k, v in b.items() if k in ("type", "attachment_id", "mime_type", "filename", "caption")})
+        for b in stored_blocks
+        if isinstance(b, dict) and b.get("type") == "image" and isinstance(b.get("attachment_id"), int)
+    ]
+    if not image_blocks:
+        return []
+    return await _validate_image_blocks(db, conv_id, image_blocks, model_name, base_url)
+
+
 @router.post("/{conv_id}/chat")
 async def chat_stream(
     conv_id: int,
@@ -376,34 +443,7 @@ async def chat_stream(
         raise HTTPException(status_code=404, detail="對話室不存在")
 
     # 2. 驗證金鑰或自架 API 位置
-    key_obj = None
-    if req_body.api_key_id is not None:
-        repo = KeysRepository(db)
-        key_obj = await repo.get_by_id(req_body.api_key_id, include_deleted=False)
-        if not key_obj:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={"error": {"code": "KEY_UNUSABLE", "message": "此金鑰不存在或已被刪除，無法發送訊息"}}
-            )
-
-    try:
-        effective_base_url = resolve_effective_base_url(key_obj, req_body.base_url)
-    except BaseUrlOverrideError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"error": {"code": "KEY_UNUSABLE", "message": str(exc)}},
-        )
-
-    if key_obj is None and not effective_base_url:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"error": {"code": "KEY_UNUSABLE", "message": "請先選擇可用 API Key，或設定自架 API 位置"}}
-        )
-
-    # 3. 載入對話歷史並依序執行：滑動視窗 -> MessageNormalizer (P2-10 / Q31-A)
-    #    並於送往額度預檢前估算本次請求 Token（P-09）
-    from app.services.context_window import ContextWindowService
-    from app.normalizer.message_normalizer import MessageNormalizer
+    key_obj, effective_base_url = await resolve_key_and_base_url(db, req_body.api_key_id, req_body.base_url)
 
     user_text_parts = [b.text for b in req_body.content_blocks if isinstance(b, TextContentBlock)]
     user_text = "".join(user_text_parts)
@@ -420,22 +460,105 @@ async def chat_stream(
             blk.filename = att.original_filename
             blk.mime_type = att.mime_type
     stored_user_blocks = [b.model_dump(exclude_none=True) if isinstance(b, ImageContentBlock) else b.model_dump() for b in req_body.content_blocks]
+
+    # 3. 載入對話歷史（D-048：隱藏的訊息與沒被選為上下文的回答不送）
+    history_rows = await load_context_rows(db, conv_id)
+
+    async def persist(key: Optional[APIKey]) -> Tuple[int, int]:
+        # 6. 建立 user 訊息與 assistant 佔位訊息（P-04：初始 status="streaming"）
+        user_msg = Message(
+            conversation_id=conv_id,
+            role="user",
+            status="completed",
+            content_blocks=stored_user_blocks,
+            api_key_id=key.id if key else None,
+            model=model_name,
+            created_at=datetime.datetime.now(datetime.timezone.utc)
+        )
+        db.add(user_msg)
+
+        asst_msg = Message(
+            conversation_id=conv_id,
+            role="assistant",
+            status="streaming",
+            content_blocks=[{"type": "text", "text": ""}],
+            api_key_id=key.id if key else None,
+            model=model_name,
+            created_at=datetime.datetime.now(datetime.timezone.utc)
+        )
+        db.add(asst_msg)
+
+        # 若對話為預設標題，以第一則前 30 字命名 (Q7 選項 A)
+        if conv.title == "新對話":
+            if user_text:
+                conv.title = user_text[:30].strip()
+            else:
+                first_file = next((b for b in req_body.content_blocks if isinstance(b, FileContentBlock)), None)
+                if first_file and first_file.filename:
+                    conv.title = first_file.filename[:30].strip()
+                elif image_blocks and image_blocks[0].filename:
+                    conv.title = image_blocks[0].filename[:30].strip()
+
+        await db.commit()
+        await db.refresh(user_msg)
+        await db.refresh(asst_msg)
+
+        # D-046：圖片附件記錄屬於哪一則訊息（刪除對話時與其他附件一起刪除）
+        if image_attachments:
+            for att in image_attachments:
+                att.message_id = user_msg.id
+            await db.commit()
+        return user_msg.id, asst_msg.id
+
+    return await start_chat_turn(
+        request=request,
+        db=db,
+        conv=conv,
+        key_obj=key_obj,
+        effective_base_url=effective_base_url,
+        model_name=model_name,
+        mode_id=req_body.mode_id,
+        scenario=req_body.scenario,
+        confirm_tiered_pricing=req_body.confirm_tiered_pricing,
+        history_rows=history_rows,
+        current_user_blocks=stored_user_blocks,
+        image_attachments=image_attachments,
+        persist=persist,
+    )
+
+
+async def start_chat_turn(
+    *,
+    request: Request,
+    db: AsyncSession,
+    conv: Conversation,
+    key_obj: Optional[APIKey],
+    effective_base_url: Optional[str],
+    model_name: str,
+    mode_id: Optional[int],
+    scenario: Optional[str],
+    confirm_tiered_pricing: bool,
+    history_rows: List[Message],
+    current_user_blocks: List[Dict[str, Any]],
+    image_attachments: List[Attachment],
+    persist: PersistTurn,
+) -> StreamingResponse:
+    """
+    一輪回答的共用流程（/chat 與 D-048 重跑／重新生成／編輯共用）：
+    滑動視窗 → MessageNormalizer → 額度預檢 → 階梯價同意 → 圖片 → 解密 → persist() 寫入訊息 → SSE 串流與收尾。
+    persist 只在所有檢查都通過後才呼叫；檢查不通過時資料庫不會有任何變動、也不會呼叫模型。
+    """
+    from app.services.context_window import ContextWindowService
+    from app.normalizer.message_normalizer import MessageNormalizer
+
     image_tokens_estimate = len(image_attachments) * int(settings.IMAGE_INPUT_TOKENS_ESTIMATE)
 
-    effective_mode_id = req_body.mode_id if req_body.mode_id is not None else conv.mode_id
+    effective_mode_id = mode_id if mode_id is not None else conv.mode_id
     mode_system_prompt: Optional[str] = None
     if effective_mode_id is not None:
         mode_obj = await db.get(ChatMode, effective_mode_id)
         if mode_obj and mode_obj.system_prompt and mode_obj.system_prompt.strip():
             mode_system_prompt = mode_obj.system_prompt.strip()
-
-    hist_stmt = (
-        select(Message)
-        .where(Message.conversation_id == conv_id)
-        .order_by(Message.id.asc())
-    )
-    hist_res = await db.execute(hist_stmt)
-    history_rows = hist_res.scalars().all()
 
     raw_history = [
         {
@@ -448,7 +571,7 @@ async def chat_stream(
     raw_history.append({
         "role": "user",
         "status": "completed",
-        "content": stored_user_blocks,
+        "content": current_user_blocks,
     })
 
     window_service = ContextWindowService()
@@ -505,7 +628,7 @@ async def chat_stream(
         )
 
     # 4.1 D-034：長上下文階梯價必須經使用者同意才送出（未同意前不建訊息、不呼叫上游）
-    if tier_impact is not None and not req_body.confirm_tiered_pricing:
+    if tier_impact is not None and not confirm_tiered_pricing:
         err_provider = llm_est_svc.get_model_info(model_name, base_url=effective_base_url).get("provider", "unknown")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -556,51 +679,8 @@ async def chat_stream(
     else:
         decrypted_key = "local-no-key"
 
-    # 6. 建立 user 訊息與 assistant 佔位訊息（P-04：初始 status="streaming"）
-    user_msg = Message(
-        conversation_id=conv_id,
-        role="user",
-        status="completed",
-        content_blocks=stored_user_blocks,
-        api_key_id=key_obj.id if key_obj else None,
-        model=model_name,
-        created_at=datetime.datetime.now(datetime.timezone.utc)
-    )
-    db.add(user_msg)
-
-    asst_msg = Message(
-        conversation_id=conv_id,
-        role="assistant",
-        status="streaming",
-        content_blocks=[{"type": "text", "text": ""}],
-        api_key_id=key_obj.id if key_obj else None,
-        model=model_name,
-        created_at=datetime.datetime.now(datetime.timezone.utc)
-    )
-    db.add(asst_msg)
-
-    # 若對話為預設標題，以第一則前 30 字命名 (Q7 選項 A)
-    if conv.title == "新對話":
-        if user_text:
-            conv.title = user_text[:30].strip()
-        else:
-            first_file = next((b for b in req_body.content_blocks if isinstance(b, FileContentBlock)), None)
-            if first_file and first_file.filename:
-                conv.title = first_file.filename[:30].strip()
-            elif image_blocks and image_blocks[0].filename:
-                conv.title = image_blocks[0].filename[:30].strip()
-
-    await db.commit()
-    await db.refresh(user_msg)
-    await db.refresh(asst_msg)
-
-    # D-046：圖片附件記錄屬於哪一則訊息（刪除對話時與其他附件一起刪除）
-    if image_attachments:
-        for att in image_attachments:
-            att.message_id = user_msg.id
-        await db.commit()
-
-    asst_msg_id = asst_msg.id
+    # 6. 所有檢查通過後才寫入訊息（/chat 建立新訊息；D-048 各動作各自處理）
+    user_msg_id, asst_msg_id = await persist(key_obj)
     api_key_id_val = key_obj.id if key_obj else None
     api_key_alias = key_obj.alias if key_obj else "自架 API"
     api_key_billing = key_obj.billing_mode if key_obj else "free"
@@ -615,7 +695,7 @@ async def chat_stream(
 
         # 首先發送 meta 事件
         yield sse_format("meta", {
-            "user_message_id": user_msg.id,
+            "user_message_id": user_msg_id,
             "assistant_message_id": asst_msg_id
         })
 
@@ -648,7 +728,7 @@ async def chat_stream(
                 messages=send_messages,
                 decrypted_api_key=decrypted_key,
                 base_url=effective_base_url,
-                scenario=req_body.scenario or "normal"
+                scenario=scenario or "normal"
             )
             stream_iter = stream.__aiter__()
 

@@ -8,6 +8,7 @@ from app.core.database import get_db
 from app.models.attachments import Attachment
 from app.models.conversations import Conversation
 from app.models.messages import Message
+from app.services.answer_groups import context_answer_ids, is_hidden
 from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/conversations", tags=["Conversations"])
@@ -43,6 +44,8 @@ class MessageResponse(BaseModel):
     model: Optional[str]
     usage: Optional[dict]
     metadata: Optional[dict] = None
+    # D-048：這份回答是不是後續對話會送給模型的那一份（同一個問題有多份回答時）；使用者訊息為 None
+    is_context_answer: Optional[bool] = None
     created_at: datetime.datetime
 
 
@@ -145,7 +148,10 @@ async def get_conversation_messages(conv_id: int, db: AsyncSession = Depends(get
         raise HTTPException(status_code=404, detail="找不到該對話室")
     stmt = select(Message).where(Message.conversation_id == conv_id).order_by(Message.id.asc())
     result = await db.execute(stmt)
-    msgs = result.scalars().all()
+    # D-048：被「編輯訊息」或「重新生成」取代的訊息隱藏保留在資料庫，不回傳給畫面
+    all_rows = result.scalars().all()
+    context_ids = context_answer_ids(all_rows)
+    msgs = [m for m in all_rows if not is_hidden(m)]
     return [
         MessageResponse(
             id=m.id,
@@ -157,6 +163,7 @@ async def get_conversation_messages(conv_id: int, db: AsyncSession = Depends(get
             model=m.model,
             usage=m.usage,
             metadata=m.metadata_,
+            is_context_answer=(m.id in context_ids) if m.role == "assistant" else None,
             created_at=m.created_at
         ) for m in msgs
     ]

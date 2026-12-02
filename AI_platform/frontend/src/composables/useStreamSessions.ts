@@ -28,7 +28,8 @@ export interface ConvStreamSession {
 export interface StartStreamOptions {
   modelName: string;
   isPdfRunning: boolean;
-  pendingUserMsg: ChatMessage;
+  /** D-048：重跑／重新生成沒有新的使用者訊息，可省略 */
+  pendingUserMsg?: ChatMessage | null;
   pdfProgress?: PdfStreamingProgress | null;
   lastProgressSnapshot?: Record<string, any> | null;
 }
@@ -63,7 +64,7 @@ export function useStreamSessions(activeConvId: Ref<number | null>) {
       isPdfRunning: options.isPdfRunning,
       modelName: options.modelName,
       abortController: new AbortController(),
-      pendingUserMsg: options.pendingUserMsg,
+      pendingUserMsg: options.pendingUserMsg ?? null,
       displayedText: '',
       pendingBuffer: '',
       flushTimer: null,

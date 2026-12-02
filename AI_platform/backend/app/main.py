@@ -18,6 +18,7 @@ from app.api.pdf_run import router as pdf_run_router
 from app.api.ocr import router as ocr_router
 from app.api.vision_models import router as vision_models_router
 from app.api.quick_replies import router as quick_replies_router
+from app.api.message_actions import router as message_actions_router
 from app.services.llm import litellm_offline_status
 from app.services.embedding import embedding_status
 
@@ -85,6 +86,7 @@ app.include_router(pdf_run_router)
 app.include_router(ocr_router)
 app.include_router(vision_models_router)
 app.include_router(quick_replies_router)
+app.include_router(message_actions_router)
 
 
 @app.get("/api/health", tags=["Health"])

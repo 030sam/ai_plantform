@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { User, Sparkles, Square, TriangleAlert, FileText, OctagonAlert } from 'lucide-vue-next';
+import { computed } from 'vue';
+import { User, Sparkles, Square, TriangleAlert, FileText, OctagonAlert, Pencil, RotateCcw, Check } from 'lucide-vue-next';
 import { renderMarkdown } from '../utils/markdown';
 import { attachmentContentUrl, formatMissingField, type StructuredErrorPayload } from '../api/attachments';
+import { buildDisplayItems, answerLabels, isUsableAnswer, isPdfAnswer, hasFileBlock } from '../utils/answerGroups';
 
 export interface MessageContentBlock {
   type: string;
@@ -31,6 +33,8 @@ export interface ChatMessage {
   api_key_id?: number;
   model?: string;
   usage?: { input_tokens: number; output_tokens: number; is_estimated: boolean; calls?: number };
+  /** D-048：同一個問題有多份回答時，這份是不是後續對話會用的那一份（後端計算） */
+  is_context_answer?: boolean | null;
   metadata?: {
     action_id?: string;
     params?: Record<string, any>;
@@ -42,9 +46,88 @@ export interface ChatMessage {
   created_at: string;
 }
 
-defineProps<{
-  messages: ChatMessage[];
+const props = withDefaults(
+  defineProps<{
+    messages: ChatMessage[];
+    /** 正在產生回覆、預估或上傳中：隱藏編輯／重新生成等按鈕 */
+    busy?: boolean;
+    /** D-048：正在編輯的使用者訊息 id 與草稿（由 ChatView 保管，送出失敗時草稿不會不見） */
+    editingId?: number | null;
+    editDraft?: string;
+  }>(),
+  { busy: false, editingId: null, editDraft: '' }
+);
+
+const emit = defineEmits<{
+  (e: 'start-edit', msg: ChatMessage): void;
+  (e: 'cancel-edit'): void;
+  (e: 'update:editDraft', text: string): void;
+  (e: 'submit-edit', msg: ChatMessage, text: string): void;
+  (e: 'regenerate', msg: ChatMessage): void;
+  (e: 'use-as-context', msg: ChatMessage): void;
 }>();
+
+interface RowGroup {
+  key: string;
+  msgs: ChatMessage[];
+  multi: boolean;
+  labels: Record<number, string>;
+  contextAnswerId: number | null;
+  isLatestAnswers: boolean;
+  pdf: boolean;
+}
+
+// D-048：同一個問題的多份回答併成一組並排顯示；其他訊息照舊一則一列
+const rowGroups = computed<RowGroup[]>(() => {
+  const items = buildDisplayItems(props.messages);
+  const lastIdx = items.length - 1;
+  return items.map((item, idx) => {
+    if (item.kind === 'message') {
+      return { key: `m${item.msg.id}`, msgs: [item.msg], multi: false, labels: {}, contextAnswerId: null, isLatestAnswers: false, pdf: false };
+    }
+    const g = item.group;
+    const prev = idx > 0 ? items[idx - 1] : null;
+    const question = prev && prev.kind === 'message' && prev.msg.role === 'user' ? prev.msg : null;
+    return {
+      key: `g${g.rootId}`,
+      msgs: g.answers,
+      multi: g.answers.length > 1,
+      labels: answerLabels(g.answers),
+      contextAnswerId: g.contextAnswerId,
+      isLatestAnswers: idx === lastIdx,
+      pdf: g.answers.some(isPdfAnswer) || (question ? hasFileBlock(question) : false),
+    };
+  });
+});
+
+function roleName(group: RowGroup, msg: ChatMessage): string {
+  if (msg.role === 'user') return '您';
+  return group.labels[msg.id] || msg.model || 'AI 助手';
+}
+
+function canEdit(msg: ChatMessage): boolean {
+  return !props.busy && msg.role === 'user' && msg.status === 'completed' && !hasFileBlock(msg);
+}
+
+function canRegenerate(group: RowGroup, msg: ChatMessage): boolean {
+  return !props.busy && msg.role === 'assistant' && group.isLatestAnswers && !group.pdf && msg.status !== 'streaming';
+}
+
+function canUseAsContext(group: RowGroup, msg: ChatMessage): boolean {
+  return !props.busy && group.multi && group.contextAnswerId !== msg.id && isUsableAnswer(msg);
+}
+
+/** 編輯時會從畫面移除的訊息數（這則之後的全部） */
+function followingCount(msg: ChatMessage): number {
+  const idx = props.messages.findIndex((m) => m.id === msg.id);
+  return idx >= 0 ? props.messages.length - idx - 1 : 0;
+}
+
+function onSubmitEdit(msg: ChatMessage) {
+  const text = props.editDraft.trim();
+  if (!text && getImageBlocks(msg).length === 0) return;
+  emit('submit-edit', msg, text);
+}
 
 function getFileBlocks(msg: ChatMessage): MessageContentBlock[] {
   if (!msg.content_blocks) return [];
@@ -117,9 +200,16 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
 <template>
   <div class="message-history">
     <div
-      v-for="msg in messages"
+      v-for="group in rowGroups"
+      :key="group.key"
+      :class="['row-group', { 'answer-group': group.multi }]"
+      :data-testid="group.multi ? 'answer-group' : undefined"
+    >
+    <div
+      v-for="msg in group.msgs"
       :key="msg.id"
-      :class="['message-row', msg.role, msg.status]"
+      :class="['message-row', msg.role, msg.status, { 'in-group': group.multi }]"
+      :data-testid="msg.role === 'assistant' ? 'answer-card' : undefined"
     >
       <div class="message-avatar">
         <User v-if="msg.role === 'user'" :size="17" />
@@ -128,7 +218,13 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
 
       <div class="message-bubble">
         <div class="message-header">
-          <span class="role-name">{{ msg.role === 'user' ? '您' : (msg.model || 'AI 助手') }}</span>
+          <span class="role-name" data-testid="role-name">{{ roleName(group, msg) }}</span>
+          <span
+            v-if="group.multi && msg.role === 'assistant' && group.contextAnswerId === msg.id"
+            class="status-tag context"
+            data-testid="context-tag"
+            title="之後繼續聊天時，模型會看到這一份回答"
+          ><Check :size="11" /> 後續用這份</span>
           <span v-if="msg.status === 'aborted'" class="status-tag aborted"><Square :size="10" fill="currentColor" /> 已中止</span>
           <span v-if="msg.status === 'streaming'" class="status-tag aborted"><Square :size="10" fill="currentColor" /> 生成中</span>
           <span v-if="msg.status === 'failed'" class="status-tag failed"><TriangleAlert :size="11" /> 生成失敗</span>
@@ -171,7 +267,30 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
           {{ getAbortedNote(msg) }}
         </div>
 
-        <div v-if="getMessageText(msg)" class="message-body" v-html="renderMarkdown(getMessageText(msg))"></div>
+        <!-- D-048：編輯使用者訊息（圖片保留，只改文字） -->
+        <div v-if="editingId === msg.id" class="edit-box" data-testid="edit-box">
+          <textarea
+            class="edit-textarea"
+            data-testid="edit-textarea"
+            :value="editDraft"
+            rows="3"
+            @input="emit('update:editDraft', ($event.target as HTMLTextAreaElement).value)"
+          ></textarea>
+          <p class="edit-note" data-testid="edit-note">
+            儲存後會用右下角目前選的模型重新回答。<template v-if="followingCount(msg) > 0">這則訊息之後的 {{ followingCount(msg) }} 則訊息會從畫面移除（資料庫保留），不再送給模型。</template>
+          </p>
+          <div class="edit-actions">
+            <button type="button" class="edit-cancel" data-testid="edit-cancel" @click="emit('cancel-edit')">取消</button>
+            <button
+              type="button"
+              class="edit-save"
+              data-testid="edit-save"
+              :disabled="busy || (!editDraft.trim() && getImageBlocks(msg).length === 0)"
+              @click="onSubmitEdit(msg)"
+            >儲存並重新送出</button>
+          </div>
+        </div>
+        <div v-else-if="getMessageText(msg)" class="message-body" v-html="renderMarkdown(getMessageText(msg))"></div>
 
         <!-- 失敗時的結構化錯誤完整顯示區塊 (硬性規範 #16：缺欄顯示「未提供」，不得整塊省略) -->
         <div v-if="msg.status === 'failed' && msg.metadata?.error" class="structured-error-card" role="alert">
@@ -213,7 +332,38 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
             <span v-if="msg.usage.calls != null" class="calls-badge"> ・ 共 {{ msg.usage.calls }} 次呼叫</span>
           </span>
         </div>
+
+        <!-- D-048：訊息動作 -->
+        <div
+          v-if="editingId !== msg.id && (canEdit(msg) || canRegenerate(group, msg) || canUseAsContext(group, msg))"
+          class="message-actions"
+        >
+          <button v-if="canEdit(msg)" type="button" class="msg-action-btn" data-testid="edit-btn" title="編輯這則訊息後重新送出" @click="emit('start-edit', msg)">
+            <Pencil :size="12" /> 編輯
+          </button>
+          <button
+            v-if="canRegenerate(group, msg)"
+            type="button"
+            class="msg-action-btn"
+            data-testid="regenerate-btn"
+            :title="`用 ${msg.model || '同一個模型'} 重新回答，取代這一份（舊的從畫面移除、資料庫保留）`"
+            @click="emit('regenerate', msg)"
+          >
+            <RotateCcw :size="12" /> 重新生成
+          </button>
+          <button
+            v-if="canUseAsContext(group, msg)"
+            type="button"
+            class="msg-action-btn"
+            data-testid="use-as-context-btn"
+            title="之後繼續聊天時，改讓模型看到這一份回答"
+            @click="emit('use-as-context', msg)"
+          >
+            <Check :size="12" /> 後續用這份
+          </button>
+        </div>
       </div>
+    </div>
     </div>
   </div>
 </template>
@@ -574,5 +724,121 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
   padding-top: 8px;
   border-top: 1px solid var(--t-err-border);
   font-size: 0.78rem;
+}
+/* D-048：一般訊息的外層不影響排版；同一個問題的多份回答並排（窄螢幕自動換成上下） */
+.row-group {
+  display: contents;
+}
+
+.row-group.answer-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+  align-items: start;
+  width: 100%;
+}
+
+.message-row.in-group {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.message-row.in-group .message-avatar {
+  display: none;
+}
+
+.message-row.in-group .message-bubble {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.status-tag.context {
+  color: #15803d;
+  background: rgba(34, 197, 94, 0.14);
+}
+
+.message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--t-border);
+  background: transparent;
+  color: inherit;
+  opacity: 0.75;
+  font-family: inherit;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.msg-action-btn:hover {
+  opacity: 1;
+  border-color: var(--t-border-accent);
+}
+
+.message-row.user .msg-action-btn {
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: min(520px, 70vw);
+}
+
+.edit-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: var(--t-bg);
+  color: var(--t-text);
+  font-family: inherit;
+  font-size: 0.9rem;
+  resize: vertical;
+}
+
+.edit-note {
+  margin: 0;
+  font-size: 0.75rem;
+  opacity: 0.9;
+}
+
+.edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.edit-cancel,
+.edit-save {
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.edit-save {
+  background: #ffffff;
+  color: #1f2937;
+}
+
+.edit-save:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 </style>

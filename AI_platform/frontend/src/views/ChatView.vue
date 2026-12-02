@@ -19,9 +19,13 @@ import {
   Loader2,
   Ban,
   ImagePlus,
+  RefreshCw,
 } from 'lucide-vue-next';
 import MessageHistory, { ChatMessage } from '../components/MessageHistory.vue';
 import StreamingMessage from '../components/StreamingMessage.vue';
+import RerunModelMenu from '../components/RerunModelMenu.vue';
+import { latestAnswerGroup, countedAnswers, isPdfAnswer, hasFileBlock, MAX_ANSWERS_PER_QUESTION } from '../utils/answerGroups';
+import { resolveRunTarget, resolveRegenerateTarget, type RunTarget } from '../utils/runTarget';
 import ModelSelectorWidget from '../components/ModelSelectorWidget.vue';
 import ConversationSidebar from '../components/ConversationSidebar.vue';
 import PdfUploadZone from '../components/pdf/PdfUploadZone.vue';
@@ -140,11 +144,28 @@ const {
   clearQuickReplyError,
 } = useQuickReplies({ messagesByConv });
 
-/** 目前對話最後一則、已完成的回覆（快捷欄只跟著最新的回覆） */
-const lastCompletedAssistant = computed(() => {
-  const list = messages.value;
-  const last = list[list.length - 1];
-  return last && last.role === 'assistant' && last.status === 'completed' ? last : null;
+/** 目前對話最新一輪的回答組（D-048：同一個問題可能有多份回答） */
+const latestGroup = computed(() => latestAnswerGroup(messages.value));
+
+/**
+ * 快捷欄的建議跟著最新一輪的回答（只看已完成的）：
+ * 優先用「後續用這份」那份已有的建議，其次同組任何一份已有的建議，再來是正在產生建議的那份，最後是後續用的那份。
+ */
+const lastCompletedAssistant = computed<ChatMessage | null>(() => {
+  const g = latestGroup.value;
+  if (!g) return null;
+  const completed = g.answers.filter((a) => a.status === 'completed');
+  if (completed.length === 0) return null;
+  const withItems =
+    completed.find((a) => a.id === g.contextAnswerId && quickReplyItemsOf(a).length > 0) ??
+    completed.find((a) => quickReplyItemsOf(a).length > 0);
+  if (withItems) return withItems;
+  const loadingId = activeConvId.value !== null ? quickReplyLoading.value[activeConvId.value] : null;
+  return (
+    completed.find((a) => a.id === loadingId) ??
+    completed.find((a) => a.id === g.contextAnswerId) ??
+    completed[completed.length - 1]
+  );
 });
 const quickReplyItems = computed(() => quickReplyItemsOf(lastCompletedAssistant.value));
 const quickReplyIsLoading = computed(
@@ -264,6 +285,8 @@ interface PendingTierConfirm {
   keyId: number | null;
   detail: Record<string, any> | null;
   message: string;
+  /** D-048：重跑／重新生成／編輯被要求同意時，按「同意並送出」改為重送那個動作 */
+  retry?: () => void;
 }
 const pendingTierConfirms = ref<Record<number, PendingTierConfirm>>({});
 const activeTierConfirm = computed<PendingTierConfirm | null>(() =>
@@ -289,6 +312,10 @@ async function agreeTierConfirm() {
   const pending = activeTierConfirm.value;
   if (convId === null || !pending || isStreaming.value) return;
   clearTierConfirm(convId);
+  if (pending.retry) {
+    pending.retry();
+    return;
+  }
   inputText.value = pending.text;
   // 若使用者在確認前換了模型或金鑰，同意不沿用；後端會依新設定重新判斷是否需要確認
   confirmTieredForNextSend = pending.model === selectedModel.value && pending.keyId === selectedKeyId.value;
@@ -300,6 +327,7 @@ function cancelTierConfirm() {
   const pending = activeTierConfirm.value;
   if (convId === null || !pending) return;
   clearTierConfirm(convId);
+  if (pending.retry) return;
   if (!inputText.value.trim()) {
     inputText.value = pending.text;
   }
@@ -1347,6 +1375,242 @@ async function sendMessage() {
   }
 }
 
+// ---- D-048：換模型再跑、重新生成、編輯訊息、後續用這份 ----
+const showRerunMenu = ref(false);
+const rerunMenuError = ref('');
+const editingMessageId = ref<number | null>(null);
+const editDraft = ref('');
+
+/** 最新一輪是不是 PDF 功能的回覆（要走 PDF 工作區的預估確認，不能從這裡重跑） */
+const latestGroupIsPdf = computed(() => {
+  const g = latestGroup.value;
+  if (!g) return false;
+  if (g.answers.some(isPdfAnswer)) return true;
+  const list = messages.value;
+  const firstIdx = list.findIndex((m) => m.id === g.answers[0].id);
+  const question = firstIdx > 0 ? list[firstIdx - 1] : null;
+  return !!question && question.role === 'user' && hasFileBlock(question);
+});
+const latestAnswerCount = computed(() => (latestGroup.value ? countedAnswers(latestGroup.value) : 0));
+const canRerunLatest = computed(
+  () =>
+    !isStreaming.value &&
+    !isEstimating.value &&
+    latestGroup.value !== null &&
+    !latestGroupIsPdf.value &&
+    !latestGroup.value.answers.some((a) => a.status === 'streaming')
+);
+const showQuickActionBar = computed(() => canRerunLatest.value || showQuickReplyBar.value);
+
+watch(activeConvId, () => {
+  showRerunMenu.value = false;
+  editingMessageId.value = null;
+  editDraft.value = '';
+});
+
+function toggleRerunMenu() {
+  rerunMenuError.value = '';
+  showRerunMenu.value = !showRerunMenu.value;
+}
+
+function onRerunConfirm(model: string, baseUrl: string) {
+  const g = latestGroup.value;
+  if (!g) return;
+  const res = resolveRunTarget(model, baseUrl, keys.value, selectedKeyId.value);
+  if (!res.ok) {
+    rerunMenuError.value = res.error;
+    return;
+  }
+  showRerunMenu.value = false;
+  rerunMenuError.value = '';
+  void runAnswerAction({ kind: 'rerun', messageId: g.answers[g.answers.length - 1].id, target: res.target });
+}
+
+function onRegenerate(msg: ChatMessage) {
+  if (activeConvId.value === null) return;
+  const res = resolveRegenerateTarget(msg, keys.value, selectedKeyId.value, customBaseUrl.value);
+  if (!res.ok) {
+    setConvError(activeConvId.value, res.error);
+    return;
+  }
+  void runAnswerAction({ kind: 'regenerate', messageId: msg.id, target: res.target });
+}
+
+function onStartEdit(msg: ChatMessage) {
+  showRerunMenu.value = false;
+  editingMessageId.value = msg.id;
+  editDraft.value = (msg.content_blocks || [])
+    .filter((b) => b.type === 'text')
+    .map((b) => b.text || '')
+    .join('\n');
+}
+
+function onCancelEdit() {
+  editingMessageId.value = null;
+  editDraft.value = '';
+}
+
+function onSubmitEdit(msg: ChatMessage, text: string) {
+  if (activeConvId.value === null) return;
+  if (!selectedKeyId.value && !customBaseUrl.value.trim()) {
+    setConvError(activeConvId.value, '請先在上方選擇可用的 API Key，或於右下角「自架 API」設定自架端點位置');
+    return;
+  }
+  const { trimmedCustomBaseUrl, effectiveApiKeyId } = getRequestKeyContext();
+  void runAnswerAction({
+    kind: 'edit',
+    messageId: msg.id,
+    text,
+    target: { model: selectedModel.value, apiKeyId: effectiveApiKeyId, baseUrl: trimmedCustomBaseUrl },
+  });
+}
+
+async function onUseAsContext(msg: ChatMessage) {
+  const convId = activeConvId.value;
+  if (convId === null) return;
+  try {
+    const res = await fetch(`/api/conversations/${convId}/messages/${msg.id}/use-as-context`, { method: 'POST' });
+    if (!res.ok) {
+      let detail: any = null;
+      try {
+        detail = await res.json();
+      } catch {
+        // ignore
+      }
+      setConvError(convId, detail?.detail?.error?.message || `無法切換後續使用的回答（HTTP ${res.status}）`);
+      return;
+    }
+    await reloadConversationMessages(convId);
+  } catch (err: any) {
+    setConvError(convId, err?.message || '連線錯誤');
+  }
+}
+
+type AnswerAction =
+  | { kind: 'rerun'; messageId: number; target: RunTarget }
+  | { kind: 'regenerate'; messageId: number; target: RunTarget }
+  | { kind: 'edit'; messageId: number; text: string; target: RunTarget };
+
+/** 後端確認寫入後（收到 meta）才更新畫面：被取代的訊息先從畫面拿掉，避免串流時新舊並存 */
+function applyAnswerActionLocally(convId: number, action: AnswerAction, userMessageId: number) {
+  const list = messagesByConv.value[convId] || [];
+  let next = list;
+  if (action.kind === 'regenerate') {
+    next = list.filter((m) => m.id !== action.messageId);
+  } else if (action.kind === 'edit') {
+    const idx = list.findIndex((m) => m.id === action.messageId);
+    if (idx >= 0) {
+      const old = list[idx];
+      const images = (old.content_blocks || []).filter((b) => b.type === 'image');
+      next = [
+        ...list.slice(0, idx),
+        {
+          ...old,
+          id: userMessageId,
+          content_blocks: [...(action.text ? [{ type: 'text', text: action.text }] : []), ...images],
+          metadata: { edited_from: old.id },
+        },
+      ];
+    }
+    editingMessageId.value = null;
+    editDraft.value = '';
+  }
+  if (next !== list) {
+    messagesByConv.value = { ...messagesByConv.value, [convId]: next };
+  }
+}
+
+async function runAnswerAction(action: AnswerAction, confirmTiered = false) {
+  if (isStreaming.value || isEstimating.value) return;
+  const targetConvId = activeConvId.value;
+  if (targetConvId === null) return;
+  if (streamSessions.value[targetConvId]?.isStreaming) return;
+
+  cancelQuickReplies(targetConvId);
+  clearQuickReplyError(targetConvId);
+  clearTierConfirm(targetConvId);
+  setConvError(targetConvId, '');
+  setConvWarning(targetConvId, '');
+  globalErrorBanner.value = '';
+
+  const { model, apiKeyId, baseUrl } = action.target;
+  const body: Record<string, unknown> = {
+    model,
+    api_key_id: apiKeyId ?? undefined,
+    base_url: baseUrl || undefined,
+    ...(action.kind === 'edit' ? { text: action.text } : {}),
+    ...(confirmTiered ? { confirm_tiered_pricing: true } : {}),
+  };
+  const session = startStreamSession(targetConvId, { modelName: model, isPdfRunning: false });
+  if (activeConvId.value === targetConvId) {
+    scrollToBottom();
+  }
+
+  try {
+    await fetchSSE(
+      `/api/conversations/${targetConvId}/messages/${action.messageId}/${action.kind}`,
+      body,
+      {
+        onMeta: (metaData) => {
+          session.receivedMeta = metaData;
+          applyAnswerActionLocally(targetConvId, action, metaData.user_message_id);
+        },
+        onDelta: (data) => {
+          appendChunkToSession(targetConvId, data.text);
+          if (activeConvId.value === targetConvId) {
+            scrollToBottom();
+          }
+        },
+        onWarning: (warnData) => {
+          setConvWarning(targetConvId, warnData?.message || `[${warnData?.code || 'WARNING'}] 額度警示`);
+        },
+        onError: (errData) => {
+          const err = errData?.error;
+          const upstream = err?.upstream_message ? `：${err.upstream_message}` : '';
+          setConvError(targetConvId, `[${err?.code || 'ERROR'}] ${err?.message || '發生錯誤'}${upstream}`);
+        },
+        onDone: async (doneData) => {
+          finishStreamSession(targetConvId);
+          await loadConversations();
+          await reloadConversationMessages(targetConvId);
+          // 編輯後的新回答照常產生下一步建議；重新生成只在新那份接手「後續用這份」時產生；重跑不產生（省一次呼叫）
+          const assistantId = session.receivedMeta?.assistant_message_id;
+          if (doneData?.status === 'completed' && typeof assistantId === 'number' && action.kind !== 'rerun') {
+            const g = latestAnswerGroup(messagesByConv.value[targetConvId] || []);
+            if (action.kind === 'edit' || g?.contextAnswerId === assistantId) {
+              void requestQuickRepliesFor(targetConvId, assistantId, { model, apiKeyId, baseUrl });
+            }
+          }
+        },
+      },
+      session.abortController.signal
+    );
+  } catch (err: any) {
+    if (err.name === 'AbortError') {
+      console.log('使用者手動中止生成');
+    } else if (err.errorCode === 'TIERED_PRICE_CONFIRM_REQUIRED') {
+      // D-034：尚未寫入、未呼叫模型；按「同意並送出」才會重送這個動作
+      pendingTierConfirms.value = {
+        ...pendingTierConfirms.value,
+        [targetConvId]: {
+          text: '',
+          model,
+          keyId: apiKeyId,
+          detail: (err.errorDetail?.details as Record<string, any>) ?? null,
+          message: err.errorDetail?.message || err.message || '本次輸入超過長上下文門檻，將改用階梯價',
+          retry: () => void runAnswerAction(action, true),
+        },
+      };
+    } else {
+      setConvError(targetConvId, err.message || '連線錯誤');
+    }
+    finishStreamSession(targetConvId);
+    await reloadConversationMessages(targetConvId);
+  } finally {
+    releaseStreamSession(targetConvId, session);
+  }
+}
+
 function stopGeneration() {
   abortActiveStream();
 }
@@ -1564,7 +1828,17 @@ onMounted(() => {
             </div>
           </div>
 
-          <MessageHistory :messages="messages" />
+          <MessageHistory
+            v-model:edit-draft="editDraft"
+            :messages="messages"
+            :busy="isStreaming || isEstimating"
+            :editing-id="editingMessageId"
+            @start-edit="onStartEdit"
+            @cancel-edit="onCancelEdit"
+            @submit-edit="onSubmitEdit"
+            @regenerate="onRegenerate"
+            @use-as-context="onUseAsContext"
+          />
           <StreamingMessage
             v-if="isStreaming"
             :text="displayedText"
@@ -1645,6 +1919,30 @@ onMounted(() => {
 
       <!-- 底部輸入列 -->
       <footer class="chat-input-area">
+        <!-- D-048：換模型再跑一次的選單 -->
+        <RerunModelMenu
+          v-if="showRerunMenu && canRerunLatest"
+          :current-model="selectedModel"
+          :current-base-url="customBaseUrl.trim()"
+          :keys="keys"
+          :answer-count="latestAnswerCount"
+          :max-answers="MAX_ANSWERS_PER_QUESTION"
+          :error="rerunMenuError"
+          @confirm="onRerunConfirm"
+          @cancel="showRerunMenu = false"
+        />
+        <!-- 快捷欄：D-048「換模型再跑」固定在最前面（建議開關關閉時也顯示），後面是 D-047 模型建議的下一步 -->
+        <div v-if="showQuickActionBar" class="quick-action-bar" data-testid="quick-action-bar">
+        <button
+          v-if="canRerunLatest"
+          type="button"
+          :class="['quick-reply-btn', 'rerun-btn', { active: showRerunMenu }]"
+          data-testid="rerun-open-btn"
+          title="用另一個（或同一個）模型再回答一次這個問題，結果並排顯示"
+          @click="toggleRerunMenu"
+        >
+          <RefreshCw :size="12" /> 換模型再跑
+        </button>
         <!-- D-047：情境式快捷欄（模型建議的下一步；點按鈕會把內容放進輸入框，可修改後再送出） -->
         <div v-if="showQuickReplyBar" class="quick-reply-bar" data-testid="quick-reply-bar">
           <span v-if="quickReplyIsLoading" class="quick-reply-state" data-testid="quick-reply-loading">
@@ -1666,6 +1964,7 @@ onMounted(() => {
               {{ item.label }}
             </button>
           </template>
+        </div>
         </div>
         <div class="input-wrapper">
           <!-- 上傳中即時進度列 -->
@@ -1884,13 +2183,29 @@ onMounted(() => {
 }
 
 /* ───────── D-047：情境式快捷欄 ───────── */
-.quick-reply-bar {
+.quick-action-bar {
   max-width: 960px;
   margin: 0 auto 8px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+.quick-reply-bar {
+  display: contents;
+}
+
+.quick-reply-btn.rerun-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-style: dashed;
+}
+
+.quick-reply-btn.rerun-btn.active {
+  border-color: var(--t-border-accent);
+  background: var(--t-primary-soft);
 }
 
 .quick-reply-btn {
