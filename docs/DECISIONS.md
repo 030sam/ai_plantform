@@ -39,7 +39,7 @@
 - 測試：後端 `tests/test_web_search.py`（T-F-01 ~ T-F-09）；前端 `src/views/__tests__/ChatWebSearch.spec.ts`（T-F-F）、`src/views/__tests__/KeysViewTavily.spec.ts`（T-F-G）；手動驗證 V-F1。
 - 理由：照 PO 偏好用第三方搜尋（D-045 第 7 點）；Tavily 免綁卡、每月 1,000 次足夠個人使用；搜尋內容不落地，符合 #22。
 - 替代方案：Brave（要綁卡）；Gemini 內建 Google 搜尋（Gemma 不能用）；請模型先改寫搜尋關鍵字（多一次呼叫，之後可再加）；搜尋失敗時改成不搜尋直接回答（會讓使用者誤以為有搜尋，不採用）。
-- PO 狀態：設計已提出，PO 未提出異議；實作待 PO 測試
+- PO 狀態：✅ PO 已提交 `b36f665`（2026-12-05，與 D-049 一起）
 
 ### D-049　圖片生成與圖片庫：只接自架 OpenAI 相容生圖伺服器（第三階段模組 E，P3-25 ~ P3-30）
 - 日期：2026-12-02
@@ -61,7 +61,7 @@
 - 測試：後端 `tests/test_image_generation.py`（T-E-01 ~ T-E-10）、`tests/test_alembic_migration.py` 補欄位檢查；前端 `src/views/__tests__/ChatImageGeneration.spec.ts`（T-E-F）、`src/views/__tests__/GalleryView.spec.ts`（T-E-G）；手動驗證 V-E1。
 - 理由：照 PO 選擇，不產生雲端費用；資料結構沿用圖片輸入（D-046），只多兩個欄位。
 - 替代方案：接 Google 生圖（要開計費，PO 沒選）；先不做 E（PO 沒選）；經 LiteLLM `aimage_generation` 呼叫（自架伺服器的相容性無法在開發時確認，改用直連）。
-- PO 狀態：方向已確認（2026-12-02 決策卡）；實作待 PO 測試
+- PO 狀態：✅ 方向已確認（2026-12-02 決策卡）；PO 已提交 `b36f665`（2026-12-05，與 D-050 一起）
 
 ### D-048　換模型重跑並排顯示、重新生成、編輯訊息（PO 2026-12-02 核准）
 - 日期：2026-12-02

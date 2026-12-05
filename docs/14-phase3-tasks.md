@@ -217,53 +217,57 @@ P3-05、P3-08、P3-13 ─► P3-14
 
 ### E 圖片生成＋Gallery（P3-25 ~ P3-30，PO 2026-12-02 核准：只接自架生圖網址，D-049）
 
+> **進度（2026-12-05）**：P3-25 ~ P3-30 完成（D-049），PO 已提交 `b36f665`（master，與 F 一起）。
+
 > PO 決定（決策卡）：只接自架 OpenAI 相容生圖伺服器（`/v1/images/generations`）；LM Studio 不能生圖、Google 生圖要開計費，都不接。本機生成不計費，不另外跳費用確認。
 
-### [~] P3-25　資料庫欄位　【BE 小核】
+### [x] P3-25　資料庫欄位　【BE 小核】
 - **內容**：`attachments` 新增 `source`（upload／generated）、`prompt`，Alembic `0005`。
 - **完成定義**：全新資料庫與既有資料庫升級後都有兩個欄位，既有附件為 upload。
 
-### [~] P3-26　生圖服務　【BE 小料】
+### [x] P3-26　生圖服務　【BE 小料】
 - **內容**：`services/image_generation.py`：組端點、httpx 直連（不重試、回應大小上限、可取消）、解析 `b64_json`、檢查並存檔。`LLMService.generate_image`（Mock 走 FakeProvider）。
 - **完成定義**：請求格式、金鑰標頭、HTTP 錯誤、回應過大、只回網址的測試通過。
 
-### [~] P3-27　生圖 API　【BE 小料】
+### [x] P3-27　生圖 API　【BE 小料】
 - **內容**：`POST /api/conversations/{conv}/images/generate`：檢查 → 寫入提示詞與佔位 → 呼叫 → 存檔與附件 → completed／failed／aborted → `usage_logs`。生圖訊息不能重跑／重新生成／編輯。
 - **完成定義**：成功、檢查不通過、上游失敗、不是圖片、中止、刪除對話連動的測試通過。
 
-### [~] P3-28　圖片庫 API　【BE 小核】
+### [x] P3-28　圖片庫 API　【BE 小核】
 - **內容**：`GET /api/images`，依來源與對話篩選、分頁；刪除沿用 `DELETE /api/attachments/{id}`。
 - **完成定義**：篩選、分頁、暫存圖片不列入的測試通過。
 
-### [~] P3-29　前端：生圖與圖片庫　【FE 小管】
+### [x] P3-29　前端：生圖與圖片庫　【FE 小管】
 - **內容**：輸入列「生圖」按鈕與設定面板（網址、模型、尺寸，寫明可用／不可用）、生成中與停止、生成圖片較大顯示；「圖片庫」分頁（篩選、刪除、載入更多）。
 - **完成定義**：Vitest 覆蓋設定與記憶、送出、錯誤、停止、圖片庫篩選與刪除。
 
-### [~] P3-30　生圖測試　【QA 小測】
+### [x] P3-30　生圖測試　【QA 小測】
 - **內容**：後端 `tests/test_image_generation.py`（T-E-01 ~ T-E-10），前端 `ChatImageGeneration.spec.ts`、`GalleryView.spec.ts`；`manual-verification.md` 加 V-E1。
 - **完成定義**：PO 執行前後端全量測試全綠、`vue-tsc` 通過。
 
 ### F 網頁搜尋（P3-31 ~ P3-35，Tavily，D-050）
 
+> **進度（2026-12-05）**：P3-31 ~ P3-35 完成（D-050），PO 已提交 `b36f665`（master，與 E 一起）。
+
 > PO 偏好第三方搜尋（D-045 第 7 點）；2026-12-02 PO 回「請繼續」，依提出的 Tavily 設計實作。搜尋結果視同 PDF：包在 `<search_results>` 並中和（#25），不存進資料庫（#22），回答附來源連結；預設關閉，每則訊息手動開啟。
 
-### [~] P3-31　Tavily 金鑰類型　【BE 小核】
+### [x] P3-31　Tavily 金鑰類型　【BE 小核】
 - **內容**：`provider=tavily`（Fernet 加密、只顯示末 4 碼）；新增時不綁網址、一律免費；只能用於搜尋，對話等功能選到一律 409 `KEY_UNUSABLE`；「測試連線」不扣額度。
 - **完成定義**：金鑰新增、用途限制、遮罩（`tvly-`）的測試通過。
 
-### [~] P3-32　搜尋服務與標籤隔離　【BE 小核】
+### [x] P3-32　搜尋服務與標籤隔離　【BE 小核】
 - **內容**：`services/web_search.py`：關鍵字整理、httpx 直連 Tavily（不重試、回應上限、錯誤分類與遮罩）、結果解析（只留 http(s)、去重、截斷）、`<search_results>` 中和與組裝；FakeProvider 固定結果與失敗情境。
 - **完成定義**：解析、隔離與 Live 請求格式（MockTransport）的測試通過。
 
-### [~] P3-33　對話接上搜尋　【BE 小核】
+### [x] P3-33　對話接上搜尋　【BE 小核】
 - **內容**：`/chat` 的 `web_search` 欄位；所有檢查通過後才搜尋、搜尋成功才寫訊息與呼叫模型；問題與回答記 `metadata.web_search`（回答只存來源編號、標題、網址）；SSE `meta` 附來源；每次搜尋寫一筆 `usage_logs`（`tavily-search`）；斷線取消；重跑／重新生成／編輯有搜尋的問題時再搜尋一次；`GET /api/web-search/status`。
 - **完成定義**：端到端、失敗不寫訊息、重新生成再搜尋、中止的測試通過。
 
-### [~] P3-34　前端：搜尋開關與來源　【FE 小管】
+### [x] P3-34　前端：搜尋開關與來源　【FE 小管】
 - **內容**：輸入列「搜尋：關／開」（送出後自動關閉）、說明列（送到 Tavily、本月次數、多把金鑰可選）、搜尋中提示、失敗時文字放回輸入框；回答下方來源清單、問題標示「已搜尋網頁」；金鑰管理新增 Tavily 選項；對話金鑰選單不列 Tavily 金鑰。
 - **完成定義**：Vitest 覆蓋開關、送出欄位、來源顯示、沒有金鑰、失敗、與生圖互斥、金鑰管理。
 
-### [~] P3-35　搜尋測試　【QA 小測】
+### [x] P3-35　搜尋測試　【QA 小測】
 - **內容**：後端 `tests/test_web_search.py`（T-F-01 ~ T-F-09），前端 `ChatWebSearch.spec.ts`、`KeysViewTavily.spec.ts`；`manual-verification.md` 加 V-F1。
 - **完成定義**：PO 執行前後端全量測試全綠、`vue-tsc` 通過。
 
