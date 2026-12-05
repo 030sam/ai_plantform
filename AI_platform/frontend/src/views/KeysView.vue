@@ -164,7 +164,9 @@ async function addKey() {
   }
 
   try {
-    const isPaid = newBillingMode.value === 'paid';
+    // D-050：Tavily 金鑰只用於網頁搜尋：不綁網址、一律免費、不設上限
+    const isSearchOnly = newProvider.value === 'tavily';
+    const isPaid = !isSearchOnly && newBillingMode.value === 'paid';
     const res = await fetch('/api/keys', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -172,8 +174,8 @@ async function addKey() {
         alias: newAlias.value.trim(),
         provider: newProvider.value,
         api_key: newKey.value.trim(),
-        base_url: newBaseUrl.value.trim() || null,
-        billing_mode: newBillingMode.value,
+        base_url: isSearchOnly ? null : newBaseUrl.value.trim() || null,
+        billing_mode: isSearchOnly ? 'free' : newBillingMode.value,
         soft_limit_tokens: isPaid ? parseOptionalInt(newSoftLimitTokens.value) : null,
         hard_limit_tokens: isPaid ? parseOptionalInt(newHardLimitTokens.value) : null,
         soft_limit_usd: isPaid ? parseOptionalFloat(newSoftLimitUsd.value) : null,
@@ -397,6 +399,10 @@ onMounted(() => {
           </div>
 
           <!-- Q22 免費層條款提示 (僅限 Google / Gemini 之免費層適用) -->
+          <div v-if="k.provider?.toLowerCase() === 'tavily'" class="policy-notice" data-testid="tavily-key-notice">
+            🔎 只用於網頁搜尋（對話輸入列的「搜尋」），不會出現在模型的金鑰選單。
+          </div>
+
           <div v-if="k.provider?.toLowerCase() === 'gemini' && k.billing_mode === 'free'" class="policy-notice">
             💡 免費層提示：內容依 Google 條款可能被用於改進服務。
           </div>
@@ -432,10 +438,15 @@ onMounted(() => {
             <option value="gemini">Google Gemini</option>
             <option value="anthropic">Anthropic Claude</option>
             <option value="custom">自架 / OpenAI 相容 API</option>
+            <option value="tavily">Tavily 網頁搜尋（只用於搜尋）</option>
           </select>
+          <small v-if="newProvider === 'tavily'" class="tavily-note" data-testid="tavily-note">
+            在 tavily.com 註冊後取得（tvly- 開頭）。免費方案每月約 1,000 次搜尋、不需信用卡；用完後搜尋會失敗，沒開隨用隨付（Pay-as-you-go）就不會扣款（以 Tavily 網站為準）。
+            開啟「搜尋」時，這則訊息的文字會送到 Tavily；這把金鑰不能用來對話。
+          </small>
         </div>
 
-        <div class="form-group">
+        <div v-if="newProvider !== 'tavily'" class="form-group">
           <label>自架 API 位置 (Base URL，選填)：</label>
           <input
             v-model="newBaseUrl"
@@ -447,7 +458,7 @@ onMounted(() => {
           </small>
         </div>
 
-        <div class="form-group">
+        <div v-if="newProvider !== 'tavily'" class="form-group">
           <label>費用模式：</label>
           <select v-model="newBillingMode">
             <option value="free">免費額度 (Free Tier - 以 Rate Limit 管控)</option>
@@ -458,7 +469,7 @@ onMounted(() => {
           </small>
         </div>
 
-        <div v-if="newBillingMode === 'paid'" class="paid-limits-grid">
+        <div v-if="newBillingMode === 'paid' && newProvider !== 'tavily'" class="paid-limits-grid">
           <div class="form-group">
             <label>月軟上限 Token（選填）：</label>
             <input v-model="newSoftLimitTokens" type="number" min="0" placeholder="留空不設限" />
@@ -483,7 +494,7 @@ onMounted(() => {
 
         <div class="form-group">
           <label>API Key 明文 (送出後即刻自前端抹除)：</label>
-          <input v-model="newKey" type="password" placeholder="AIzaSy... 或 sk-ant-..." />
+          <input v-model="newKey" type="password" :placeholder="newProvider === 'tavily' ? 'tvly-...' : 'AIzaSy... 或 sk-ant-...'" />
         </div>
 
         <div class="modal-actions">
@@ -1073,5 +1084,12 @@ onMounted(() => {
 .pricing-tier {
   font-size: 0.78rem;
   color: var(--color-text-muted);
+}
+
+.tavily-note {
+  display: block;
+  margin-top: 4px;
+  color: var(--color-text-muted);
+  line-height: 1.5;
 }
 </style>

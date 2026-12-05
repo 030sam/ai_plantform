@@ -53,6 +53,8 @@ class CryptoService:
         # 遮蔽常見金鑰特徵
         text = re.sub(r'AIza[A-Za-z0-9_-]{20,}', 'AIza[MASKED]', text)
         text = re.sub(r'sk-ant-[A-Za-z0-9_-]{20,}', 'sk-ant-[MASKED]', text)
+        # D-050：Tavily 金鑰（tvly-...）
+        text = re.sub(r'tvly-[A-Za-z0-9_-]{8,}', 'tvly-[MASKED]', text)
         text = re.sub(r'Bearer\s+[A-Za-z0-9_.-]{20,}', 'Bearer [MASKED]', text)
         return text
 

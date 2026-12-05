@@ -12,6 +12,8 @@ class BaseUrlOverrideError(ValueError):
 
 
 SELF_HOSTED_PROVIDERS = ("custom", "openai")
+# D-050：只用於網頁搜尋的金鑰類型，不能拿來對話、生圖、PDF 或看圖
+SEARCH_ONLY_PROVIDERS = ("tavily",)
 
 
 def resolve_effective_base_url(
@@ -30,6 +32,8 @@ def resolve_effective_base_url(
 
     key_url = (key_obj.base_url or "").strip() or None
     provider = (getattr(key_obj, "provider", "") or "").strip().lower()
+    if provider in SEARCH_ONLY_PROVIDERS:
+        raise BaseUrlOverrideError("Tavily 金鑰只能用於網頁搜尋，不能拿來對話；請改選模型用的金鑰。")
     if req_url is not None and key_url is None and provider in SELF_HOSTED_PROVIDERS:
         # P-15：自架類型（custom / openai 相容）且本身未綁定網址的金鑰，原本就是設計給使用者指定端點用，
         # 允許採用請求端的 base_url；雲端供應商（gemini / anthropic）的金鑰仍一律禁止覆蓋（P-06）。

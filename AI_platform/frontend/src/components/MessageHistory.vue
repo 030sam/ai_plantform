@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { User, Sparkles, Square, TriangleAlert, FileText, OctagonAlert, Pencil, RotateCcw, Check } from 'lucide-vue-next';
 import { renderMarkdown } from '../utils/markdown';
 import { attachmentContentUrl, formatMissingField, type StructuredErrorPayload } from '../api/attachments';
-import { buildDisplayItems, answerLabels, isUsableAnswer, isPdfAnswer, hasFileBlock } from '../utils/answerGroups';
+import { buildDisplayItems, answerLabels, isUsableAnswer, isPdfAnswer, hasFileBlock, isImageGenMessage } from '../utils/answerGroups';
+import { isSafeSourceUrl, type WebSearchSource } from '../api/webSearch';
 
 export interface MessageContentBlock {
   type: string;
@@ -106,11 +107,18 @@ function roleName(group: RowGroup, msg: ChatMessage): string {
 }
 
 function canEdit(msg: ChatMessage): boolean {
-  return !props.busy && msg.role === 'user' && msg.status === 'completed' && !hasFileBlock(msg);
+  return !props.busy && msg.role === 'user' && msg.status === 'completed' && !hasFileBlock(msg) && !isImageGenMessage(msg);
 }
 
 function canRegenerate(group: RowGroup, msg: ChatMessage): boolean {
-  return !props.busy && msg.role === 'assistant' && group.isLatestAnswers && !group.pdf && msg.status !== 'streaming';
+  return (
+    !props.busy &&
+    msg.role === 'assistant' &&
+    group.isLatestAnswers &&
+    !group.pdf &&
+    !isImageGenMessage(msg) &&
+    msg.status !== 'streaming'
+  );
 }
 
 function canUseAsContext(group: RowGroup, msg: ChatMessage): boolean {
@@ -138,6 +146,51 @@ function getFileBlocks(msg: ChatMessage): MessageContentBlock[] {
 function getImageBlocks(msg: ChatMessage): MessageContentBlock[] {
   if (!msg.content_blocks) return [];
   return msg.content_blocks.filter(b => b.type === 'image' && (b.attachment_id || b.preview_url));
+}
+
+// D-049：圖片被刪除（例如在圖片庫刪掉）或讀不到時，改顯示文字說明
+const brokenImageIds = ref<Set<number>>(new Set());
+function onImageError(block: MessageContentBlock) {
+  if (typeof block.attachment_id !== 'number') return;
+  const next = new Set(brokenImageIds.value);
+  next.add(block.attachment_id);
+  brokenImageIds.value = next;
+}
+function isBrokenImage(block: MessageContentBlock): boolean {
+  return typeof block.attachment_id === 'number' && brokenImageIds.value.has(block.attachment_id);
+}
+
+/** D-050：這則訊息有沒有先搜尋網頁、搜尋關鍵字 */
+function webSearchQuery(msg: ChatMessage): string {
+  const q = msg.metadata?.web_search?.query;
+  return typeof q === 'string' ? q : '';
+}
+
+function hasWebSearch(msg: ChatMessage): boolean {
+  return !!msg.metadata?.web_search;
+}
+
+/** D-050：回答的網頁來源（只顯示 http(s) 連結） */
+function webSearchSources(msg: ChatMessage): WebSearchSource[] {
+  const list = msg.metadata?.web_search?.sources;
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (s: any): s is WebSearchSource => !!s && typeof s.index === 'number' && isSafeSourceUrl(s.url)
+  );
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
+
+/** D-049：生圖的使用者訊息標示尺寸 */
+function imageGenSize(msg: ChatMessage): string {
+  const size = msg.metadata?.image_generation?.size;
+  return typeof size === 'string' ? size : '';
 }
 
 function imageSrc(block: MessageContentBlock): string {
@@ -228,6 +281,18 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
           <span v-if="msg.status === 'aborted'" class="status-tag aborted"><Square :size="10" fill="currentColor" /> 已中止</span>
           <span v-if="msg.status === 'streaming'" class="status-tag aborted"><Square :size="10" fill="currentColor" /> 生成中</span>
           <span v-if="msg.status === 'failed'" class="status-tag failed"><TriangleAlert :size="11" /> 生成失敗</span>
+          <span
+            v-if="msg.role === 'user' && isImageGenMessage(msg)"
+            class="status-tag context"
+            data-testid="image-gen-tag"
+            title="這則是生圖的提示詞"
+          >生圖<template v-if="imageGenSize(msg)">・{{ imageGenSize(msg) }}</template></span>
+          <span
+            v-if="msg.role === 'user' && hasWebSearch(msg)"
+            class="status-tag context"
+            data-testid="web-search-tag"
+            :title="`搜尋關鍵字：${webSearchQuery(msg)}`"
+          >已搜尋網頁</span>
         </div>
 
         <!-- 附件 Chip 列表 (file 型別 content_block，絕不顯示伺服器路徑或全文) -->
@@ -248,18 +313,26 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
         </div>
 
         <!-- D-046：圖片縮圖（點開看原圖） -->
-        <div v-if="getImageBlocks(msg).length > 0" class="image-thumbs" data-testid="message-images">
-          <a
-            v-for="(imgBlock, iIdx) in getImageBlocks(msg)"
-            :key="imgBlock.attachment_id ?? iIdx"
-            class="image-thumb"
-            :href="imageSrc(imgBlock)"
-            target="_blank"
-            rel="noopener"
-            :title="imgBlock.filename || '圖片'"
-          >
-            <img :src="imageSrc(imgBlock)" :alt="imgBlock.filename || '圖片'" loading="lazy" />
-          </a>
+        <div
+          v-if="getImageBlocks(msg).length > 0"
+          :class="['image-thumbs', { generated: msg.role === 'assistant' && isImageGenMessage(msg) }]"
+          data-testid="message-images"
+        >
+          <template v-for="(imgBlock, iIdx) in getImageBlocks(msg)" :key="imgBlock.attachment_id ?? iIdx">
+            <span v-if="isBrokenImage(imgBlock)" class="image-thumb broken" data-testid="image-missing">
+              圖片已刪除或無法讀取
+            </span>
+            <a
+              v-else
+              class="image-thumb"
+              :href="imageSrc(imgBlock)"
+              target="_blank"
+              rel="noopener"
+              :title="imgBlock.filename || '圖片'"
+            >
+              <img :src="imageSrc(imgBlock)" :alt="imgBlock.filename || '圖片'" loading="lazy" @error="onImageError(imgBlock)" />
+            </a>
+          </template>
         </div>
 
         <!-- 中止說明 (保留已完成分塊進度與不可續傳提示) -->
@@ -277,7 +350,7 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
             @input="emit('update:editDraft', ($event.target as HTMLTextAreaElement).value)"
           ></textarea>
           <p class="edit-note" data-testid="edit-note">
-            儲存後會用右下角目前選的模型重新回答。<template v-if="followingCount(msg) > 0">這則訊息之後的 {{ followingCount(msg) }} 則訊息會從畫面移除（資料庫保留），不再送給模型。</template>
+            儲存後會用右下角目前選的模型重新回答。<template v-if="hasWebSearch(msg)">這則問題有搜尋網頁，重新送出會用新的文字再搜尋一次（多用一次 Tavily 額度）。</template><template v-if="followingCount(msg) > 0">這則訊息之後的 {{ followingCount(msg) }} 則訊息會從畫面移除（資料庫保留），不再送給模型。</template>
           </p>
           <div class="edit-actions">
             <button type="button" class="edit-cancel" data-testid="edit-cancel" @click="emit('cancel-edit')">取消</button>
@@ -291,6 +364,23 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
           </div>
         </div>
         <div v-else-if="getMessageText(msg)" class="message-body" v-html="renderMarkdown(getMessageText(msg))"></div>
+
+        <!-- D-050：網頁搜尋的來源（只有編號、標題、網址；新分頁開啟） -->
+        <div v-if="msg.role === 'assistant' && webSearchSources(msg).length > 0" class="web-sources" data-testid="message-sources">
+          <span class="web-sources-title">來源（Tavily 網頁搜尋）</span>
+          <ol>
+            <li v-for="src in webSearchSources(msg)" :key="src.index">
+              <span class="src-index">[{{ src.index }}]</span>
+              <a :href="src.url" target="_blank" rel="noopener noreferrer nofollow" :title="src.url">{{ src.title || src.url }}</a>
+              <span class="src-host">{{ hostOf(src.url) }}</span>
+            </li>
+          </ol>
+        </div>
+        <div
+          v-else-if="msg.role === 'assistant' && hasWebSearch(msg) && msg.status !== 'streaming'"
+          class="web-sources empty"
+          data-testid="message-sources-empty"
+        >這次搜尋沒有找到結果，回答沒有網頁來源。</div>
 
         <!-- 失敗時的結構化錯誤完整顯示區塊 (硬性規範 #16：缺欄顯示「未提供」，不得整塊省略) -->
         <div v-if="msg.status === 'failed' && msg.metadata?.error" class="structured-error-card" role="alert">
@@ -624,6 +714,27 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
   display: block;
 }
 
+/* D-049：生成的圖片顯示大一點、不裁切 */
+.image-thumbs.generated .image-thumb {
+  width: min(360px, 100%);
+  height: auto;
+}
+
+.image-thumbs.generated .image-thumb img {
+  height: auto;
+  object-fit: contain;
+}
+
+.image-thumb.broken {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--t-text-subtle);
+}
+
 .attachment-chips {
   display: flex;
   flex-wrap: wrap;
@@ -840,5 +951,56 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
 .edit-save:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* D-050：網頁搜尋來源 */
+.web-sources {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--t-border);
+  background: var(--t-surface-2);
+  font-size: 0.78rem;
+  color: var(--t-text-muted);
+}
+
+.web-sources.empty {
+  color: var(--t-text-subtle);
+}
+
+.web-sources-title {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.web-sources ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.web-sources li {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.web-sources a {
+  color: var(--t-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.src-index,
+.src-host {
+  flex-shrink: 0;
+  color: var(--t-text-subtle);
 }
 </style>

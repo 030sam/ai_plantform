@@ -1,5 +1,5 @@
 import datetime
-from sqlalchemy import Integer, String, BigInteger, DateTime, ForeignKey
+from sqlalchemy import Integer, String, BigInteger, DateTime, ForeignKey, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -28,6 +28,10 @@ class Attachment(Base):
     file_size_bytes: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     storage_relpath: Mapped[str] = mapped_column(String(512), nullable=False)
     sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 第三階段模組 E（D-049，Alembic 0005）：upload = 使用者上傳；generated = 自架生圖伺服器產生
+    source: Mapped[str] = mapped_column(String(16), default="upload", server_default="upload", nullable=False)
+    # 生成圖片的提示詞（上傳的附件為 NULL）
+    prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True),

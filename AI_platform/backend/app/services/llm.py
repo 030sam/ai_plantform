@@ -373,3 +373,31 @@ class LLMService:
             response = await litellm.acompletion(**call_kwargs)
             async for chunk in response:
                 yield chunk
+
+    async def generate_image(
+        self,
+        model_name: str,
+        prompt: str,
+        size: str,
+        decrypted_api_key: str,
+        base_url: str,
+        scenario: str = "normal",
+    ) -> bytes:
+        """
+        D-049（模組 E）：向自架 OpenAI 相容生圖伺服器要一張圖，回傳圖片位元組。
+        Mock 模式走 FakeProvider（不連外，#14）；Live 模式以 httpx 直連，金鑰只以參數傳入（#1）、不重試（#16）。
+        """
+        if settings.LLM_MODE == "mock":
+            return await self.fake_provider.generate_image(
+                model=model_name, prompt=prompt, size=size, api_key=decrypted_api_key, scenario=scenario
+            )
+        from app.services.image_generation import request_openai_compatible_image
+
+        return await request_openai_compatible_image(
+            base_url=base_url,
+            model=model_name,
+            prompt=prompt,
+            size=size,
+            api_key=decrypted_api_key,
+            timeout_seconds=float(settings.IMAGE_GEN_TIMEOUT_SECONDS),
+        )

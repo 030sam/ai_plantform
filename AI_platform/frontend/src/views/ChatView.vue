@@ -20,11 +20,15 @@ import {
   Ban,
   ImagePlus,
   RefreshCw,
+  Palette,
+  Globe,
 } from 'lucide-vue-next';
 import MessageHistory, { ChatMessage } from '../components/MessageHistory.vue';
 import StreamingMessage from '../components/StreamingMessage.vue';
 import RerunModelMenu from '../components/RerunModelMenu.vue';
-import { latestAnswerGroup, countedAnswers, isPdfAnswer, hasFileBlock, MAX_ANSWERS_PER_QUESTION } from '../utils/answerGroups';
+import ImageGenPanel from '../components/ImageGenPanel.vue';
+import WebSearchPanel from '../components/WebSearchPanel.vue';
+import { latestAnswerGroup, countedAnswers, isPdfAnswer, hasFileBlock, isImageGenMessage, MAX_ANSWERS_PER_QUESTION } from '../utils/answerGroups';
 import { resolveRunTarget, resolveRegenerateTarget, type RunTarget } from '../utils/runTarget';
 import ModelSelectorWidget from '../components/ModelSelectorWidget.vue';
 import ConversationSidebar from '../components/ConversationSidebar.vue';
@@ -56,6 +60,9 @@ import { usePdfComposerUpload } from '../composables/usePdfComposerUpload';
 import { useImageAttachments, type PendingImage } from '../composables/useImageAttachments';
 import { useConversations } from '../composables/useConversations';
 import { useQuickReplies, quickReplyItemsOf } from '../composables/useQuickReplies';
+import { useImageGeneration } from '../composables/useImageGeneration';
+import { useWebSearch } from '../composables/useWebSearch';
+import { isWebSearchErrorCode } from '../api/webSearch';
 import type { QuickReplyItem } from '../api/quickReplies';
 
 const emit = defineEmits<{
@@ -125,6 +132,7 @@ const {
   },
   onConversationDeleted: (convId) => {
     cancelQuickReplies(convId);
+    cancelImageGeneration(convId);
     removeStreamSession(convId);
     setConvError(convId, '');
     setConvWarning(convId, '');
@@ -143,6 +151,42 @@ const {
   setQuickRepliesEnabled,
   clearQuickReplyError,
 } = useQuickReplies({ messagesByConv });
+
+// D-049：圖片生成（只接自架 OpenAI 相容生圖伺服器）
+const {
+  imageGenMode,
+  imageGenSettings,
+  imageGenRunning,
+  imageGenReady,
+  runImageGeneration,
+  cancelImageGeneration,
+  cancelAllImageGeneration,
+} = useImageGeneration();
+const isImageGenRunning = computed(
+  () => activeConvId.value !== null && !!imageGenRunning.value[activeConvId.value]
+);
+
+// D-050：網頁搜尋（Tavily）。預設關閉，每則訊息手動開啟；搜尋成功送出後自動關閉
+const {
+  webSearchOn,
+  webSearchStatus,
+  webSearchReady,
+  effectiveSearchKeyId,
+  webSearchKeyId,
+  refreshWebSearchStatus,
+  webSearchRequestOption,
+} = useWebSearch();
+/** 正在搜尋的對話（已送出、還沒收到 meta） */
+const webSearchPendingConvs = ref<Record<number, boolean>>({});
+const isWebSearching = computed(
+  () => activeConvId.value !== null && !!webSearchPendingConvs.value[activeConvId.value]
+);
+function setWebSearchPending(convId: number, on: boolean) {
+  const next = { ...webSearchPendingConvs.value };
+  if (on) next[convId] = true;
+  else delete next[convId];
+  webSearchPendingConvs.value = next;
+}
 
 /** 目前對話最新一輪的回答組（D-048：同一個問題可能有多份回答） */
 const latestGroup = computed(() => latestAnswerGroup(messages.value));
@@ -1110,7 +1154,11 @@ async function loadKeys() {
   try {
     const res = await fetch('/api/keys');
     if (res.ok) {
-      keys.value = await res.json();
+      const list = await res.json();
+      // D-050：Tavily 金鑰只用於網頁搜尋，不放進對話的金鑰選單
+      keys.value = Array.isArray(list)
+        ? list.filter((k: APIKeyItem) => String(k?.provider || '').toLowerCase() !== 'tavily')
+        : [];
       if (keys.value.length > 0 && !selectedKeyId.value) {
         let savedKeyId: number | null = null;
         try {
@@ -1214,7 +1262,82 @@ async function sendWithComposerAttachment(att: AttachmentItem, text: string) {
   }
 }
 
+/**
+ * D-049：「生圖」開啟時，輸入框的文字就是提示詞。
+ * 本機生成不計費，所以按發送就直接生成（不另外跳確認）；完成或失敗後重新載入訊息（失敗會顯示錯誤卡）。
+ */
+async function sendImageGeneration() {
+  const text = inputText.value.trim();
+  if (!text || isStreaming.value || isEstimating.value || isImageGenRunning.value) return;
+  if (composerAttachment.value || pendingImages.value.length > 0) {
+    if (activeConvId.value) setConvError(activeConvId.value, '生圖時不能附 PDF 或圖片，請先移除附件。');
+    return;
+  }
+  if (!activeConvId.value) {
+    await createNewConversation();
+    if (!activeConvId.value) return;
+  }
+  const targetConvId = activeConvId.value;
+  if (streamSessions.value[targetConvId]?.isStreaming || imageGenRunning.value[targetConvId]) return;
+  if (!imageGenReady.value) {
+    setConvError(targetConvId, '請先在生圖面板填好生圖網址與模型名稱。');
+    return;
+  }
+  setConvError(targetConvId, '');
+  cancelQuickReplies(targetConvId);
+  clearQuickReplyError(targetConvId);
+
+  inputText.value = '';
+  nextTick(autoResize);
+  // 樂觀顯示提示詞（重新載入後換成資料庫裡的那則）
+  appendConvMessage(targetConvId, {
+    id: -Date.now(),
+    conversation_id: targetConvId,
+    role: 'user',
+    status: 'completed',
+    content_blocks: [{ type: 'text', text }],
+    metadata: { image_generation: { size: imageGenSettings.value.size } },
+    created_at: new Date().toISOString(),
+  });
+  scrollToBottom();
+
+  const outcome = await runImageGeneration(targetConvId, text);
+  await reloadConversationMessages(targetConvId);
+  if (!outcome.ok && !outcome.aborted && !outcome.messagesWritten) {
+    // 檢查沒過（訊息沒有寫入）：顯示原因並把提示詞放回輸入框
+    setConvError(targetConvId, outcome.message);
+    if (!inputText.value.trim() && activeConvId.value === targetConvId) {
+      inputText.value = text;
+      nextTick(autoResize);
+    }
+  }
+  loadConversations();
+  scrollToBottom();
+}
+
+function toggleImageGenMode() {
+  imageGenMode.value = !imageGenMode.value;
+  // 生圖與搜尋不能同時開
+  if (imageGenMode.value) webSearchOn.value = false;
+}
+
+function toggleWebSearch() {
+  webSearchOn.value = !webSearchOn.value;
+  if (webSearchOn.value) {
+    imageGenMode.value = false;
+    void refreshWebSearchStatus();
+  }
+}
+
+function stopImageGeneration() {
+  if (activeConvId.value !== null) cancelImageGeneration(activeConvId.value);
+}
+
 async function sendMessage() {
+  if (imageGenMode.value) {
+    await sendImageGeneration();
+    return;
+  }
   const text = inputText.value.trim();
   if (isStreaming.value || isEstimating.value) return;
   const hasImages = readyImages.value.length > 0;
@@ -1238,6 +1361,12 @@ async function sendMessage() {
 
   if (!selectedKeyId.value && !customBaseUrl.value.trim()) {
     setConvError(targetConvId, '請先在上方選擇可用的 API Key，或於右下角「自架 API」設定自架端點位置');
+    return;
+  }
+  // D-050：開了搜尋就要有文字（搜尋關鍵字）
+  const searchOption = webSearchRequestOption();
+  if (searchOption && !text) {
+    setConvError(targetConvId, '開啟搜尋時要輸入文字問題（只附圖片不能搜尋），或關閉搜尋再送。');
     return;
   }
   if (hasImages && visionBlocked.value) {
@@ -1292,6 +1421,7 @@ async function sendMessage() {
     isPdfRunning: false,
     pendingUserMsg: tempUserMsg,
   });
+  if (searchOption) setWebSearchPending(targetConvId, true);
 
   appendConvMessage(targetConvId, tempUserMsg);
   if (activeConvId.value === targetConvId) {
@@ -1309,10 +1439,17 @@ async function sendMessage() {
         model: sendModel,
         base_url: trimmedCustomBaseUrl || undefined,
         ...(confirmTiered ? { confirm_tiered_pricing: true } : {}),
+        ...(searchOption ? { web_search: searchOption } : {}),
       },
       {
         onMeta: (metaData) => {
           session.receivedMeta = metaData;
+          if (searchOption) {
+            // 搜尋成功、訊息已建立：搜尋關回去（每則訊息手動開啟），更新本月次數
+            setWebSearchPending(targetConvId, false);
+            webSearchOn.value = false;
+            void refreshWebSearchStatus();
+          }
         },
         onDelta: (data) => {
           appendChunkToSession(targetConvId, data.text);
@@ -1367,10 +1504,17 @@ async function sendMessage() {
     // D-046：訊息尚未建立（例如模型不能看圖、階梯價待同意）時把圖片放回附圖區，改設定後可再送
     if (err?.name !== 'AbortError' && !session.receivedMeta && activeConvId.value === targetConvId) {
       restoreImages(sentImages);
+      // D-050：搜尋沒成功（沒有 Tavily 金鑰、額度用完等），訊息沒建立：文字放回輸入框，搜尋維持開啟
+      if (isWebSearchErrorCode(err?.errorCode) && !inputText.value.trim()) {
+        inputText.value = text;
+        nextTick(autoResize);
+      }
     }
+    if (searchOption && !session.receivedMeta) void refreshWebSearchStatus();
     finishStreamSession(targetConvId);
     await reloadConversationMessages(targetConvId);
   } finally {
+    setWebSearchPending(targetConvId, false);
     releaseStreamSession(targetConvId, session);
   }
 }
@@ -1391,6 +1535,8 @@ const latestGroupIsPdf = computed(() => {
   const question = firstIdx > 0 ? list[firstIdx - 1] : null;
   return !!question && question.role === 'user' && hasFileBlock(question);
 });
+/** D-049：最新一輪是生圖的結果（要用「生圖」重新產生，不能換模型再跑） */
+const latestGroupIsImageGen = computed(() => !!latestGroup.value && latestGroup.value.answers.some(isImageGenMessage));
 const latestAnswerCount = computed(() => (latestGroup.value ? countedAnswers(latestGroup.value) : 0));
 const canRerunLatest = computed(
   () =>
@@ -1398,6 +1544,8 @@ const canRerunLatest = computed(
     !isEstimating.value &&
     latestGroup.value !== null &&
     !latestGroupIsPdf.value &&
+    !latestGroupIsImageGen.value &&
+    !isImageGenRunning.value &&
     !latestGroup.value.answers.some((a) => a.status === 'streaming')
 );
 const showQuickActionBar = computed(() => canRerunLatest.value || showQuickReplyBar.value);
@@ -1617,6 +1765,7 @@ function stopGeneration() {
 
 onUnmounted(() => {
   cancelAllQuickReplies();
+  cancelAllImageGeneration();
   cancelComposerUpload();
   clearAllFlushTimers();
 });
@@ -2081,10 +2230,30 @@ onMounted(() => {
             </div>
           </div>
 
+          <!-- D-050：網頁搜尋說明（Tavily） -->
+          <WebSearchPanel
+            v-if="webSearchOn && !imageGenMode"
+            :key-id="effectiveSearchKeyId"
+            @update:key-id="(v) => (webSearchKeyId = v)"
+            :status="webSearchStatus"
+            :disabled="isStreaming"
+          />
+          <div v-if="isWebSearching" class="web-search-running" data-testid="web-search-running">
+            <Loader2 :size="13" class="spin-icon" /> 正在搜尋網頁…
+          </div>
+
+          <!-- D-049：生圖設定（只接自架 OpenAI 相容生圖伺服器） -->
+          <ImageGenPanel
+            v-if="imageGenMode"
+            v-model="imageGenSettings"
+            :running="isImageGenRunning"
+            :disabled="isStreaming"
+          />
+
           <textarea
             ref="textareaEl"
             v-model="inputText"
-            :placeholder="composerAttachment ? '輸入針對這份 PDF 的指令（留空直接按發送＝自動產生摘要）…' : '輸入訊息，可貼上截圖，或拖曳 PDF／圖片到此處…'"
+            :placeholder="imageGenMode ? '描述想生成的圖片，例如「夕陽下的海邊小鎮，水彩風格」…' : composerAttachment ? '輸入針對這份 PDF 的指令（留空直接按發送＝自動產生摘要）…' : '輸入訊息，可貼上截圖，或拖曳 PDF／圖片到此處…'"
             rows="1"
             @keydown.enter.exact.prevent="sendMessage"
             @paste="onComposerPaste"
@@ -2125,6 +2294,30 @@ onMounted(() => {
               />
               <button
                 type="button"
+                :class="['pdf-toggle-btn', { active: imageGenMode }]"
+                data-testid="image-gen-toggle"
+                :aria-pressed="imageGenMode"
+                :disabled="isStreaming || isImageGenRunning"
+                :title="imageGenMode ? '目前是生圖：輸入框的文字會拿去生成圖片。按一下回到一般對話' : '用自架生圖伺服器生成圖片'"
+                @click="toggleImageGenMode"
+              >
+                <Palette :size="15" />
+                <span>{{ imageGenMode ? '生圖：開' : '生圖' }}</span>
+              </button>
+              <button
+                type="button"
+                :class="['pdf-toggle-btn', { active: webSearchOn }]"
+                data-testid="web-search-toggle"
+                :aria-pressed="webSearchOn"
+                :disabled="isStreaming || isImageGenRunning || !!composerAttachment"
+                :title="webSearchOn ? '這則訊息會先用 Tavily 搜尋網頁，回答附來源（用掉一次搜尋額度）。按一下關閉' : '這則訊息先搜尋網頁再回答（Tavily）'"
+                @click="toggleWebSearch"
+              >
+                <Globe :size="15" />
+                <span>{{ webSearchOn ? '搜尋：開' : '搜尋：關' }}</span>
+              </button>
+              <button
+                type="button"
                 :class="['pdf-toggle-btn', { active: quickRepliesEnabled }]"
                 data-testid="quick-reply-toggle"
                 :aria-pressed="quickRepliesEnabled"
@@ -2147,10 +2340,20 @@ onMounted(() => {
               停止生成
             </button>
             <button
+              v-else-if="isImageGenRunning"
+              type="button"
+              class="stop-btn"
+              data-testid="image-gen-stop-btn"
+              @click="stopImageGeneration"
+            >
+              <Square :size="13" fill="currentColor" />
+              停止生圖
+            </button>
+            <button
               v-else
               type="button"
               class="send-btn"
-              :disabled="isEstimating || isUploadingImages || (!inputText.trim() && readyImages.length === 0 && !(composerAttachment && !composerAttachment.analysis?.is_scanned_suspected))"
+              :disabled="imageGenMode ? (!inputText.trim() || !imageGenReady) : webSearchOn ? (isUploadingImages || !inputText.trim() || (webSearchStatus !== null && !webSearchReady)) : (isEstimating || isUploadingImages || (!inputText.trim() && readyImages.length === 0 && !(composerAttachment && !composerAttachment.analysis?.is_scanned_suspected)))"
               :title="isEstimating ? '正在預估費用…' : '發送'"
               @click="sendMessage"
             >
@@ -2173,6 +2376,15 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.web-search-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 0;
+  font-size: 0.75rem;
+  color: var(--t-text-subtle);
+}
+
 .chat-container {
   display: flex;
   height: calc(100vh - 64px);

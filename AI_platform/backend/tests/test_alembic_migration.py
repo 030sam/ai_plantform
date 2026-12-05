@@ -48,6 +48,11 @@ def test_alembic_upgrade_head_on_fresh_sqlite_test_db(tmp_path: Path):
 
         usage_cols = {row[1]: row[3] for row in conn.execute("PRAGMA table_info(usage_logs)").fetchall()}
         assert usage_cols.get("estimated_cost") == 0
+
+        # D-049（Alembic 0005）：生成圖片的來源與提示詞
+        att_cols = {row[1]: row for row in conn.execute("PRAGMA table_info(attachments)").fetchall()}
+        assert "source" in att_cols and "prompt" in att_cols
+        assert att_cols["source"][3] == 1  # NOT NULL
     finally:
         conn.close()
 

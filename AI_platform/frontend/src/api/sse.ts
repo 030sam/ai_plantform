@@ -3,12 +3,16 @@
  * 使用 fetch + ReadableStream 實作 POST SSE 串流，並支援 AbortController 斷線取消。
  */
 
+import type { WebSearchMeta } from './webSearch';
+
 export interface SSEMetaData {
   user_message_id: number;
   assistant_message_id: number;
   action_id?: string;
   strategy?: 'direct' | 'map_reduce' | 'map_only' | string;
   chunk_count?: number;
+  /** D-050：這則回答有先搜尋網頁時，附上關鍵字與來源（編號、標題、網址） */
+  web_search?: WebSearchMeta;
 }
 
 export interface SSEProgressData {

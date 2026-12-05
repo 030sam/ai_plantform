@@ -59,17 +59,19 @@ async def create_key(
             detail=f"別名 '{req.alias}' 已存在，請使用不同名稱。"
         )
 
+    # D-050：Tavily 金鑰只用於網頁搜尋：不綁網址、不設 Token／金額上限（搜尋次數看「本月已搜尋」）
+    search_only = req.provider == "tavily"
     new_key = await repo.create(
         alias=req.alias,
         provider=req.provider,
         plain_key=req.api_key,
-        base_url=req.base_url,
-        billing_mode=req.billing_mode,
-        soft_limit_tokens=req.soft_limit_tokens,
-        hard_limit_tokens=req.hard_limit_tokens,
-        soft_limit_usd=req.soft_limit_usd,
-        hard_limit_usd=req.hard_limit_usd,
-        allow_unknown_price=req.allow_unknown_price,
+        base_url=None if search_only else req.base_url,
+        billing_mode="free" if search_only else req.billing_mode,
+        soft_limit_tokens=None if search_only else req.soft_limit_tokens,
+        hard_limit_tokens=None if search_only else req.hard_limit_tokens,
+        soft_limit_usd=None if search_only else req.soft_limit_usd,
+        hard_limit_usd=None if search_only else req.hard_limit_usd,
+        allow_unknown_price=False if search_only else req.allow_unknown_price,
     )
     return to_key_response(new_key)
 
@@ -122,6 +124,13 @@ async def test_key_connection(
     key_obj = await repo.get_by_id(key_id, include_deleted=False)
     if not key_obj:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到該金鑰或已刪除")
+
+    # D-050：Tavily 金鑰這裡不測試（測一次就扣一次搜尋額度），改用實際搜尋確認
+    if (key_obj.provider or "").lower() == "tavily":
+        return {
+            "status": "unverified",
+            "message": "Tavily 金鑰不在這裡測試（每測一次就用掉一次搜尋額度）；請在對話開啟「搜尋」送出一則訊息確認。",
+        }
 
     # P-16：Live 模式下不得以 Mock 結果冒充真實連線成功。
     # 依硬性規範 #14 本端點不主動發出真實上游請求，改回報「未驗證」並引導使用者以實際對話確認。

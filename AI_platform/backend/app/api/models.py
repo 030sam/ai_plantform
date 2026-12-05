@@ -108,7 +108,8 @@ async def discover_custom_models(req: DiscoverModelsRequest):
             async with AsyncSessionLocal() as db:
                 repo = KeysRepository(db)
                 key_obj = await repo.get_by_id(req.api_key_id, include_deleted=False)
-                if key_obj and key_obj.encrypted_key:
+                # D-050：Tavily 金鑰只用於搜尋，不能送到模型伺服器
+                if key_obj and key_obj.encrypted_key and (key_obj.provider or "").lower() != "tavily":
                     decrypted = get_crypto_service().decrypt(key_obj.encrypted_key)
                     if decrypted:
                         headers["Authorization"] = f"Bearer {decrypted}"

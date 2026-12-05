@@ -88,6 +88,27 @@ class Settings(BaseSettings):
     # 額度預檢時每張圖片的預估輸入 Token（本機估算，實際以供應商回報為準）
     IMAGE_INPUT_TOKENS_ESTIMATE: int = 1600
 
+    # 第三階段模組 E：圖片生成（D-049，只接自架 OpenAI 相容 /v1/images/generations）
+    # 可選的尺寸（逗號分隔，寬x高）與預設尺寸；提示詞字數上限；等待生圖伺服器的秒數（本機 CPU 生圖可能要幾分鐘）
+    IMAGE_GEN_SIZES: str = "256x256,512x512,768x768,1024x1024"
+    IMAGE_GEN_DEFAULT_SIZE: str = "512x512"
+    IMAGE_GEN_MAX_PROMPT_CHARS: int = 2000
+    IMAGE_GEN_TIMEOUT_SECONDS: int = 600
+
+    # 第三階段模組 F：網頁搜尋（D-050，Tavily；金鑰在「金鑰管理」以 provider=tavily 新增，Fernet 加密）
+    # 每次最多取幾筆結果、每筆內容截斷字數、搜尋關鍵字字數上限、等待秒數、搜尋深度（basic 每次 1 credit）
+    WEB_SEARCH_MAX_RESULTS: int = 5
+    WEB_SEARCH_RESULT_MAX_CHARS: int = 800
+    WEB_SEARCH_QUERY_MAX_CHARS: int = 400
+    WEB_SEARCH_TIMEOUT_SECONDS: int = 20
+    WEB_SEARCH_DEPTH: str = "basic"
+    # 只用於介面顯示「免費方案每月 N 次」，實際額度以 Tavily 網站為準（2026-12-02 官網：每月 1,000 credits）
+    WEB_SEARCH_FREE_MONTHLY_CREDITS: int = 1000
+
+    @property
+    def image_gen_sizes(self) -> List[str]:
+        return [s.strip().lower() for s in str(self.IMAGE_GEN_SIZES or "").split(",") if s.strip()]
+
     @field_validator("STORAGE_DIR", mode="before")
     @classmethod
     def _default_storage_dir(cls, v):

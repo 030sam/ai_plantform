@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 class KeyCreateRequest(BaseModel):
     alias: str = Field(..., min_length=1, max_length=64, description="金鑰別名")
-    provider: str = Field(..., pattern="^(gemini|anthropic|custom|openai)$", description="供應商")
+    provider: str = Field(..., pattern="^(gemini|anthropic|custom|openai|tavily)$", description="供應商（tavily 只用於網頁搜尋，D-050）")
     api_key: str = Field(..., min_length=1, description="明文 API Key (僅送出時傳輸，不留存)")
     base_url: Optional[str] = Field(None, max_length=255)
     billing_mode: str = Field("free", pattern="^(free|paid)$")

@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
-import { Orbit, MessageSquare, ChartColumn, KeyRound, Settings2, Lightbulb } from 'lucide-vue-next';
+import { Orbit, MessageSquare, ChartColumn, KeyRound, Settings2, Lightbulb, Images } from 'lucide-vue-next';
 import ChatView from './views/ChatView.vue';
 import DashboardView from './views/DashboardView.vue';
 import KeysView from './views/KeysView.vue';
 import ModesView from './views/ModesView.vue';
+import GalleryView from './views/GalleryView.vue';
 import OnboardingModal from './components/OnboardingModal.vue';
 import { useTheme } from './composables/useTheme';
 
-const currentTab = ref<'chat' | 'dashboard' | 'keys' | 'modes'>('chat');
+const currentTab = ref<'chat' | 'dashboard' | 'keys' | 'modes' | 'gallery'>('chat');
 const showOnboarding = ref(false);
 
 // 目前只有首頁(對話室)支援淺色/深色；其他頁面維持原本的深色
@@ -62,6 +63,13 @@ onMounted(() => {
             <ChartColumn :size="16" class="btn-icon" /> 限流儀表板
           </button>
           <button
+            :class="['nav-btn', { active: currentTab === 'gallery' }]"
+            data-testid="nav-gallery"
+            @click="currentTab = 'gallery'"
+          >
+            <Images :size="16" class="btn-icon" /> 圖片庫
+          </button>
+          <button
             :class="['nav-btn', { active: currentTab === 'keys' }]"
             @click="currentTab = 'keys'"
           >
@@ -91,6 +99,7 @@ onMounted(() => {
       <DashboardView v-else-if="currentTab === 'dashboard'" />
       <KeysView v-else-if="currentTab === 'keys'" />
       <ModesView v-else-if="currentTab === 'modes'" />
+      <GalleryView v-else-if="currentTab === 'gallery'" />
     </main>
 
     <!-- 新手引導互動視窗 (初次開啟或點擊指引觸發，可隨時跳過) -->

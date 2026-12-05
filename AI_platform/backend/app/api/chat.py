@@ -3,6 +3,7 @@ import re
 import asyncio
 import datetime
 import logging
+from dataclasses import dataclass
 from typing import Annotated, Awaitable, Callable, List, Literal, Optional, Dict, Any, Tuple, Union
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
@@ -20,6 +21,17 @@ from app.services.llm import LLMService
 from app.services.usage import UsageService, compute_request_cost, describe_tier_impact, resolve_model_pricing
 from app.services.quota import check_projected_quota
 from app.services.fake_provider import FakeProviderError
+from app.services.web_search import (
+    WEB_SEARCH_PROVIDER,
+    WEB_SEARCH_USAGE_MODEL,
+    SearchOutcome,
+    WebSearchError,
+    WebSearchService,
+    build_query,
+    inject_search_results,
+    mask_upstream_message,
+    projected_search_tokens,
+)
 from app.models.attachments import Attachment
 from app.core.config import settings
 from fastapi.concurrency import run_in_threadpool
@@ -321,6 +333,12 @@ ContentBlock = Annotated[
 ]
 
 
+class WebSearchOptions(BaseModel):
+    """D-050：這則訊息要先做網頁搜尋。key_id 省略時用最早建立的 Tavily 金鑰。"""
+    key_id: Optional[int] = None
+    scenario: Optional[str] = "normal"  # 測試用（Mock）：normal | empty | injection | auth | 429 | quota | server_error | hang
+
+
 class ChatRequest(BaseModel):
     content_blocks: List[ContentBlock] = Field(..., min_length=1)
     api_key_id: Optional[int] = None
@@ -330,6 +348,185 @@ class ChatRequest(BaseModel):
     scenario: Optional[str] = "normal"  # 測試用：normal | 429 | mid_error
     # D-034：使用者已在介面按下「同意」接受長上下文階梯價
     confirm_tiered_pricing: bool = False
+    # D-050：網頁搜尋（預設關閉，每則訊息手動開啟）
+    web_search: Optional[WebSearchOptions] = None
+
+
+@dataclass
+class WebSearchPlan:
+    """D-050：檢查通過、準備執行的搜尋（還沒連外）。"""
+    key_obj: APIKey
+    query: str
+    scenario: str = "normal"
+
+
+def message_text(blocks: Any) -> str:
+    """訊息區塊裡的文字（搜尋關鍵字用；圖片與 PDF 不算）。"""
+    if not isinstance(blocks, list):
+        return ""
+    parts: List[str] = []
+    for b in blocks:
+        if isinstance(b, TextContentBlock):
+            parts.append(b.text)
+        elif isinstance(b, dict) and b.get("type") == "text" and b.get("text"):
+            parts.append(str(b["text"]))
+    return "\n".join(parts)
+
+
+async def resolve_web_search_plan(
+    db: AsyncSession,
+    options: Optional[WebSearchOptions],
+    text: str,
+    model_name: str,
+) -> WebSearchPlan:
+    """
+    D-050：搜尋前的檢查（不連外）：要有文字、要有可用的 Tavily 金鑰。
+    不通過時不建訊息、不搜尋、不呼叫模型。
+    """
+    options = options or WebSearchOptions()
+    query = build_query(text)
+    if not query:
+        _chat_error(422, "WEB_SEARCH_EMPTY_QUERY", "開啟搜尋時要輸入文字問題（只附圖片不能搜尋）", model_name)
+    repo = KeysRepository(db)
+    if options.key_id is not None:
+        key = await repo.get_by_id(options.key_id, include_deleted=False)
+        if key is None or (key.provider or "").lower() != WEB_SEARCH_PROVIDER or not key.encrypted_key:
+            _chat_error(409, "WEB_SEARCH_KEY_UNUSABLE", "選的搜尋金鑰不存在、已刪除或不是 Tavily 金鑰", model_name)
+    else:
+        candidates = [
+            k for k in await repo.get_all(include_deleted=False)
+            if (k.provider or "").lower() == WEB_SEARCH_PROVIDER and k.encrypted_key
+        ]
+        if not candidates:
+            _chat_error(
+                422,
+                "WEB_SEARCH_NO_KEY",
+                "還沒有 Tavily 金鑰：請先到「金鑰管理」新增（供應商選 Tavily），或關閉搜尋再送",
+                model_name,
+            )
+        key = min(candidates, key=lambda k: k.id)
+    return WebSearchPlan(key_obj=key, query=query, scenario=options.scenario or "normal")
+
+
+async def _record_search_usage(
+    db: AsyncSession,
+    key_obj: APIKey,
+    status_str: str,
+    http_status_val: Optional[int],
+    latency_ms: int,
+    error_code: Optional[str] = None,
+    error_message: Optional[str] = None,
+    retry_after_seconds: Optional[int] = None,
+) -> None:
+    """每次搜尋寫一筆 usage_logs（Token 0、費用 0；成功／失敗／中止都記）。"""
+    try:
+        await UsageService(db).record_usage(
+            api_key=key_obj,
+            model=WEB_SEARCH_USAGE_MODEL,
+            input_tokens=0,
+            output_tokens=0,
+            is_estimated=False,
+            status=status_str,
+            http_status=http_status_val,
+            error_code=error_code,
+            error_message=error_message,
+            retry_after_seconds=retry_after_seconds,
+            latency_ms=latency_ms,
+        )
+    except Exception:
+        logger.exception("寫入搜尋用量紀錄失敗")
+
+
+_SEARCH_POLL_SECONDS = 0.2
+
+
+async def run_web_search(request: Request, db: AsyncSession, plan: WebSearchPlan, model_name: str) -> SearchOutcome:
+    """
+    D-050：執行一次搜尋（不重試，#16）。前端中止（斷線）時取消請求並記 aborted（#5）。
+    失敗時寫一筆 failed 用量後回 HTTP 錯誤；此時還沒建訊息、也沒呼叫模型。
+    """
+    try:
+        search_key = get_crypto_service().decrypt(plan.key_obj.encrypted_key or "")
+    except Exception:
+        raise HTTPException(status_code=500, detail="Tavily 金鑰解密失敗，請檢查 Master Key 設定")
+
+    start_time = datetime.datetime.now()
+    task = asyncio.create_task(WebSearchService().search(plan.query, api_key=search_key, scenario=plan.scenario))
+    is_aborted = False
+    try:
+        while not task.done():
+            await asyncio.wait({task}, timeout=_SEARCH_POLL_SECONDS)
+            if task.done():
+                break
+            if await request.is_disconnected():
+                is_aborted = True
+                break
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.shield(asyncio.gather(task, return_exceptions=True))
+
+    latency = int((datetime.datetime.now() - start_time).total_seconds() * 1000)
+    if is_aborted or task.cancelled():
+        await _record_search_usage(db, plan.key_obj, "aborted", 499, latency)
+        _chat_error(499, "CLIENT_ABORTED", "已取消搜尋", model_name)
+
+    exc = task.exception()
+    if exc is None:
+        await _record_search_usage(db, plan.key_obj, "success", 200, latency)
+        return task.result()
+
+    if isinstance(exc, WebSearchError):
+        err = exc
+    else:
+        err = WebSearchError(
+            "WEB_SEARCH_FAILED",
+            502,
+            "搜尋時發生未預期的錯誤，這則訊息沒有送出",
+            mask_upstream_message(f"{type(exc).__name__}: {exc}", search_key) or None,
+        )
+    await _record_search_usage(
+        db,
+        plan.key_obj,
+        "failed",
+        err.upstream_status or err.http_status,
+        latency,
+        error_code=err.code,
+        error_message=err.upstream_message,
+        retry_after_seconds=err.retry_after_seconds,
+    )
+    raise HTTPException(
+        status_code=err.http_status,
+        detail={
+            "error": {
+                "code": err.code,
+                "http_status": err.http_status,
+                "provider": WEB_SEARCH_PROVIDER,
+                "model": model_name,
+                "api_key_alias": plan.key_obj.alias,
+                "message": err.message,
+                "upstream_message": err.upstream_message,
+                "retry_after_seconds": err.retry_after_seconds,
+                "suspected_windows": [],
+                "local_estimate": None,
+                "details": {"phase": "web_search", "upstream_status": err.upstream_status},
+            }
+        },
+    )
+
+
+async def _save_web_search_metadata(
+    db: AsyncSession, user_msg_id: int, asst_msg_id: int, outcome: SearchOutcome
+) -> None:
+    """問題記「有搜尋、關鍵字」；回答記這次的來源（只有編號、標題、網址，#22）。"""
+    info = {"provider": WEB_SEARCH_PROVIDER, "query": outcome.query}
+    user_msg = await db.get(Message, user_msg_id)
+    if user_msg is not None and not (user_msg.metadata_ or {}).get("web_search"):
+        user_msg.metadata_ = {**(user_msg.metadata_ or {}), "web_search": info}
+    asst_msg = await db.get(Message, asst_msg_id)
+    if asst_msg is not None:
+        asst_msg.metadata_ = {**(asst_msg.metadata_ or {}), "web_search": {**info, "sources": outcome.sources()}}
+    await db.commit()
 
 
 def sse_format(event: str, data: dict) -> str:
@@ -461,6 +658,11 @@ async def chat_stream(
             blk.mime_type = att.mime_type
     stored_user_blocks = [b.model_dump(exclude_none=True) if isinstance(b, ImageContentBlock) else b.model_dump() for b in req_body.content_blocks]
 
+    # 3.1 D-050：要搜尋時先檢查文字與 Tavily 金鑰（還不連外）
+    web_plan: Optional[WebSearchPlan] = None
+    if req_body.web_search is not None:
+        web_plan = await resolve_web_search_plan(db, req_body.web_search, user_text, model_name)
+
     # 3. 載入對話歷史（D-048：隱藏的訊息與沒被選為上下文的回答不送）
     history_rows = await load_context_rows(db, conv_id)
 
@@ -524,6 +726,7 @@ async def chat_stream(
         current_user_blocks=stored_user_blocks,
         image_attachments=image_attachments,
         persist=persist,
+        web_search=web_plan,
     )
 
 
@@ -542,11 +745,13 @@ async def start_chat_turn(
     current_user_blocks: List[Dict[str, Any]],
     image_attachments: List[Attachment],
     persist: PersistTurn,
+    web_search: Optional[WebSearchPlan] = None,
 ) -> StreamingResponse:
     """
     一輪回答的共用流程（/chat 與 D-048 重跑／重新生成／編輯共用）：
-    滑動視窗 → MessageNormalizer → 額度預檢 → 階梯價同意 → 圖片 → 解密 → persist() 寫入訊息 → SSE 串流與收尾。
-    persist 只在所有檢查都通過後才呼叫；檢查不通過時資料庫不會有任何變動、也不會呼叫模型。
+    滑動視窗 → MessageNormalizer → 額度預檢 → 階梯價同意 → 圖片 → 解密 → 網頁搜尋（D-050）→ persist() 寫入訊息 → SSE 串流與收尾。
+    persist 只在所有檢查都通過後才呼叫；檢查不通過時資料庫不會有任何變動、也不會呼叫模型
+    （搜尋失敗或中止時只多一筆搜尋的 usage_logs）。
     """
     from app.services.context_window import ContextWindowService
     from app.normalizer.message_normalizer import MessageNormalizer
@@ -589,6 +794,9 @@ async def start_chat_turn(
         llm_est_svc.estimate_text_tokens(model_name, str(m.get("content") or ""), base_url=effective_base_url) + 4
         for m in normalized_messages
     ) + image_tokens_estimate
+    if web_search is not None:
+        # D-050：搜尋結果會接在問題前面，預檢先用偏高的估計值
+        projected_tokens_high += projected_search_tokens()
     projected_usd_high: Optional[float] = None
     tier_impact: Optional[Dict[str, Any]] = None
     if key_obj is not None and (key_obj.billing_mode or "free").lower() == "paid":
@@ -657,7 +865,7 @@ async def start_chat_turn(
         )
 
     # 4.2 D-046：本次圖片轉成送出用的區塊（只在記憶體）；讀檔失敗時不建訊息、不呼叫模型
-    send_messages = normalized_messages
+    image_parts: List[Dict[str, Any]] = []
     if image_attachments:
         from app.services.images import ImageError
 
@@ -667,7 +875,6 @@ async def start_chat_turn(
             _chat_error(422, exc.code, f"無法讀取附加的圖片：{exc.message}", model_name)
         except Exception:
             _chat_error(422, "IMAGE_UNREADABLE", "無法讀取附加的圖片，請重新附加", model_name)
-        send_messages = _attach_images_to_last_user(normalized_messages, image_parts)
 
     # 5. 解密金鑰（若為無金鑰之本機自架服務，帶入預設佔位字串）
     if key_obj is not None:
@@ -679,8 +886,18 @@ async def start_chat_turn(
     else:
         decrypted_key = "local-no-key"
 
+    # 5.1 D-050：所有檢查通過後才搜尋（用掉一次 Tavily 額度）；結果只在記憶體接到這次的問題前面（#22、#25）
+    search_outcome: Optional[SearchOutcome] = None
+    usage_messages = normalized_messages
+    if web_search is not None:
+        search_outcome = await run_web_search(request, db, web_search, model_name)
+        usage_messages = inject_search_results(normalized_messages, search_outcome)
+    send_messages = _attach_images_to_last_user(usage_messages, image_parts) if image_parts else usage_messages
+
     # 6. 所有檢查通過後才寫入訊息（/chat 建立新訊息；D-048 各動作各自處理）
     user_msg_id, asst_msg_id = await persist(key_obj)
+    if search_outcome is not None:
+        await _save_web_search_metadata(db, user_msg_id, asst_msg_id, search_outcome)
     api_key_id_val = key_obj.id if key_obj else None
     api_key_alias = key_obj.alias if key_obj else "自架 API"
     api_key_billing = key_obj.billing_mode if key_obj else "free"
@@ -693,11 +910,18 @@ async def start_chat_turn(
         failed_error_info: Optional[Dict[str, Any]] = None
         start_time = datetime.datetime.now()
 
-        # 首先發送 meta 事件
-        yield sse_format("meta", {
+        # 首先發送 meta 事件（D-050：有搜尋時附上關鍵字與來源，只有編號、標題、網址）
+        meta_payload: Dict[str, Any] = {
             "user_message_id": user_msg_id,
-            "assistant_message_id": asst_msg_id
-        })
+            "assistant_message_id": asst_msg_id,
+        }
+        if search_outcome is not None:
+            meta_payload["web_search"] = {
+                "provider": WEB_SEARCH_PROVIDER,
+                "query": search_outcome.query,
+                "sources": search_outcome.sources(),
+            }
+        yield sse_format("meta", meta_payload)
 
         # 若觸及付費軟上限，於 meta 之後發出 SSE warning 事件 (契約 §6.5, P1-25)
         for warning_evt in quota_res.get("warnings", []):
@@ -775,7 +999,7 @@ async def start_chat_turn(
                 input_toks, output_toks, is_est = resolve_usage_tokens(
                     llm_service=llm_service,
                     model_name=model_name,
-                    normalized_messages=normalized_messages,
+                    normalized_messages=usage_messages,
                     accumulated_text=accumulated_text,
                     final_usage=final_usage,
                     base_url=effective_base_url,
@@ -865,7 +1089,7 @@ async def start_chat_turn(
                         in_tok, out_tok, tok_is_est = resolve_usage_tokens(
                             llm_service=llm_service,
                             model_name=model_name,
-                            normalized_messages=normalized_messages,
+                            normalized_messages=usage_messages,
                             accumulated_text=accumulated_text,
                             final_usage=final_usage,
                             base_url=effective_base_url,

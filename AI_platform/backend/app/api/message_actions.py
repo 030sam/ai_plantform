@@ -10,6 +10,8 @@ D-048：換模型重跑、重新生成、編輯訊息、選擇後續上下文（
 額度預檢、Rate Limit、階梯價同意、圖片檢查、用量紀錄、斷線取消都走 chat.start_chat_turn。
 所有檢查通過後才會寫入資料庫；被擋時不改任何資料、不呼叫模型。
 被取代的訊息不刪除，只在 metadata.hidden 標記（PO 決定：隱藏但保留在資料庫）。
+D-050：原本的問題有開網頁搜尋時，重跑／重新生成／編輯會用同樣方式再搜尋一次（多用一次 Tavily 額度），
+因為搜尋結果不存進資料庫（#22），沒辦法沿用上一次的結果。
 """
 import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -20,9 +22,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.chat import (
+    WebSearchOptions,
+    WebSearchPlan,
     _chat_error,
     load_context_rows,
+    message_text,
     resolve_key_and_base_url,
+    resolve_web_search_plan,
     start_chat_turn,
     validate_stored_image_blocks,
 )
@@ -53,6 +59,8 @@ class AnswerRunRequest(BaseModel):
     base_url: Optional[str] = None
     scenario: Optional[str] = "normal"  # 測試用：normal | 429 | mid_error
     confirm_tiered_pricing: bool = False
+    # D-050：原本的問題有搜尋時會自動再搜尋；這裡只用來指定 Tavily 金鑰（或明確要求這次搜尋）
+    web_search: Optional[WebSearchOptions] = None
 
 
 class EditRequest(BaseModel):
@@ -63,6 +71,7 @@ class EditRequest(BaseModel):
     mode_id: Optional[int] = None
     scenario: Optional[str] = "normal"
     confirm_tiered_pricing: bool = False
+    web_search: Optional[WebSearchOptions] = None
 
 
 class UseAsContextResponse(BaseModel):
@@ -76,6 +85,28 @@ def _now() -> datetime.datetime:
 
 def _has_file_block(blocks: Any) -> bool:
     return isinstance(blocks, list) and any(isinstance(b, dict) and b.get("type") == "file" for b in blocks)
+
+
+def _is_image_generation(msg: Optional[Message]) -> bool:
+    """D-049：生圖的提示詞與結果要用「生圖」重新產生，不能重跑、重新生成或編輯。"""
+    return msg is not None and bool((msg.metadata_ or {}).get("image_generation"))
+
+
+def _had_web_search(msg: Optional[Message]) -> bool:
+    return msg is not None and bool((msg.metadata_ or {}).get("web_search"))
+
+
+async def _search_plan_for(
+    db: AsyncSession,
+    question: Optional[Message],
+    options: Optional[WebSearchOptions],
+    text: str,
+    model_name: str,
+) -> Optional[WebSearchPlan]:
+    """D-050：原本的問題有搜尋（或這次請求明確要求）時再搜尋一次；檢查不通過時什麼都不改。"""
+    if not _had_web_search(question) and options is None:
+        return None
+    return await resolve_web_search_plan(db, options, text, model_name)
 
 
 async def _all_rows(db: AsyncSession, conv_id: int) -> List[Message]:
@@ -137,6 +168,8 @@ def _resolve_answer_target(rows: List[Message], message_id: int, model_name: str
             "PDF 功能產生的回覆要在 PDF 工作區重新執行（需要先預估並確認）",
             model_name,
         )
+    if _is_image_generation(question) or _is_image_generation(root_msg) or _is_image_generation(target):
+        _chat_error(422, "RERUN_NOT_SUPPORTED", "生成的圖片請用輸入列的「生圖」重新產生", model_name)
     return target, root_id, question
 
 
@@ -174,6 +207,7 @@ async def rerun_answer(
     current_blocks = list(question.content_blocks or [])
     image_attachments = await validate_stored_image_blocks(db, conv_id, current_blocks, model_name, effective_base_url)
     history_rows = await load_context_rows(db, conv_id, before_id=question.id)
+    web_plan = await _search_plan_for(db, question, req_body.web_search, message_text(current_blocks), model_name)
     question_id = question.id
 
     async def persist(key: Optional[APIKey]) -> Tuple[int, int]:
@@ -206,6 +240,7 @@ async def rerun_answer(
         current_user_blocks=current_blocks,
         image_attachments=image_attachments,
         persist=persist,
+        web_search=web_plan,
     )
 
 
@@ -230,6 +265,7 @@ async def regenerate_answer(
     current_blocks = list(question.content_blocks or [])
     image_attachments = await validate_stored_image_blocks(db, conv_id, current_blocks, model_name, effective_base_url)
     history_rows = await load_context_rows(db, conv_id, before_id=question.id)
+    web_plan = await _search_plan_for(db, question, req_body.web_search, message_text(current_blocks), model_name)
     question_id = question.id
     target_id = target.id
 
@@ -279,6 +315,7 @@ async def regenerate_answer(
         current_user_blocks=current_blocks,
         image_attachments=image_attachments,
         persist=persist,
+        web_search=web_plan,
     )
 
 
@@ -301,6 +338,8 @@ async def edit_user_message(
     old_blocks = list(target.content_blocks or [])
     if _has_file_block(old_blocks):
         _chat_error(422, "EDIT_NOT_SUPPORTED", "PDF 功能送出的訊息不能編輯，請在 PDF 工作區重新執行", model_name)
+    if _is_image_generation(target):
+        _chat_error(422, "EDIT_NOT_SUPPORTED", "生圖的提示詞不能編輯，請用輸入列的「生圖」重新產生", model_name)
 
     # 圖片保留，只換文字
     image_blocks = [b for b in old_blocks if isinstance(b, dict) and b.get("type") == "image"]
@@ -312,6 +351,7 @@ async def edit_user_message(
     key_obj, effective_base_url = await resolve_key_and_base_url(db, req_body.api_key_id, req_body.base_url)
     image_attachments = await validate_stored_image_blocks(db, conv_id, new_blocks, model_name, effective_base_url)
     history_rows = await load_context_rows(db, conv_id, before_id=target.id)
+    web_plan = await _search_plan_for(db, target, req_body.web_search, new_text, model_name)
     target_id = target.id
     forget_ids = [m.id for m in rows if m.id >= target_id and not is_hidden(m)]
 
@@ -366,6 +406,7 @@ async def edit_user_message(
         current_user_blocks=new_blocks,
         image_attachments=image_attachments,
         persist=persist,
+        web_search=web_plan,
     )
 
 

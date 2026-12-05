@@ -3,7 +3,7 @@
 > **更新日期**：2026-12-02  
 > **最新測試（2026-12-02，PO 執行）**：D-048 換模型重跑／重新生成／編輯訊息後，後端全量 **205 passed**；前端全量 **22 files / 130 tests passed**（前一基準：2026-11-30 D-046、D-047 後端 196 passed、前端 21 個檔案；2026-11-29 第三階段第一批後端 182 passed、前端 19 files / 112 tests）。  
 > **最新提交基準**：`c669e00`（master，2026-12-02 由 PO 提交）`feat: rerun with another model, regenerate, edit message (D-048)`。前一基準：`185df34`（D-046、D-047 文件標完成）、`5a54d39`（D-046 圖片輸入、D-047 情境式快捷欄）；再前：`f639eb7`（D-043、D-044）、`bcedc4e`（第三階段第一批 D-038 ~ D-042）。  
-> **目前定位**：**Phase 1、Phase 2 與 HANDOFF 健檢修復（`P-01 ~ P-25`）已全部完成；Phase 3 第一批（模組 A 長文件問答、B 完整用量儀表板、C 掃描檔 OCR）已完成並提交 `bcedc4e`，P3-14 驗收完成（`docs/reports/acceptance-phase-3.md`，PO 2026-11-29 確認），V-A1 實測後相似度門檻預設改為 0.82（D-044），已一併提交 `f639eb7`（master）。2026-11-30 PO 核准第二批：D 圖片輸入、G 情境式快捷欄（模型建議）（D-045），E、F 延後；D、G 已完成並提交 `5a54d39`（D-046、D-047，PO 測試通過）。2026-12-02 PO 核准並完成 D-048（換模型重跑並排顯示、重新生成、編輯訊息；PO 測試通過，已提交 `c669e00`）。**
+> **目前定位**：**Phase 1、Phase 2 與 HANDOFF 健檢修復（`P-01 ~ P-25`）已全部完成；Phase 3 第一批（模組 A 長文件問答、B 完整用量儀表板、C 掃描檔 OCR）已完成並提交 `bcedc4e`，P3-14 驗收完成（`docs/reports/acceptance-phase-3.md`，PO 2026-11-29 確認），V-A1 實測後相似度門檻預設改為 0.82（D-044），已一併提交 `f639eb7`（master）。2026-11-30 PO 核准第二批：D 圖片輸入、G 情境式快捷欄（模型建議）（D-045），E、F 延後；D、G 已完成並提交 `5a54d39`（D-046、D-047，PO 測試通過）。2026-12-02 PO 核准並完成 D-048（換模型重跑並排顯示、重新生成、編輯訊息；PO 測試通過，已提交 `c669e00`）。2026-12-02 PO 核准 E 生圖（只接自架生圖網址，D-049）與 F 網頁搜尋（Tavily，D-050），程式完成待 PO 測試。**
 
 ---
 
@@ -19,7 +19,9 @@
 | **Phase 3 第一批** | `M9` ~ `M13` | `P3-00 ~ P3-14`：長文件問答（本地 Embedding）、完整用量儀表板、OCR | `[x]` **P3-00 完成；P3-06 ~ P3-08 完整儀表板完成、PO 測試通過（D-040）；P3-01 ~ P3-05 長文件問答完成、PO 測試通過（D-041）；P3-09 ~ P3-13 掃描檔 OCR 完成、PO 測試通過（D-042）；已提交 `bcedc4e`；P3-14 驗收報告已撰寫（`docs/reports/acceptance-phase-3.md`），V-A1 長文件問答 PO 實測通過、門檻預設改 0.82（D-044）；PO 確認驗收報告，第一批完成**（2026-11-29 PO 核准範圍與技術選擇，D-038、D-039：本地 Embedding、Tesseract＋視覺模型 OCR） | `docs/14-phase3-tasks.md`、`docs/15-phase3-open-questions.md` |
 | **Phase 3 第二批** | D、G 已核准（D-045） | `P3-20 ~ P3-24` 圖片輸入；`P3-36 ~ P3-39` 情境式快捷欄（模型建議） | `[x]` **D 圖片輸入（D-046）、G 情境式快捷欄（D-047）完成；PO 測試通過（後端 196、前端 21 個檔案），已提交 `5a54d39`** | `docs/14-phase3-tasks.md` §5 |
 | **對話體驗：重跑／重新生成／編輯** | D-048（2026-12-02 PO 核准） | 換模型重跑並排顯示、後續用哪份可切換、重新生成、編輯訊息（舊訊息隱藏保留） | `[x]` **完成，PO 測試通過**（2026-12-02：後端 205 passed、前端 22 files / 130 tests；新增後端 `test_message_actions.py`、前端 `ChatRerunEdit.spec.ts`）；已提交 `c669e00`（master） | `docs/DECISIONS.md` D-048 |
-| **Phase 3 延後 / 範圍外** | 未核准 | 圖片生成/Gallery（E）、網頁搜尋（F）等；PO 偏好已記於 D-045 | `[ ]` **不做（依 #13）** | 見下方 §5 |
+| **Phase 3 模組 E 生圖＋圖片庫** | D-049（2026-12-02 PO 決策卡：只接自架生圖網址） | `P3-25 ~ P3-30`：自架 OpenAI 相容生圖伺服器、Alembic `0005`（`attachments.source`／`prompt`）、圖片庫分頁 | `[~]` **程式完成，待 PO 測試**（新增後端 `test_image_generation.py`、前端 `ChatImageGeneration.spec.ts`、`GalleryView.spec.ts`） | `docs/DECISIONS.md` D-049 |
+| **Phase 3 模組 F 網頁搜尋** | D-050（2026-12-02 PO 回「請繼續」，Tavily） | `P3-31 ~ P3-35`：Tavily 金鑰類型、`<search_results>` 標籤隔離、輸入列「搜尋」開關、回答附來源 | `[~]` **程式完成，待 PO 測試**（新增後端 `test_web_search.py`、前端 `ChatWebSearch.spec.ts`、`KeysViewTavily.spec.ts`） | `docs/DECISIONS.md` D-050 |
+| **Phase 3 延後 / 範圍外** | 未核准 | 雲端 Embedding、續傳、分支對話等 | `[ ]` **未開始** | 見下方 §5 |
 
 ---
 

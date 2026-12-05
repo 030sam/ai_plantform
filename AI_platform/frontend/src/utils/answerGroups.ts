@@ -32,6 +32,11 @@ export function isPdfAnswer(msg: ChatMessage): boolean {
   return !!msg.metadata?.action_id;
 }
 
+/** D-049：生圖的提示詞與結果（要用「生圖」重新產生，不能重跑、重新生成或編輯） */
+export function isImageGenMessage(msg: ChatMessage | null | undefined): boolean {
+  return !!msg?.metadata?.image_generation;
+}
+
 export function hasFileBlock(msg: ChatMessage): boolean {
   return (msg.content_blocks || []).some((b) => b.type === 'file');
 }
