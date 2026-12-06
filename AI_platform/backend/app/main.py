@@ -1,7 +1,9 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy import update
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
@@ -23,6 +25,7 @@ from app.api.image_generation import router as image_generation_router
 from app.api.web_search import router as web_search_router
 from app.services.llm import litellm_offline_status
 from app.services.embedding import embedding_status
+from app.services.stream_finalizer import wait_running_finalizers
 
 logger = logging.getLogger("app.main")
 
@@ -57,6 +60,11 @@ async def lifespan(_app: FastAPI):
     except Exception as exc:
         logger.warning("啟動清理 streaming 訊息時略過錯誤：%s", exc)
     yield
+    # D-054：關閉前讓還在寫入最終狀態的收尾跑完（最多等 5 秒），避免回覆停在 streaming
+    try:
+        await asyncio.wait_for(wait_running_finalizers(), timeout=5)
+    except Exception as exc:
+        logger.warning("關閉時等待回覆收尾略過：%s", exc)
 
 
 app = FastAPI(
@@ -65,6 +73,9 @@ app = FastAPI(
     description="純本機 BYOK 多模型 AI 綜合平台後端",
     lifespan=lifespan,
 )
+
+# D-055（掃描 L1）：只接受 Host 是本機名稱的請求（防 DNS rebinding）；清單在 TRUSTED_HOSTS
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_hosts_list)
 
 # 依硬性規範設定 CORS（僅允許本機前端來源）
 app.add_middleware(

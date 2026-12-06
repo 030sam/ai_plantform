@@ -1,3 +1,4 @@
+import logging
 import os
 from typing import AsyncGenerator, Dict, Any, List, Optional
 
@@ -124,6 +125,7 @@ def build_live_call_kwargs(
     messages: List[Dict[str, Any]],
     decrypted_api_key: str,
     base_url: Optional[str] = None,
+    extra_body: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     組出 Live 模式呼叫 litellm.acompletion 的參數（P-13 抽出，方便在 Mock 測試中直接驗證，不需切到 live）。
@@ -148,6 +150,9 @@ def build_live_call_kwargs(
         call_kwargs["max_tokens"] = int(max_tokens)
     if base_url:
         call_kwargs["base_url"] = base_url
+    if extra_body:
+        # D-052：例如 Gemma 4 思考 {"chat_template_kwargs": {"enable_thinking": True}}，原樣放進請求本文
+        call_kwargs["extra_body"] = extra_body
     return call_kwargs
 
 
@@ -328,6 +333,7 @@ class LLMService:
         decrypted_api_key: str,
         base_url: Optional[str] = None,
         scenario: str = "normal",
+        extra_body: Optional[Dict[str, Any]] = None,
         **kwargs
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """
@@ -367,12 +373,22 @@ class LLMService:
 
             # 確保環境變數不殘留金鑰（api_key 只以參數傳入）
             call_kwargs = build_live_call_kwargs(
-                info, target_model, messages, decrypted_api_key, base_url=base_url
+                info, target_model, messages, decrypted_api_key, base_url=base_url, extra_body=extra_body
             )
 
             response = await litellm.acompletion(**call_kwargs)
-            async for chunk in response:
-                yield chunk
+            try:
+                async for chunk in response:
+                    yield chunk
+            finally:
+                # D-055（掃描 M1）：停止生成或提早結束時明確關閉上游連線，
+                # 讓 LM Studio 等自架伺服器知道可以停止產生（不然會在背景繼續算到結束）
+                closer = getattr(response, "aclose", None)
+                if callable(closer):
+                    try:
+                        await closer()
+                    except Exception as close_err:
+                        logging.getLogger("app.services.llm").debug("關閉上游串流失敗：%s", close_err)
 
     async def generate_image(
         self,

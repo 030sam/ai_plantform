@@ -28,6 +28,7 @@ from app.services.llm import LLMService
 from app.services.quick_replies import blocks_to_text, build_quick_reply_messages, parse_quick_replies
 from app.services.quota import check_projected_quota
 from app.services.usage import UsageService, compute_request_cost, resolve_model_pricing
+from app.services.stream_finalizer import run_cleanup
 
 logger = logging.getLogger("app.api.quick_replies")
 router = APIRouter(prefix="/api/conversations", tags=["QuickReplies"])
@@ -167,6 +168,7 @@ async def create_quick_replies(
                 state["usage"] = chunk["usage"]
 
     is_aborted = False
+    cancelled = False
     failed_info: Optional[Dict[str, Any]] = None
     consume_task = asyncio.create_task(_consume())
     try:
@@ -181,6 +183,7 @@ async def create_quick_replies(
             consume_task.result()
     except (asyncio.CancelledError, GeneratorExit):
         is_aborted = True
+        cancelled = True
         raise
     except Exception as exc:
         failed_info = classify_chat_error(
@@ -191,15 +194,16 @@ async def create_quick_replies(
             base_url=effective_base_url,
         )
     finally:
-        if not consume_task.done():
-            consume_task.cancel()
-        await asyncio.shield(asyncio.gather(consume_task, return_exceptions=True))
-        try:
-            await asyncio.shield(stream.aclose())
-        except Exception:
-            pass
 
         async def _finalize() -> None:
+            # D-055：停止上游與寫用量放在同一個收尾；被取消時在獨立 task 跑完（見 services/stream_finalizer.py）
+            if not consume_task.done():
+                consume_task.cancel()
+            await asyncio.gather(consume_task, return_exceptions=True)
+            try:
+                await stream.aclose()
+            except Exception:
+                pass
             try:
                 in_tok, out_tok, tok_is_est = resolve_usage_tokens(
                     llm_service=llm_service,
@@ -233,7 +237,7 @@ async def create_quick_replies(
             except Exception as err:
                 logger.exception("快捷欄建議寫入用量紀錄失敗：%s", err)
 
-        await asyncio.shield(_finalize())
+        await run_cleanup(_finalize(), cancelled)
 
     if is_aborted:
         return JSONResponse(status_code=499, content={"detail": {"error": {"code": "CLIENT_ABORTED", "message": "已取消"}}})

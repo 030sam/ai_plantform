@@ -14,7 +14,9 @@ PDF 快速功能與 Map-Reduce 執行 SSE 端點 (P2-09)
   8. 付費 Key 額度與未知單價檢查（403 QUOTA_HARD_LIMIT / PRICE_UNKNOWN）
 - 事件：meta, warning, progress, delta, usage, error, done
 - 斷線取消：request.is_disconnected() 或 CancelledError 立即停止後續呼叫，
-  並於 finally 以 asyncio.shield 寫入 status=aborted 與 is_estimated=True 用量（規範 #5）
+  並於 finally 寫入 status=aborted 與 is_estimated=True 用量（規範 #5；D-054 改在獨立 task 收尾）
+- D-055：同一對話同時只能有一個回答在進行（記憶體登記，services/active_turns.py）；
+  串流中途發生未預期錯誤時也一定送出 error 與 done（前端才知道失敗了）。
 """
 
 import asyncio
@@ -50,6 +52,8 @@ from app.services.pdf_chunker import ActionDocTooLongError, build_pdf_estimate
 from app.services.pdf_index import RetrievalNoMatchError
 from app.services.pdf_prompts import format_user_action_label
 from app.services.storage import StorageService
+from app.services.stream_finalizer import run_finalizer, run_finalizer_in_finally
+from app.services import active_turns
 
 logger = logging.getLogger("app.api.pdf_run")
 
@@ -279,6 +283,57 @@ async def pdf_run_stream(
     else:
         decrypted_key = "local-no-key"
 
+    # 9.1 D-055：同一對話已有進行中的回答時不建訊息（停止後收尾寫完就會解除）
+    if not active_turns.claim(conv_id):
+        _raise_pdf_run_error(
+            409,
+            "CONVERSATION_BUSY",
+            "這個對話還在產生回覆，請等它完成或按「停止生成」後再試",
+            model=req_body.model,
+        )
+    try:
+        return await _persist_and_stream(
+            conv_id=conv_id,
+            conv=conv,
+            req_body=req_body,
+            request=request,
+            db=db,
+            key_obj=key_obj,
+            decrypted_key=decrypted_key,
+            effective_base_url=effective_base_url,
+            att=att,
+            normalized_params=normalized_params,
+            strategy=strategy,
+            chunk_count=chunk_count,
+            chunks=chunks,
+            context_window=context_window,
+            retrieval_meta=retrieval_meta,
+            quota_res=quota_res,
+        )
+    except BaseException:
+        active_turns.release(conv_id)
+        raise
+
+
+async def _persist_and_stream(
+    *,
+    conv_id: int,
+    conv: Conversation,
+    req_body: PdfRunRequest,
+    request: Request,
+    db: AsyncSession,
+    key_obj: Optional[APIKey],
+    decrypted_key: str,
+    effective_base_url: Optional[str],
+    att: Attachment,
+    normalized_params: Dict[str, Any],
+    strategy: str,
+    chunk_count: int,
+    chunks: List[Dict[str, Any]],
+    context_window: Any,
+    retrieval_meta: Optional[Dict[str, Any]],
+    quota_res: Dict[str, Any],
+) -> StreamingResponse:
     # 10. 建立 user 訊息（僅含功能標籤 + file 區塊，絕不存全文）與 assistant 占位訊息，並關聯 attachments.message_id
     action_label = format_user_action_label(req_body.action_id, normalized_params)
     now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -344,7 +399,10 @@ async def pdf_run_stream(
     soft_warnings = list(quota_res.get("warnings", []))
 
     async def event_generator():
+        # D-055：串流開始，登記這則回覆；收尾寫完才移除
+        active_turns.mark_streaming(conv_id, asst_msg_id)
         accumulated_output = ""
+        run_started_at = datetime.datetime.now()  # D-051：生成耗時
         completed_map_results: List[Dict[str, Any]] = []
         last_progress: Optional[Dict[str, Any]] = None
         failed_error_info: Optional[Dict[str, Any]] = None
@@ -357,17 +415,6 @@ async def pdf_run_stream(
         started_calls = 0
         is_aborted = False
         is_failed = False
-
-        yield sse_format("meta", {
-            "user_message_id": user_msg_id,
-            "assistant_message_id": asst_msg_id,
-            "action_id": action_id_val,
-            "strategy": strategy,
-            "chunk_count": chunk_count,
-        })
-
-        for warning_evt in soft_warnings:
-            yield sse_format("warning", warning_evt)
 
         engine = MapReduceEngine()
         engine_gen = engine.execute(
@@ -387,53 +434,18 @@ async def pdf_run_stream(
             is_disconnected=request.is_disconnected,
         )
 
-        try:
-            async for evt in engine_gen:
-                evt_name = evt["event"]
-                evt_data = evt["data"]
-
-                if evt_name == "progress":
-                    last_progress = evt_data
-                    if evt_data.get("status") == "start":
-                        started_calls += 1
-                    yield sse_format("progress", evt_data)
-
-                elif evt_name == "delta":
-                    accumulated_output += evt_data.get("text", "")
-                    yield sse_format("delta", evt_data)
-
-                elif evt_name == "error":
-                    is_failed = True
-                    failed_error_info = evt_data.get("error")
-                    yield sse_format("error", evt_data)
-
-                elif evt_name == "summary_result":
-                    res_status = evt_data.get("status", "completed")
-                    completed_map_results = evt_data.get("map_results") or []
-                    agg_usage = evt_data.get("usage") or agg_usage
-                    if evt_data.get("output_text"):
-                        accumulated_output = evt_data["output_text"]
-
-                    if res_status == "aborted":
-                        is_aborted = True
-                        break
-                    elif res_status == "failed":
-                        is_failed = True
-                        yield sse_format("done", {"status": "failed"})
-                        break
-                    else:
-                        yield sse_format("usage", agg_usage)
-                        yield sse_format("done", {"status": "completed"})
-
-        except (asyncio.CancelledError, GeneratorExit):
-            is_aborted = True
-            raise
-        except Exception as exc:
-            logger.exception("Unexpected error during pdf-run SSE stream: %s", exc)
-            is_failed = True
-        finally:
+        async def _stop_and_persist(status_str: str) -> None:
+            """停止 Map-Reduce、補齊用量並寫入最終狀態（D-054：在獨立 task 執行，見 services/stream_finalizer.py）。"""
             try:
-                await asyncio.shield(engine_gen.aclose())
+                await _stop_and_persist_inner(status_str)
+            finally:
+                # D-055：最終狀態寫完才解除忙碌
+                active_turns.mark_finished(asst_msg_id)
+
+        async def _stop_and_persist_inner(status_str: str) -> None:
+            nonlocal completed_map_results
+            try:
+                await engine_gen.aclose()
             except Exception:
                 pass
 
@@ -473,12 +485,12 @@ async def pdf_run_stream(
                         if not msg_to_update:
                             return
 
-                        status_str = "aborted" if is_aborted else ("failed" if is_failed else "completed")
                         final_usage = {
                             "input_tokens": int(effective_usage.get("input_tokens", 0)),
                             "output_tokens": int(effective_usage.get("output_tokens", 0)),
-                            "is_estimated": bool(is_aborted or is_failed or effective_usage.get("is_estimated", True)),
+                            "is_estimated": bool(status_str != "completed" or effective_usage.get("is_estimated", True)),
                             "calls": int(effective_usage.get("calls", 0)),
+                            "duration_ms": int((datetime.datetime.now() - run_started_at).total_seconds() * 1000),
                         }
                         meta_payload: Dict[str, Any] = {
                             "action_id": action_id_val,
@@ -493,7 +505,7 @@ async def pdf_run_stream(
                             meta_payload["pdf_map_results"] = completed_map_results
                         if last_progress:
                             meta_payload["pdf_progress"] = last_progress
-                        if is_failed and failed_error_info:
+                        if status_str == "failed" and failed_error_info:
                             meta_payload["error"] = failed_error_info
 
                         msg_to_update.status = status_str
@@ -504,7 +516,116 @@ async def pdf_run_stream(
                 except Exception as finally_err:
                     logger.exception("Error persisting pdf-run final message state: %s", finally_err)
 
-            await asyncio.shield(_persist_final_message())
+            await _persist_final_message()
+
+        finished = False
+
+        async def _finish_once() -> None:
+            """D-054：收尾只做一次；正常完成與失敗時在送出 done 之前就寫好最終狀態。"""
+            nonlocal finished
+            if finished:
+                return
+            finished = True
+            status_str = "aborted" if is_aborted else ("failed" if is_failed else "completed")
+            await run_finalizer(_stop_and_persist(status_str))
+
+        def _unexpected_error_info(message: str) -> Dict[str, Any]:
+            return {
+                "code": "SERVER_ERROR",
+                "http_status": 500,
+                "provider": None,
+                "model": model_name,
+                "api_key_alias": api_key_alias,
+                "message": message,
+                "upstream_message": None,
+                "retry_after_seconds": None,
+                "suspected_windows": [],
+                "local_estimate": None,
+                "details": {},
+            }
+
+        try:
+            # D-055：meta／warning 也放在 try 裡，在這裡就斷線時收尾一樣會寫入 aborted
+            yield sse_format("meta", {
+                "user_message_id": user_msg_id,
+                "assistant_message_id": asst_msg_id,
+                "action_id": action_id_val,
+                "strategy": strategy,
+                "chunk_count": chunk_count,
+            })
+
+            for warning_evt in soft_warnings:
+                yield sse_format("warning", warning_evt)
+
+            async for evt in engine_gen:
+                evt_name = evt["event"]
+                evt_data = evt["data"]
+
+                if evt_name == "progress":
+                    last_progress = evt_data
+                    if evt_data.get("status") == "start":
+                        started_calls += 1
+                    yield sse_format("progress", evt_data)
+
+                elif evt_name == "delta":
+                    accumulated_output += evt_data.get("text", "")
+                    yield sse_format("delta", evt_data)
+
+                elif evt_name == "error":
+                    is_failed = True
+                    failed_error_info = evt_data.get("error")
+                    yield sse_format("error", evt_data)
+
+                elif evt_name == "summary_result":
+                    res_status = evt_data.get("status", "completed")
+                    completed_map_results = evt_data.get("map_results") or []
+                    agg_usage = evt_data.get("usage") or agg_usage
+                    if evt_data.get("output_text"):
+                        accumulated_output = evt_data["output_text"]
+
+                    if res_status == "aborted":
+                        is_aborted = True
+                        break
+                    elif res_status == "failed":
+                        is_failed = True
+                        await _finish_once()
+                        yield sse_format("done", {"status": "failed"})
+                        break
+                    else:
+                        # D-054：先寫好 completed 再送 done（前端收到 done 會立刻重新載入訊息）
+                        await _finish_once()
+                        yield sse_format("usage", agg_usage)
+                        yield sse_format("done", {"status": "completed"})
+                        break
+
+            if not finished and not is_aborted:
+                # D-055：執行流程沒有給出最後結果就結束了：當成失敗並告訴前端（不然畫面會以為成功）
+                is_failed = True
+                already_reported = failed_error_info is not None
+                if failed_error_info is None:
+                    failed_error_info = _unexpected_error_info("PDF 功能沒有正常結束，回覆可能不完整，請重新執行")
+                await _finish_once()
+                if not already_reported:
+                    yield sse_format("error", {"error": failed_error_info})
+                yield sse_format("done", {"status": "failed"})
+
+        except (asyncio.CancelledError, GeneratorExit):
+            is_aborted = True
+            raise
+        except Exception as exc:
+            logger.exception("Unexpected error during pdf-run SSE stream: %s", exc)
+            is_failed = True
+            # D-055：原本這裡不送 error／done，前端會把半截的結果當成功；現在先寫好 failed 再告訴前端
+            if failed_error_info is None:
+                failed_error_info = _unexpected_error_info("PDF 功能執行時發生未預期的錯誤，回覆可能不完整")
+            if not finished:
+                await _finish_once()
+                yield sse_format("error", {"error": failed_error_info})
+                yield sse_format("done", {"status": "failed"})
+        finally:
+            # D-054：被取消（停止生成、重新整理頁面）時，收尾在獨立 task 跑完，不會被持續的取消打斷
+            if not finished:
+                await run_finalizer_in_finally(_finish_once())
 
     return StreamingResponse(
         event_generator(),

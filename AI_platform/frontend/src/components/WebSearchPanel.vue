@@ -5,16 +5,23 @@ import type { WebSearchStatus } from '../api/webSearch';
 /**
  * 網頁搜尋說明列（第三階段模組 F，D-050）：輸入框上方，「搜尋：開」時顯示。
  * 寫明這則訊息的文字會送到 Tavily、本月已搜尋幾次；沒有 Tavily 金鑰時引導到「金鑰管理」。
+ * D-053：「先讓模型整理搜尋關鍵字」勾選框（多一次模型呼叫）。
  */
 const props = defineProps<{
   status: WebSearchStatus | null;
   keyId: number | null;
+  rewrite: boolean;
   disabled?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'update:keyId', value: number | null): void;
+  (e: 'update:rewrite', value: boolean): void;
 }>();
+
+function onRewriteChange(evt: Event) {
+  emit('update:rewrite', (evt.target as HTMLInputElement).checked);
+}
 
 const keys = computed(() => props.status?.keys ?? []);
 
@@ -28,8 +35,19 @@ function onKeyChange(evt: Event) {
   <div class="web-search-panel" data-testid="web-search-panel">
     <template v-if="status && status.configured">
       <div class="web-search-note" data-testid="web-search-note">
-        這則訊息的文字（前 {{ status.query_max_chars }} 字）會送到 Tavily 搜尋，取前 {{ status.max_results }} 筆結果附在問題後面給模型，回答會附來源。送出後搜尋會自動關閉。
+        <template v-if="rewrite">這則訊息會先由右下角選的模型整理成一行搜尋關鍵字（補上前一輪提到的名稱、具體日期），再送到 Tavily 搜尋，</template>
+        <template v-else>這則訊息的文字（前 {{ status.query_max_chars }} 字）會直接送到 Tavily 搜尋，</template>取前 {{ status.max_results }} 筆結果附在問題後面給模型，回答會附來源。送出後搜尋會自動關閉。
       </div>
+      <label class="web-search-rewrite">
+        <input
+          type="checkbox"
+          data-testid="web-search-rewrite"
+          :checked="rewrite"
+          :disabled="disabled"
+          @change="onRewriteChange"
+        />
+        <span>先讓模型整理搜尋關鍵字（多一次模型呼叫；用 Gemini 會多佔一次額度）</span>
+      </label>
       <div class="web-search-meta">
         <span data-testid="web-search-count">
           本月已搜尋 {{ status.month_count.toLocaleString() }} 次（本機計數；免費方案每月約 {{ status.free_monthly_credits.toLocaleString() }} 次，以 Tavily 網站為準）
@@ -64,6 +82,17 @@ function onKeyChange(evt: Event) {
 
 .web-search-note.warn {
   color: var(--t-warn-fg);
+}
+
+.web-search-rewrite {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.web-search-rewrite input {
+  margin: 0;
 }
 
 .web-search-meta {

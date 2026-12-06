@@ -10,6 +10,8 @@ import ChatView from '../ChatView.vue';
  * - 沒有 Tavily 金鑰時說明並停用送出
  * - 搜尋失敗（訊息沒建立）：顯示原因、文字放回輸入框、搜尋維持開啟
  * - 生圖與搜尋不能同時開
+ * - D-053：「先讓模型整理搜尋關鍵字」預設勾選、送出帶 rewrite_query、記在這台瀏覽器；回答下面顯示實際的搜尋關鍵字
+ * - D-053：整理關鍵字時模型回錯誤（訊息沒建立）：文字放回輸入框
  */
 
 type Msg = Record<string, any>;
@@ -43,8 +45,11 @@ describe('ChatView.vue 網頁搜尋（D-050）', () => {
     new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 
   function successChat(body: any): Response {
+    const text = body.content_blocks[0].text;
     const search = body.web_search
-      ? { provider: 'tavily', query: body.content_blocks[0].text }
+      ? body.web_search.rewrite_query
+        ? { provider: 'tavily', query: '2026 台北 跨年 活動', original_query: text, query_source: 'model' }
+        : { provider: 'tavily', query: text, original_query: text, query_source: 'off' }
       : null;
     messages = [
       {
@@ -169,6 +174,10 @@ describe('ChatView.vue 網頁搜尋（D-050）', () => {
     expect(statusCalls).toBe(1);
     expect(wrapper.find('[data-testid="web-search-note"]').text()).toContain('Tavily');
     expect(wrapper.find('[data-testid="web-search-count"]').text()).toContain('本月已搜尋 3 次');
+    // D-053：預設先讓模型整理關鍵字
+    const rewriteBox = wrapper.find('[data-testid="web-search-rewrite"]');
+    expect((rewriteBox.element as HTMLInputElement).checked).toBe(true);
+    expect(wrapper.find('[data-testid="web-search-note"]').text()).toContain('整理成一行搜尋關鍵字');
 
     await wrapper.find('textarea').setValue('2026 台北跨年活動');
     await wrapper.find('.send-btn').trigger('click');
@@ -176,7 +185,7 @@ describe('ChatView.vue 網頁搜尋（D-050）', () => {
     await flushPromises();
 
     expect(chatBodies).toHaveLength(1);
-    expect(chatBodies[0].web_search).toEqual({ key_id: 11 });
+    expect(chatBodies[0].web_search).toEqual({ key_id: 11, rewrite_query: true });
     expect(chatBodies[0].api_key_id).toBe(7);
 
     // 每則訊息手動開啟：成功後自動關閉，並更新本月次數
@@ -193,6 +202,7 @@ describe('ChatView.vue 網頁搜尋（D-050）', () => {
     expect(links[0].attributes('rel')).toContain('noopener');
     expect(sources.text()).toContain('[1]');
     expect(sources.text()).toContain('台北市政府跨年資訊');
+    expect(wrapper.find('[data-testid="message-search-query"]').text()).toBe('搜尋關鍵字（模型整理）：2026 台北 跨年 活動');
 
     // 下一則訊息沒開搜尋就不帶 web_search
     await wrapper.find('textarea').setValue('謝謝');
@@ -243,6 +253,66 @@ describe('ChatView.vue 網頁搜尋（D-050）', () => {
     expect(chatBodies).toHaveLength(1);
     expect(wrapper.find('.error-banner').text()).toContain('Tavily 本月額度已用完');
     expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('今天的新聞');
+    expect(wrapper.find('[data-testid="web-search-toggle"]').text()).toContain('搜尋：開');
+  });
+
+  it('D-053：取消「先讓模型整理搜尋關鍵字」後直接用原文字搜尋，選擇記在這台瀏覽器', async () => {
+    const wrapper = mount(ChatView);
+    await flushPromises();
+    await wrapper.find('[data-testid="web-search-toggle"]').trigger('click');
+    await flushPromises();
+    const rewriteBox = wrapper.find('[data-testid="web-search-rewrite"]');
+    (rewriteBox.element as HTMLInputElement).checked = false;
+    await rewriteBox.trigger('change');
+    await flushPromises();
+    expect(store.ai_platform_web_search_rewrite).toBe('off');
+    expect(wrapper.find('[data-testid="web-search-note"]').text()).toContain('直接送到 Tavily');
+
+    await wrapper.find('textarea').setValue('2026 台北跨年活動');
+    await wrapper.find('.send-btn').trigger('click');
+    await flushPromises();
+    await flushPromises();
+    expect(chatBodies[0].web_search).toEqual({ key_id: 11, rewrite_query: false });
+    expect(wrapper.find('[data-testid="message-search-query"]').text()).toBe('搜尋關鍵字：2026 台北跨年活動');
+
+    // 下次打開仍是不整理
+    wrapper.unmount();
+    const again = mount(ChatView);
+    await flushPromises();
+    await again.find('[data-testid="web-search-toggle"]').trigger('click');
+    await flushPromises();
+    expect((again.find('[data-testid="web-search-rewrite"]').element as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('D-053：整理關鍵字時模型回錯誤，文字放回輸入框', async () => {
+    chatHandler = async () =>
+      json(
+        {
+          detail: {
+            error: {
+              code: 'WEB_SEARCH_QUERY_FAILED',
+              http_status: 429,
+              provider: 'gemini',
+              message: '整理搜尋關鍵字時模型回傳錯誤（請求太頻繁），這則訊息沒有送出，也還沒用掉搜尋額度。',
+              upstream_message: 'Resource exhausted',
+              retry_after_seconds: 20,
+              details: { phase: 'search_query', upstream_code: 'RATE_LIMITED' },
+            },
+          },
+        },
+        429
+      );
+    const wrapper = mount(ChatView);
+    await flushPromises();
+    await wrapper.find('[data-testid="web-search-toggle"]').trigger('click');
+    await flushPromises();
+    await wrapper.find('textarea').setValue('它幾點開始？');
+    await wrapper.find('.send-btn').trigger('click');
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.find('.error-banner').text()).toContain('整理搜尋關鍵字時模型回傳錯誤');
+    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('它幾點開始？');
     expect(wrapper.find('[data-testid="web-search-toggle"]').text()).toContain('搜尋：開');
   });
 

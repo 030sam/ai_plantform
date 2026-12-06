@@ -23,14 +23,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.chat import _chat_error, classify_chat_error, resolve_key_and_base_url
+from app.api.chat import CONVERSATION_BUSY_MESSAGE, _chat_error, classify_chat_error, resolve_key_and_base_url
+from app.services import active_turns
+from app.services.stream_finalizer import run_cleanup
 from app.core.config import settings
 from app.core.crypto import get_crypto_service
 from app.core.database import get_db
+from app.models.api_keys import APIKey
 from app.models.attachments import Attachment
 from app.models.conversations import Conversation
 from app.models.messages import Message
-from app.services.answer_groups import is_hidden
 from app.services.image_generation import (
     ImageGenBadResponse,
     SavedImage,
@@ -154,12 +156,39 @@ async def generate_image(
         )
 
     # 3. 對話還在產生回覆時不能生圖（避免兩個回覆交錯）
-    streaming_rows = (
-        await db.execute(select(Message).where(Message.conversation_id == conv_id, Message.status == "streaming"))
-    ).scalars().all()
-    if any(not is_hidden(m) for m in streaming_rows):
-        _chat_error(409, "CONVERSATION_BUSY", "這個對話還在產生回覆，請等它完成或按「停止」後再試", model_name)
+    # D-055：改看記憶體登記（services/active_turns.py），停止後收尾還在寫入時不會被資料庫的 streaming 誤擋
+    if not active_turns.claim(conv_id):
+        _chat_error(409, "CONVERSATION_BUSY", CONVERSATION_BUSY_MESSAGE, model_name)
+    try:
+        return await _generate_and_save(
+            conv_id=conv_id,
+            conv=conv,
+            req_body=req_body,
+            request=request,
+            db=db,
+            key_obj=key_obj,
+            effective_base_url=effective_base_url,
+            model_name=model_name,
+            prompt=prompt,
+            size=size,
+        )
+    finally:
+        active_turns.release(conv_id)
 
+
+async def _generate_and_save(
+    *,
+    conv_id: int,
+    conv: Conversation,
+    req_body: "ImageGenerateRequest",
+    request: Request,
+    db: AsyncSession,
+    key_obj: Optional[APIKey],
+    effective_base_url: Optional[str],
+    model_name: str,
+    prompt: str,
+    size: str,
+):
     # 4. 解密金鑰（自架伺服器通常不需要金鑰）
     if key_obj is not None:
         try:
@@ -204,6 +233,8 @@ async def generate_image(
     await db.refresh(user_msg)
     await db.refresh(asst_msg)
     user_msg_id, asst_msg_id = user_msg.id, asst_msg.id
+    # D-055：生圖可能超過開始前登記的保留時間，改登記這則回覆，收尾寫完才移除
+    active_turns.mark_streaming(conv_id, asst_msg_id)
 
     # 6. 呼叫生圖伺服器（不重試）；前端中止時取消請求
     llm_service = LLMService()
@@ -219,6 +250,7 @@ async def generate_image(
         )
     )
     is_aborted = False
+    cancelled = False
     failed_info: Optional[Dict[str, Any]] = None
     saved: Optional[SavedImage] = None
     att_id: Optional[int] = None
@@ -236,6 +268,7 @@ async def generate_image(
             saved = await save_generated_image(conv_id, raw)
     except (asyncio.CancelledError, GeneratorExit):
         is_aborted = True
+        cancelled = True
         raise
     except ImageGenBadResponse as exc:
         failed_info = _bad_response_error(exc, model_name, api_key_alias)
@@ -255,9 +288,6 @@ async def generate_image(
                 f"生圖伺服器找不到模型「{model_name}」或不支援 /images/generations，請確認模型名稱與伺服器類型"
             )
     finally:
-        if not call_task.done():
-            call_task.cancel()
-        await asyncio.shield(asyncio.gather(call_task, return_exceptions=True))
 
         async def _finalize() -> None:
             nonlocal att_id, filename
@@ -324,7 +354,17 @@ async def generate_image(
             except Exception as err:
                 logger.exception("生圖寫入用量紀錄失敗：%s", err)
 
-        await asyncio.shield(_finalize())
+        async def _cleanup() -> None:
+            # D-055：停止呼叫與寫入結果放在同一個收尾；被取消時在獨立 task 跑完（asyncio.shield 擋不住 anyio 的持續取消）
+            try:
+                if not call_task.done():
+                    call_task.cancel()
+                await asyncio.gather(call_task, return_exceptions=True)
+                await _finalize()
+            finally:
+                active_turns.mark_finished(asst_msg_id)
+
+        await run_cleanup(_cleanup(), cancelled)
 
     if is_aborted:
         return JSONResponse(status_code=499, content={"detail": {"error": {"code": "CLIENT_ABORTED", "message": "已取消"}}})

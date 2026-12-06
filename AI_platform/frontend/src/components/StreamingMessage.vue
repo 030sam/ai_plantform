@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { Sparkles, Check } from 'lucide-vue-next';
 import { renderMarkdown } from '../utils/markdown';
+import ReasoningPanel from './ReasoningPanel.vue';
 
 export interface PdfStreamingProgress {
   strategy?: 'map_reduce' | 'map_only' | 'direct' | string | null;
@@ -21,13 +22,17 @@ const props = defineProps<{
   text: string;
   modelName: string;
   pdfProgress?: PdfStreamingProgress | null;
+  /** D-052：模型的思考過程（還沒開始寫答案時展開，開始寫答案後自動收起） */
+  reasoning?: string;
 }>();
+
+const isThinking = computed(() => Boolean(props.reasoning && props.reasoning.trim() && !props.text));
 
 const isPdfMode = computed(() => Boolean(props.pdfProgress));
 
 const badgeLabel = computed(() => {
   const p = props.pdfProgress;
-  if (!p) return '串流生成中';
+  if (!p) return isThinking.value ? '思考中' : '串流生成中';
   if (p.strategy === 'map_only') return '逐塊翻譯串流中';
   if (p.phase === 'map') return 'Map 分析中';
   if (p.phase === 'reduce' && !props.text) return 'Reduce 整合中';
@@ -133,7 +138,9 @@ const showBody = computed(() => {
         </template>
       </div>
 
-      <div v-if="showBody" class="message-body" :class="{ 'has-pdf-divider': isPdfMode }">
+      <ReasoningPanel v-if="reasoning" :text="reasoning" :active="isThinking" />
+
+      <div v-if="showBody && !isThinking" class="message-body" :class="{ 'has-pdf-divider': isPdfMode }">
         <span v-html="renderMarkdown(text)"></span>
         <span class="cursor"></span>
       </div>

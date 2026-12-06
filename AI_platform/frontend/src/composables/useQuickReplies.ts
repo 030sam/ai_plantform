@@ -6,21 +6,11 @@ import { requestQuickReplies, type QuickReplyItem, type QuickReplyTarget } from 
 /**
  * 情境式快捷欄（第三階段第二批模組 G，P3-38，D-045 第 5 點 / D-047）
  * - 一般對話回覆完成後，另外請模型建議 2 ~ 4 個下一步按鈕，結果存在該則回覆的 metadata.quick_replies。
- * - 可以關閉（記在這台瀏覽器）；關閉時不會多呼叫模型。
- * - 送出新訊息、刪除對話、關閉開關或離開頁面時，中止還在進行的建議請求（後端會取消上游呼叫）。
+ * - D-051：拿掉「建議：開／關」按鈕，一律產生（舊的 localStorage 關閉設定不再讀取）。
+ * - 送出新訊息、刪除對話或離開頁面時，中止還在進行的建議請求（後端會取消上游呼叫）。
  */
-export const QUICK_REPLIES_STORAGE_KEY = 'ai_platform_quick_replies';
-
 export interface QuickRepliesDeps {
   messagesByConv: Ref<Record<number, ChatMessage[]>>;
-}
-
-function readEnabled(): boolean {
-  try {
-    return localStorage.getItem(QUICK_REPLIES_STORAGE_KEY) !== '0';
-  } catch {
-    return true;
-  }
 }
 
 export function quickReplyItemsOf(msg: ChatMessage | null | undefined): QuickReplyItem[] {
@@ -32,7 +22,6 @@ export function quickReplyItemsOf(msg: ChatMessage | null | undefined): QuickRep
 }
 
 export function useQuickReplies(deps: QuickRepliesDeps) {
-  const quickRepliesEnabled = ref(readEnabled());
   const quickReplyLoading = ref<Record<number, number | null>>({});
   const quickReplyErrors = ref<Record<number, string>>({});
   const controllers: Record<number, AbortController> = {};
@@ -62,9 +51,9 @@ export function useQuickReplies(deps: QuickRepliesDeps) {
     Object.keys(controllers).forEach((id) => cancelQuickReplies(Number(id)));
   }
 
-  /** 回覆完成後呼叫；關閉時或已經有建議時不會呼叫模型 */
+  /** 回覆完成後呼叫；已經有建議時不會呼叫模型 */
   async function requestQuickRepliesFor(convId: number, messageId: number, target: QuickReplyTarget): Promise<void> {
-    if (!quickRepliesEnabled.value || !target.model) return;
+    if (!target.model) return;
     const msg = deps.messagesByConv.value[convId]?.find((m) => m.id === messageId);
     if (msg && msg.metadata?.quick_replies) return;
 
@@ -89,28 +78,16 @@ export function useQuickReplies(deps: QuickRepliesDeps) {
     }
   }
 
-  function setQuickRepliesEnabled(value: boolean) {
-    quickRepliesEnabled.value = value;
-    try {
-      localStorage.setItem(QUICK_REPLIES_STORAGE_KEY, value ? '1' : '0');
-    } catch {
-      /* 忽略 */
-    }
-    if (!value) cancelAllQuickReplies();
-  }
-
   function clearQuickReplyError(convId: number) {
     setConvState(quickReplyErrors, convId, '');
   }
 
   return {
-    quickRepliesEnabled,
     quickReplyLoading,
     quickReplyErrors,
     requestQuickRepliesFor,
     cancelQuickReplies,
     cancelAllQuickReplies,
-    setQuickRepliesEnabled,
     clearQuickReplyError,
   };
 }

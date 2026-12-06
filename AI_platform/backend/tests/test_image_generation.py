@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from starlette.requests import Request
 
 from app.core.config import settings
+from app.services import active_turns
 from app.core.crypto import get_crypto_service
 from app.core.database import Base, get_db
 from app.main import app
@@ -270,10 +271,13 @@ async def test_validation_rejects_without_side_effects_te_04(tmp_path, monkeypat
 
                 assert (await client.post(_gen_url(99999), json=_body())).status_code == 404
 
-                # 對話還在產生回覆 → 409
+                # 對話還在產生回覆 → 409（D-055：看記憶體登記）
                 async with session_maker() as db:
-                    db.add(Message(conversation_id=conv_id, role="assistant", status="streaming", content_blocks=[]))
+                    busy_row = Message(conversation_id=conv_id, role="assistant", status="streaming", content_blocks=[])
+                    db.add(busy_row)
                     await db.commit()
+                    busy_row_id = busy_row.id
+                active_turns.mark_streaming(conv_id, busy_row_id)
                 r_busy = await client.post(_gen_url(conv_id), json=_body())
                 assert r_busy.status_code == 409 and r_busy.json()["detail"]["error"]["code"] == "CONVERSATION_BUSY"
 

@@ -2,7 +2,8 @@
 import { ref, onMounted } from 'vue';
 
 interface ChatModeItem {
-  id: number;
+  /** null：新增中的模式（還沒存） */
+  id: number | null;
   name: string;
   mode_type: string;
   system_prompt: string;
@@ -13,6 +14,23 @@ interface ChatModeItem {
 const modes = ref<ChatModeItem[]>([]);
 const loading = ref(true);
 const editingMode = ref<ChatModeItem | null>(null);
+// D-055：載入、儲存、刪除失敗時要顯示出來（原本只寫在 console，看起來像按了沒反應）
+const pageError = ref('');
+const modalError = ref('');
+const saving = ref(false);
+const confirmDeleteId = ref<number | null>(null);
+
+async function errorText(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = await res.json();
+    const detail = body?.detail;
+    if (typeof detail === 'string') return `${fallback}：${detail}`;
+    if (detail?.error?.message) return `${fallback}：${detail.error.message}`;
+  } catch {
+    // ignore
+  }
+  return `${fallback}（HTTP ${res.status}）`;
+}
 
 async function loadModes() {
   loading.value = true;
@@ -20,36 +38,88 @@ async function loadModes() {
     const res = await fetch('/api/modes');
     if (res.ok) {
       modes.value = await res.json();
+      pageError.value = '';
+    } else {
+      pageError.value = await errorText(res, '載入模式失敗');
     }
   } catch (err) {
     console.error('載入模式失敗:', err);
+    pageError.value = '載入模式失敗：連不到後端';
   } finally {
     loading.value = false;
   }
 }
 
 function openEdit(mode: ChatModeItem) {
+  modalError.value = '';
   editingMode.value = { ...mode };
 }
 
+function openCreate() {
+  modalError.value = '';
+  editingMode.value = {
+    id: null,
+    name: '',
+    mode_type: 'custom',
+    system_prompt: '',
+    default_model: 'gemini-3.5-flash-lite',
+  };
+}
+
 async function saveMode() {
-  if (!editingMode.value) return;
+  const mode = editingMode.value;
+  if (!mode || saving.value) return;
+  if (!mode.name.trim()) {
+    modalError.value = '請輸入模式名稱';
+    return;
+  }
+  saving.value = true;
+  modalError.value = '';
   try {
-    const res = await fetch(`/api/modes/${editingMode.value.id}`, {
-      method: 'PATCH',
+    const isNew = mode.id === null;
+    const res = await fetch(isNew ? '/api/modes' : `/api/modes/${mode.id}`, {
+      method: isNew ? 'POST' : 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name: editingMode.value.name,
-        system_prompt: editingMode.value.system_prompt,
-        default_model: editingMode.value.default_model,
+        name: mode.name.trim(),
+        ...(isNew ? { mode_type: 'custom' } : {}),
+        system_prompt: mode.system_prompt,
+        default_model: mode.default_model,
       }),
     });
     if (res.ok) {
       editingMode.value = null;
       await loadModes();
+    } else {
+      modalError.value = await errorText(res, '儲存失敗');
     }
   } catch (err) {
     console.error('儲存模式失敗:', err);
+    modalError.value = '儲存失敗：連不到後端';
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function deleteMode(mode: ChatModeItem) {
+  if (mode.id === null) return;
+  if (confirmDeleteId.value !== mode.id) {
+    // 第一次按只切換成「確定刪除？」，再按一次才刪
+    confirmDeleteId.value = mode.id;
+    return;
+  }
+  confirmDeleteId.value = null;
+  try {
+    const res = await fetch(`/api/modes/${mode.id}`, { method: 'DELETE' });
+    if (res.ok || res.status === 204) {
+      pageError.value = '';
+      await loadModes();
+    } else {
+      pageError.value = await errorText(res, '刪除失敗');
+    }
+  } catch (err) {
+    console.error('刪除模式失敗:', err);
+    pageError.value = '刪除失敗：連不到後端';
   }
 }
 
@@ -62,13 +132,20 @@ onMounted(loadModes);
       <div>
         <h2>對話模式管理</h2>
         <p class="subtitle">自訂各場景專用模式與預設提示詞 (System Prompt)</p>
+        <p class="subtitle usage-hint" data-testid="modes-usage-hint">
+          在「對話」頁上方的「模式」選單替每個對話選擇模式，送出時才會帶入它的 System Prompt。
+          預設模型目前只是備註，不會自動切換模型。
+        </p>
       </div>
+      <button type="button" class="edit-btn add-mode-btn" data-testid="add-mode-btn" @click="openCreate">＋ 新增模式</button>
     </header>
+
+    <div v-if="pageError" class="page-error" role="alert" data-testid="modes-page-error">{{ pageError }}</div>
 
     <div v-if="loading" class="state-msg">載入中...</div>
 
     <div v-else class="modes-grid">
-      <div v-for="m in modes" :key="m.id" class="mode-card">
+      <div v-for="m in modes" :key="m.id ?? 'new'" class="mode-card">
         <div class="card-head">
           <span class="mode-title">{{ m.name }}</span>
           <span class="type-pill">{{ m.mode_type }}</span>
@@ -81,7 +158,17 @@ onMounted(loadModes);
 
         <div class="card-foot">
           <span class="model-hint">預設模型: {{ m.default_model || 'gemini-3.5-flash-lite' }}</span>
-          <button class="edit-btn" @click="openEdit(m)">編輯</button>
+          <div class="foot-actions">
+            <button
+              type="button"
+              :class="['edit-btn', 'delete-btn', { confirming: confirmDeleteId === m.id }]"
+              data-testid="delete-mode-btn"
+              @click="deleteMode(m)"
+            >
+              {{ confirmDeleteId === m.id ? '確定刪除？' : '刪除' }}
+            </button>
+            <button class="edit-btn" @click="openEdit(m)">編輯</button>
+          </div>
         </div>
       </div>
     </div>
@@ -89,7 +176,7 @@ onMounted(loadModes);
     <!-- 編輯 Modal -->
     <div v-if="editingMode" class="modal-backdrop">
       <div class="modal">
-        <h3>編輯「{{ editingMode.name }}」模式</h3>
+        <h3>{{ editingMode.id === null ? '新增模式' : `編輯「${editingMode.name}」模式` }}</h3>
         
         <div class="form-group">
           <label>模式名稱：</label>
@@ -139,9 +226,13 @@ onMounted(loadModes);
           <textarea v-model="editingMode.system_prompt" rows="5"></textarea>
         </div>
 
+        <div v-if="modalError" class="page-error" role="alert" data-testid="mode-save-error">{{ modalError }}</div>
+
         <div class="modal-actions">
           <button class="cancel-btn" @click="editingMode = null">取消</button>
-          <button class="confirm-btn" @click="saveMode">儲存變更</button>
+          <button class="confirm-btn" :disabled="saving" @click="saveMode">
+            {{ editingMode.id === null ? '建立模式' : '儲存變更' }}
+          </button>
         </div>
       </div>
     </div>
@@ -376,6 +467,41 @@ onMounted(loadModes);
 
 .confirm-btn:hover {
   box-shadow: 0 6px 16px rgba(37, 99, 235, 0.45);
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.usage-hint {
+  font-size: 0.8rem;
+}
+
+.add-mode-btn {
+  flex-shrink: 0;
+}
+
+.foot-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.delete-btn.confirming {
+  border-color: rgba(248, 113, 113, 0.6);
+  color: #fca5a5;
+}
+
+.page-error {
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.1);
+  color: #fca5a5;
+  font-size: 0.85rem;
 }
 
 .state-msg {

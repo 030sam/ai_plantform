@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { User, Sparkles, Square, TriangleAlert, FileText, OctagonAlert, Pencil, RotateCcw, Check } from 'lucide-vue-next';
+import { User, Sparkles, Square, TriangleAlert, FileText, OctagonAlert, Pencil, RotateCcw, Check, Timer } from 'lucide-vue-next';
 import { renderMarkdown } from '../utils/markdown';
 import { attachmentContentUrl, formatMissingField, type StructuredErrorPayload } from '../api/attachments';
 import { buildDisplayItems, answerLabels, isUsableAnswer, isPdfAnswer, hasFileBlock, isImageGenMessage } from '../utils/answerGroups';
 import { isSafeSourceUrl, type WebSearchSource } from '../api/webSearch';
+import ReasoningPanel from './ReasoningPanel.vue';
 
 export interface MessageContentBlock {
   type: string;
@@ -33,7 +34,7 @@ export interface ChatMessage {
   content_blocks: MessageContentBlock[];
   api_key_id?: number;
   model?: string;
-  usage?: { input_tokens: number; output_tokens: number; is_estimated: boolean; calls?: number };
+  usage?: { input_tokens: number; output_tokens: number; is_estimated: boolean; calls?: number; duration_ms?: number };
   /** D-048：同一個問題有多份回答時，這份是不是後續對話會用的那一份（後端計算） */
   is_context_answer?: boolean | null;
   metadata?: {
@@ -101,6 +102,15 @@ const rowGroups = computed<RowGroup[]>(() => {
   });
 });
 
+/** D-051：生成耗時，例如「0.8 秒」「12.3 秒」「1 分 05 秒」；舊訊息沒有記錄時回傳空字串 */
+function formatDuration(msg: ChatMessage): string {
+  const ms = msg.usage?.duration_ms;
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '';
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} 秒`;
+  const totalSec = Math.round(ms / 1000);
+  return `${Math.floor(totalSec / 60)} 分 ${String(totalSec % 60).padStart(2, '0')} 秒`;
+}
+
 function roleName(group: RowGroup, msg: ChatMessage): string {
   if (msg.role === 'user') return '您';
   return group.labels[msg.id] || msg.model || 'AI 助手';
@@ -111,8 +121,12 @@ function canEdit(msg: ChatMessage): boolean {
 }
 
 function canRegenerate(group: RowGroup, msg: ChatMessage): boolean {
+  // D-051：最新一輪「後續用的那份」回答的重新生成按鈕放在回答下方的快捷欄；
+  // 同一題有多份回答時，其他份仍在自己的卡片上（才能選要重新生成哪一份）
   return (
     !props.busy &&
+    group.multi &&
+    group.contextAnswerId !== msg.id &&
     msg.role === 'assistant' &&
     group.isLatestAnswers &&
     !group.pdf &&
@@ -160,6 +174,12 @@ function isBrokenImage(block: MessageContentBlock): boolean {
   return typeof block.attachment_id === 'number' && brokenImageIds.value.has(block.attachment_id);
 }
 
+/** D-052：回答的思考過程（存在 metadata.reasoning.text） */
+function reasoningText(msg: ChatMessage): string {
+  const t = msg.metadata?.reasoning?.text;
+  return typeof t === 'string' ? t : '';
+}
+
 /** D-050：這則訊息有沒有先搜尋網頁、搜尋關鍵字 */
 function webSearchQuery(msg: ChatMessage): string {
   const q = msg.metadata?.web_search?.query;
@@ -168,6 +188,16 @@ function webSearchQuery(msg: ChatMessage): string {
 
 function hasWebSearch(msg: ChatMessage): boolean {
   return !!msg.metadata?.web_search;
+}
+
+/** D-053：送到 Tavily 的關鍵字，以及是不是模型整理的 */
+function webSearchQueryLine(msg: ChatMessage): string {
+  const q = webSearchQuery(msg);
+  if (!q) return '';
+  const source = msg.metadata?.web_search?.query_source;
+  if (source === 'model') return `搜尋關鍵字（模型整理）：${q}`;
+  if (source === 'original') return `搜尋關鍵字（模型沒給出關鍵字，改用原文字）：${q}`;
+  return `搜尋關鍵字：${q}`;
 }
 
 /** D-050：回答的網頁來源（只顯示 http(s) 連結） */
@@ -289,7 +319,7 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
           >生圖<template v-if="imageGenSize(msg)">・{{ imageGenSize(msg) }}</template></span>
           <span
             v-if="msg.role === 'user' && hasWebSearch(msg)"
-            class="status-tag context"
+            class="status-tag web-search"
             data-testid="web-search-tag"
             :title="`搜尋關鍵字：${webSearchQuery(msg)}`"
           >已搜尋網頁</span>
@@ -340,6 +370,14 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
           {{ getAbortedNote(msg) }}
         </div>
 
+        <!-- D-052：思考過程（預設收起，點一下展開） -->
+        <ReasoningPanel
+          v-if="msg.role === 'assistant' && reasoningText(msg)"
+          :text="reasoningText(msg)"
+          :duration-ms="msg.metadata?.reasoning?.duration_ms ?? null"
+          :truncated="!!msg.metadata?.reasoning?.truncated"
+        />
+
         <!-- D-048：編輯使用者訊息（圖片保留，只改文字） -->
         <div v-if="editingId === msg.id" class="edit-box" data-testid="edit-box">
           <textarea
@@ -375,12 +413,13 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
               <span class="src-host">{{ hostOf(src.url) }}</span>
             </li>
           </ol>
+          <div v-if="webSearchQueryLine(msg)" class="web-search-query" data-testid="message-search-query">{{ webSearchQueryLine(msg) }}</div>
         </div>
         <div
           v-else-if="msg.role === 'assistant' && hasWebSearch(msg) && msg.status !== 'streaming'"
           class="web-sources empty"
           data-testid="message-sources-empty"
-        >這次搜尋沒有找到結果，回答沒有網頁來源。</div>
+        >這次搜尋沒有找到結果，回答沒有網頁來源。<div v-if="webSearchQueryLine(msg)" class="web-search-query" data-testid="message-search-query">{{ webSearchQueryLine(msg) }}</div></div>
 
         <!-- 失敗時的結構化錯誤完整顯示區塊 (硬性規範 #16：缺欄顯示「未提供」，不得整塊省略) -->
         <div v-if="msg.status === 'failed' && msg.metadata?.error" class="structured-error-card" role="alert">
@@ -420,6 +459,14 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
             Tokens: {{ msg.usage.is_estimated ? '~' : '' }}{{ msg.usage.input_tokens + msg.usage.output_tokens }}
             <span v-if="msg.usage.is_estimated" class="estimate-badge">(預估)</span>
             <span v-if="msg.usage.calls != null" class="calls-badge"> ・ 共 {{ msg.usage.calls }} 次呼叫</span>
+          </span>
+          <span
+            v-if="formatDuration(msg)"
+            class="duration-badge"
+            data-testid="message-duration"
+            :title="msg.status === 'completed' ? '這則回答從呼叫模型到結束花的時間' : '到停止為止花的時間'"
+          >
+            <Timer :size="12" /> 生成 {{ formatDuration(msg) }}
           </span>
         </div>
 
@@ -672,6 +719,19 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
   justify-content: flex-start;
 }
 
+.duration-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  font-family: var(--font-mono);
+  background: var(--t-surface-2);
+  padding: 2px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--t-border);
+  color: var(--t-text-muted);
+}
+
 .token-usage {
   font-family: var(--font-mono);
   background: var(--t-surface-2);
@@ -868,6 +928,14 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
   background: rgba(34, 197, 94, 0.14);
 }
 
+/* D-050：「已搜尋網頁」只用文字，不加底色（PO 2026-12-05） */
+.status-tag.web-search {
+  color: var(--t-text-subtle);
+  background: none;
+  padding-left: 0;
+  padding-right: 0;
+}
+
 .message-actions {
   display: flex;
   flex-wrap: wrap;
@@ -966,6 +1034,12 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
 
 .web-sources.empty {
   color: var(--t-text-subtle);
+}
+
+.web-search-query {
+  margin-top: 4px;
+  color: var(--t-text-subtle);
+  word-break: break-word;
 }
 
 .web-sources-title {

@@ -29,6 +29,9 @@ from related_selector import (
 os.environ["LLM_MODE"] = "mock"
 settings.LLM_MODE = "mock"
 
+# D-055：測試用的 ASGI 用戶端 Host 是 testserver／test，加進允許清單（必須在匯入 app.main 之前）
+settings.TRUSTED_HOSTS = ["127.0.0.1", "localhost", "testserver", "test"]
+
 # 設置測試專用 Fernet 金鑰
 test_fernet_key = Fernet.generate_key().decode()
 os.environ["FERNET_MASTER_KEY"] = test_fernet_key
@@ -333,6 +336,16 @@ def use_fake_embedder(monkeypatch, tmp_path):
     embedding_mod.reset_embedder_cache()
     yield
     embedding_mod.reset_embedder_cache()
+
+
+@pytest.fixture(autouse=True)
+def reset_active_turns():
+    """D-055：「進行中的回答」登記在記憶體，每個測試前後清空，避免上一個測試留下的登記擋住下一個。"""
+    from app.services import active_turns
+
+    active_turns.reset()
+    yield
+    active_turns.reset()
 
 
 @pytest.fixture(autouse=True)

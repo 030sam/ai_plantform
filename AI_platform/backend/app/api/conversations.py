@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 from app.core.database import get_db
 from app.models.attachments import Attachment
+from app.models.chat_modes import ChatMode
 from app.models.conversations import Conversation
 from app.models.messages import Message
 from app.services.answer_groups import context_answer_ids, is_hidden
@@ -69,8 +70,15 @@ async def list_conversations(db: AsyncSession = Depends(get_db)):
     ]
 
 
+async def _ensure_mode_exists(db: AsyncSession, mode_id: Optional[int]) -> None:
+    """D-055：指定的對話模式必須存在（不存在時回 404，不寫入）。"""
+    if mode_id is not None and await db.get(ChatMode, mode_id) is None:
+        raise HTTPException(status_code=404, detail="找不到這個對話模式，可能已被刪除")
+
+
 @router.post("", response_model=ConversationResponse, status_code=status.HTTP_201_CREATED)
 async def create_conversation(req: ConversationCreate, db: AsyncSession = Depends(get_db)):
+    await _ensure_mode_exists(db, req.mode_id)
     conv = Conversation(
         title=req.title or "新對話",
         mode_id=req.mode_id,
@@ -101,9 +109,11 @@ async def update_conversation(conv_id: int, req: ConversationUpdate, db: AsyncSe
             raise HTTPException(status_code=400, detail="對話標籤不可為空白")
         conv.title = cleaned[:128]
         changed_content = True
-    if req.mode_id is not None:
+    # D-055：mode_id 可以設成 null（改回「不使用模式」），所以看有沒有送這個欄位，而不是看值是不是 None；
+    # 換模式只是設定，不更新 updated_at（避免對話清單順序跳動）
+    if "mode_id" in req.model_fields_set and req.mode_id != conv.mode_id:
+        await _ensure_mode_exists(db, req.mode_id)
         conv.mode_id = req.mode_id
-        changed_content = True
     if req.is_pinned is not None:
         conv.is_pinned = bool(req.is_pinned)
     if changed_content:

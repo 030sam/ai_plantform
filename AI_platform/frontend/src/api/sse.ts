@@ -72,18 +72,25 @@ export interface SSECallbacks {
   onMeta?: (data: SSEMetaData) => void;
   onProgress?: (data: SSEProgressData) => void;
   onDelta?: (data: { text: string }) => void;
+  /** D-052：模型的思考過程（正式回答開始前） */
+  onReasoning?: (data: { text: string }) => void;
   onUsage?: (data: SSEUsageData) => void;
   onWarning?: (data: SSEWarningData) => void;
   onError?: (data: any) => void;
   onDone?: (data: { status: string }) => void;
 }
 
+/**
+ * 送出請求並逐一分派 SSE 事件。
+ * 回傳值（D-055）：串流結束前有沒有收到 `done` 事件。後端每一輪最後一定送 done；
+ * 串流正常結束卻沒有 done，代表連線中途斷了或後端出錯，呼叫端要提示使用者回覆可能不完整。
+ */
 export async function fetchSSE(
   url: string,
   body: any,
   callbacks: SSECallbacks,
   signal?: AbortSignal
-): Promise<void> {
+): Promise<boolean> {
   const response = await fetch(url, {
     method: 'POST',
     headers: {
@@ -123,6 +130,7 @@ export async function fetchSSE(
 
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
+  let receivedDone = false;
 
   const dispatchEventBlock = (block: string) => {
     if (!block.trim()) return;
@@ -159,6 +167,9 @@ export async function fetchSSE(
       case 'delta':
         callbacks.onDelta?.(parsedData);
         break;
+      case 'reasoning':
+        callbacks.onReasoning?.(parsedData);
+        break;
       case 'usage':
         callbacks.onUsage?.(parsedData);
         break;
@@ -169,6 +180,7 @@ export async function fetchSSE(
         callbacks.onError?.(parsedData);
         break;
       case 'done':
+        receivedDone = true;
         callbacks.onDone?.(parsedData);
         break;
     }
@@ -196,6 +208,7 @@ export async function fetchSSE(
   } finally {
     reader.releaseLock();
   }
+  return receivedDone;
 }
 
 export async function fetchPdfRunSSE(
@@ -203,7 +216,7 @@ export async function fetchPdfRunSSE(
   body: PdfRunRequest,
   callbacks: SSECallbacks,
   signal?: AbortSignal
-): Promise<void> {
+): Promise<boolean> {
   return fetchSSE(
     `/api/conversations/${conversationId}/pdf-run`,
     body,

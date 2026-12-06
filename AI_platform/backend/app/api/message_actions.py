@@ -25,6 +25,7 @@ from app.api.chat import (
     WebSearchOptions,
     WebSearchPlan,
     _chat_error,
+    ensure_conversation_idle,
     load_context_rows,
     message_text,
     resolve_key_and_base_url,
@@ -61,6 +62,8 @@ class AnswerRunRequest(BaseModel):
     confirm_tiered_pricing: bool = False
     # D-050：原本的問題有搜尋時會自動再搜尋；這裡只用來指定 Tavily 金鑰（或明確要求這次搜尋）
     web_search: Optional[WebSearchOptions] = None
+    # D-052：自架 Gemma 4 開啟思考（其他模型忽略）
+    thinking: bool = False
 
 
 class EditRequest(BaseModel):
@@ -72,6 +75,8 @@ class EditRequest(BaseModel):
     scenario: Optional[str] = "normal"
     confirm_tiered_pricing: bool = False
     web_search: Optional[WebSearchOptions] = None
+    # D-052：自架 Gemma 4 開啟思考（其他模型忽略）
+    thinking: bool = False
 
 
 class UseAsContextResponse(BaseModel):
@@ -106,6 +111,10 @@ async def _search_plan_for(
     """D-050：原本的問題有搜尋（或這次請求明確要求）時再搜尋一次；檢查不通過時什麼都不改。"""
     if not _had_web_search(question) and options is None:
         return None
+    if options is None:
+        # D-053：沿用原本那次是否「先讓模型整理關鍵字」（D-053 之前的紀錄沒有這個欄位，視為要整理）
+        prior = (question.metadata_ or {}).get("web_search") or {}
+        options = WebSearchOptions(rewrite_query=prior.get("query_source") != "off")
     return await resolve_web_search_plan(db, options, text, model_name)
 
 
@@ -121,9 +130,12 @@ async def _load_conv(db: AsyncSession, conv_id: int, model_name: str) -> Convers
     return conv
 
 
-def _ensure_not_streaming(rows: List[Message], model_name: str) -> None:
-    if any(m.status == "streaming" and not is_hidden(m) for m in rows):
-        _chat_error(409, "CONVERSATION_BUSY", "這個對話還在產生回覆，請等它完成或按「停止生成」後再試", model_name)
+def _ensure_not_streaming(conv_id: int, model_name: str) -> None:
+    """
+    D-055：改看記憶體裡「進行中的回答」登記（services/active_turns.py），不再看資料庫 status="streaming"：
+    按「停止生成」後收尾還在寫入時，資料庫可能暫時還是 streaming，不該被誤判成忙碌。
+    """
+    ensure_conversation_idle(conv_id, model_name)
 
 
 def _find_visible(rows: List[Message], message_id: int) -> Optional[Message]:
@@ -190,7 +202,7 @@ async def rerun_answer(
         _chat_error(422, "MODEL_REQUIRED", "請選擇要用來重跑的模型", "")
     conv = await _load_conv(db, conv_id, model_name)
     rows = await _all_rows(db, conv_id)
-    _ensure_not_streaming(rows, model_name)
+    _ensure_not_streaming(conv_id, model_name)
     _target, root_id, question = _resolve_answer_target(rows, message_id, model_name)
 
     answers = [m for m in _visible_group_members(rows, root_id) if m.status != "failed"]
@@ -241,6 +253,7 @@ async def rerun_answer(
         image_attachments=image_attachments,
         persist=persist,
         web_search=web_plan,
+        thinking=req_body.thinking,
     )
 
 
@@ -255,7 +268,7 @@ async def regenerate_answer(
     model_name = (req_body.model or "").strip()
     conv = await _load_conv(db, conv_id, model_name)
     rows = await _all_rows(db, conv_id)
-    _ensure_not_streaming(rows, model_name)
+    _ensure_not_streaming(conv_id, model_name)
     target, root_id, question = _resolve_answer_target(rows, message_id, model_name)
     model_name = (target.model or req_body.model or "").strip()
     if not model_name:
@@ -316,6 +329,7 @@ async def regenerate_answer(
         image_attachments=image_attachments,
         persist=persist,
         web_search=web_plan,
+        thinking=req_body.thinking,
     )
 
 
@@ -330,7 +344,7 @@ async def edit_user_message(
     model_name = req_body.model.strip()
     conv = await _load_conv(db, conv_id, model_name)
     rows = await _all_rows(db, conv_id)
-    _ensure_not_streaming(rows, model_name)
+    _ensure_not_streaming(conv_id, model_name)
 
     target = _find_visible(rows, message_id)
     if target is None or target.role != "user":
@@ -407,6 +421,7 @@ async def edit_user_message(
         image_attachments=image_attachments,
         persist=persist,
         web_search=web_plan,
+        thinking=req_body.thinking,
     )
 
 

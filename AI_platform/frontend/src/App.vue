@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { Orbit, MessageSquare, ChartColumn, KeyRound, Settings2, Lightbulb, Images } from 'lucide-vue-next';
 import ChatView from './views/ChatView.vue';
 import DashboardView from './views/DashboardView.vue';
@@ -8,8 +8,19 @@ import ModesView from './views/ModesView.vue';
 import GalleryView from './views/GalleryView.vue';
 import OnboardingModal from './components/OnboardingModal.vue';
 import { useTheme } from './composables/useTheme';
+import { RESTORE_TAB_KEY, restoredValue, writeRestoreValue } from './utils/pageRestore';
 
-const currentTab = ref<'chat' | 'dashboard' | 'keys' | 'modes' | 'gallery'>('chat');
+type AppTab = 'chat' | 'dashboard' | 'keys' | 'modes' | 'gallery';
+const APP_TABS: AppTab[] = ['chat', 'dashboard', 'keys', 'modes', 'gallery'];
+
+// 重新整理還原（PO 2026-12-05）：重新整理時回到原本的分頁；重新開啟時從首頁（對話室）開始
+function initialTab(): AppTab {
+  const saved = restoredValue(RESTORE_TAB_KEY);
+  return APP_TABS.includes(saved as AppTab) ? (saved as AppTab) : 'chat';
+}
+
+const currentTab = ref<AppTab>(initialTab());
+watch(currentTab, (tab) => writeRestoreValue(RESTORE_TAB_KEY, tab), { immediate: true });
 const showOnboarding = ref(false);
 
 // 目前只有首頁(對話室)支援淺色/深色；其他頁面維持原本的深色

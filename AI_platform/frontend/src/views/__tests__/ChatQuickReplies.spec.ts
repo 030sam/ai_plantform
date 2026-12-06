@@ -135,24 +135,17 @@ describe('ChatView.vue 情境式快捷欄（D-047）', () => {
     expect(chatBodies).toHaveLength(1);
   });
 
-  it('關閉開關後不呼叫、不顯示，並記住設定', async () => {
+  it('D-051：沒有「建議：開／關」按鈕；以前存過關閉設定也照常產生建議', async () => {
+    store.ai_platform_quick_replies = '0';
     const wrapper = mount(ChatView);
     await flushPromises();
-    const toggle = wrapper.find('[data-testid="quick-reply-toggle"]');
-    expect(toggle.attributes('aria-pressed')).toBe('true');
-    await toggle.trigger('click');
-    expect(store.ai_platform_quick_replies).toBe('0');
-    expect(toggle.attributes('aria-pressed')).toBe('false');
+    expect(wrapper.find('[data-testid="quick-reply-toggle"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('建議：開');
+    expect(wrapper.text()).not.toContain('建議：關');
 
     await send(wrapper, '介紹 Python');
-    expect(chatBodies).toHaveLength(1);
-    expect(quickReplyCalls).toHaveLength(0);
-    expect(wrapper.find('[data-testid="quick-reply-bar"]').exists()).toBe(false);
-
-    // 重新開啟頁面仍是關閉
-    const again = mount(ChatView);
-    await flushPromises();
-    expect(again.find('[data-testid="quick-reply-toggle"]').attributes('aria-pressed')).toBe('false');
+    expect(quickReplyCalls).toHaveLength(1);
+    expect(wrapper.findAll('[data-testid="quick-reply-btn"]').map((b) => b.text())).toEqual(['舉個例子', '整理重點']);
   });
 
   it('歷史回覆已有建議時直接顯示，不再呼叫模型', async () => {

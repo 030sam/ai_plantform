@@ -17,6 +17,8 @@ export interface ConvStreamSession {
   pendingUserMsg: ChatMessage | null;
   displayedText: string;
   pendingBuffer: string;
+  /** D-052：思考過程（直接累加，不節流；正式回答開始後畫面自動收起） */
+  reasoningText: string;
   flushTimer: ReturnType<typeof setTimeout> | null;
   pdfProgress: PdfStreamingProgress | null;
   lastProgressSnapshot: Record<string, any> | null;
@@ -46,6 +48,7 @@ export function useStreamSessions(activeConvId: Ref<number | null>) {
   const isStreaming = computed(() => Boolean(activeStream.value?.isStreaming));
   const isPdfRunning = computed(() => Boolean(activeStream.value?.isPdfRunning));
   const displayedText = computed(() => activeStream.value?.displayedText ?? '');
+  const streamingReasoning = computed(() => activeStream.value?.reasoningText ?? '');
   const pdfStreamingProgress = computed(() => activeStream.value?.pdfProgress ?? null);
   const streamingConvIds = computed(() =>
     Object.values(streamSessions.value)
@@ -67,6 +70,7 @@ export function useStreamSessions(activeConvId: Ref<number | null>) {
       pendingUserMsg: options.pendingUserMsg ?? null,
       displayedText: '',
       pendingBuffer: '',
+      reasoningText: '',
       flushTimer: null,
       pdfProgress: options.pdfProgress ?? null,
       lastProgressSnapshot: options.lastProgressSnapshot ?? null,
@@ -93,6 +97,13 @@ export function useStreamSessions(activeConvId: Ref<number | null>) {
         cur.flushTimer = null;
       }, STREAM_THROTTLE_MS);
     }
+  }
+
+  /** D-052：累加思考過程 */
+  function appendReasoningToSession(convId: number, chunk: string) {
+    const sess = streamSessions.value[convId];
+    if (!sess || !sess.isStreaming || !chunk) return;
+    sess.reasoningText += chunk;
   }
 
   function flushStreamSession(convId: number): string {
@@ -173,10 +184,12 @@ export function useStreamSessions(activeConvId: Ref<number | null>) {
     isStreaming,
     isPdfRunning,
     displayedText,
+    streamingReasoning,
     pdfStreamingProgress,
     streamingConvIds,
     startStreamSession,
     appendChunkToSession,
+    appendReasoningToSession,
     flushStreamSession,
     finishStreamSession,
     removeStreamSession,

@@ -1,12 +1,22 @@
 import { computed, ref, watch } from 'vue';
-import { fetchWebSearchStatus, type WebSearchStatus } from '../api/webSearch';
+import { fetchWebSearchStatus, type WebSearchRequestOption, type WebSearchStatus } from '../api/webSearch';
 
 /**
  * 網頁搜尋開關（第三階段模組 F，D-050）
  * - 預設關閉，每則訊息手動開啟：搜尋成功送出後自動關回去（D-045／14-phase3-tasks F）。
  * - 有多把 Tavily 金鑰時可以選一把，選擇記在這台瀏覽器。
+ * - D-053：「先讓模型整理搜尋關鍵字」預設開，選擇記在這台瀏覽器（關掉就直接用原文字搜尋）。
  */
 export const WEB_SEARCH_KEY_STORAGE_KEY = 'ai_platform_web_search_key_id';
+export const WEB_SEARCH_REWRITE_STORAGE_KEY = 'ai_platform_web_search_rewrite';
+
+function readSavedRewrite(): boolean {
+  try {
+    return localStorage.getItem(WEB_SEARCH_REWRITE_STORAGE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
 
 function readSavedKeyId(): number | null {
   try {
@@ -22,6 +32,15 @@ export function useWebSearch() {
   const webSearchOn = ref(false);
   const webSearchStatus = ref<WebSearchStatus | null>(null);
   const webSearchKeyId = ref<number | null>(readSavedKeyId());
+  const webSearchRewrite = ref<boolean>(readSavedRewrite());
+
+  watch(webSearchRewrite, (val) => {
+    try {
+      localStorage.setItem(WEB_SEARCH_REWRITE_STORAGE_KEY, val ? 'on' : 'off');
+    } catch {
+      // ignore
+    }
+  });
 
   watch(webSearchKeyId, (val) => {
     try {
@@ -46,16 +65,18 @@ export function useWebSearch() {
   }
 
   /** /chat 的 web_search 欄位；沒開時回 undefined */
-  function webSearchRequestOption(): { key_id?: number } | undefined {
+  function webSearchRequestOption(): WebSearchRequestOption | undefined {
     if (!webSearchOn.value) return undefined;
     const keyId = effectiveSearchKeyId.value;
-    return keyId !== null ? { key_id: keyId } : {};
+    const rewrite_query = webSearchRewrite.value;
+    return keyId !== null ? { key_id: keyId, rewrite_query } : { rewrite_query };
   }
 
   return {
     webSearchOn,
     webSearchStatus,
     webSearchKeyId,
+    webSearchRewrite,
     webSearchReady,
     effectiveSearchKeyId,
     refreshWebSearchStatus,

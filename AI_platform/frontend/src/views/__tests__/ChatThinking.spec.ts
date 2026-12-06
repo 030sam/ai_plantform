@@ -1,0 +1,213 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mount, flushPromises } from '@vue/test-utils';
+import ChatView from '../ChatView.vue';
+import StreamingMessage from '../../components/StreamingMessage.vue';
+
+/**
+ * T-52-F（D-052）：顯示模型思考過程
+ * - 選到 Gemma 4 才出現「思考」開關（預設開，記在這台瀏覽器）；開啟時送出帶 thinking: true，關閉時不帶
+ * - 非 Gemma 4 模型不出現開關、不帶 thinking
+ * - 串流中：只有思考內容時展開顯示「思考中…」；正式回答開始後自動收起，點一下可再展開
+ * - 完成後：歷史訊息的思考過程預設收起，點開才看到內容
+ */
+
+type Msg = Record<string, any>;
+
+function sse(events: Array<{ event: string; data: unknown }>): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  const payload = events.map((ev) => `event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`).join('');
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode(payload));
+      controller.close();
+    },
+  });
+}
+
+const REASONING = '先想一想：使用者想知道答案。';
+
+describe('StreamingMessage.vue 思考過程（D-052）', () => {
+  it('還沒開始回答時展開；開始回答後自動收起，點一下可再展開', async () => {
+    const wrapper = mount(StreamingMessage, {
+      props: { text: '', modelName: 'google/gemma-4-e2b', reasoning: REASONING },
+    });
+    const panel = wrapper.find('[data-testid="reasoning-panel"]');
+    expect(panel.exists()).toBe(true);
+    expect(panel.text()).toContain('思考中');
+    expect(wrapper.find('[data-testid="reasoning-body"]').text()).toContain(REASONING);
+    expect(wrapper.find('.message-body').exists()).toBe(false);
+    expect(wrapper.find('.status-tag').text()).toContain('思考中');
+
+    await wrapper.setProps({ text: '答案是 42。' });
+    expect(wrapper.find('[data-testid="reasoning-body"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="reasoning-toggle"]').text()).toContain('思考過程');
+    expect(wrapper.find('.message-body').text()).toContain('答案是 42。');
+
+    await wrapper.find('[data-testid="reasoning-toggle"]').trigger('click');
+    expect(wrapper.find('[data-testid="reasoning-body"]').text()).toContain(REASONING);
+  });
+
+  it('沒有思考內容時不顯示思考區', () => {
+    const wrapper = mount(StreamingMessage, { props: { text: '你好', modelName: 'm', reasoning: '' } });
+    expect(wrapper.find('[data-testid="reasoning-panel"]').exists()).toBe(false);
+    expect(wrapper.find('.message-body').text()).toContain('你好');
+  });
+});
+
+describe('ChatView.vue 思考開關（D-052）', () => {
+  let store: Record<string, string> = {};
+  let messages: Msg[] = [];
+  let chatBodies: any[] = [];
+
+  const json = (data: unknown, status = 200) =>
+    new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+
+  function successChat(body: any): Response {
+    messages = [
+      {
+        id: 1,
+        conversation_id: 1,
+        role: 'user',
+        status: 'completed',
+        content_blocks: body.content_blocks,
+        metadata: null,
+        created_at: '2026-12-05T10:00:00Z',
+      },
+      {
+        id: 2,
+        conversation_id: 1,
+        role: 'assistant',
+        status: 'completed',
+        model: body.model,
+        content_blocks: [{ type: 'text', text: '答案是 42。' }],
+        metadata: body.thinking ? { reasoning: { text: REASONING, chars: 14, truncated: false, duration_ms: 2100 } } : null,
+        created_at: '2026-12-05T10:00:03Z',
+      },
+    ];
+    return new Response(
+      sse([
+        { event: 'meta', data: { user_message_id: 1, assistant_message_id: 2 } },
+        ...(body.thinking ? [{ event: 'reasoning', data: { text: '先想一想：' } }, { event: 'reasoning', data: { text: '使用者想知道答案。' } }] : []),
+        { event: 'delta', data: { text: '答案是 42。' } },
+        { event: 'usage', data: { input_tokens: 30, output_tokens: 20, is_estimated: false } },
+        { event: 'done', data: { status: 'completed' } },
+      ]),
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+    );
+  }
+
+  function setupStore(model: string, baseUrl = '') {
+    store = {
+      ai_platform_selected_model: model,
+      ai_platform_selected_key_id: '7',
+      ai_platform_quick_replies: '0',
+      ...(baseUrl ? { ai_platform_custom_base_url: baseUrl } : {}),
+    };
+  }
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    messages = [];
+    chatBodies = [];
+    setupStore('google/gemma-4-e2b', 'http://127.0.0.1:1234/v1');
+    Object.defineProperty(window, 'localStorage', {
+      value: {
+        getItem: vi.fn((key: string) => store[key] ?? null),
+        setItem: vi.fn((key: string, val: string) => {
+          store[key] = val;
+        }),
+        removeItem: vi.fn((key: string) => {
+          delete store[key];
+        }),
+        clear: vi.fn(() => {
+          store = {};
+        }),
+      },
+      writable: true,
+      configurable: true,
+    });
+    if (!HTMLElement.prototype.scrollIntoView) {
+      HTMLElement.prototype.scrollIntoView = vi.fn();
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url === '/api/conversations' && method === 'GET') {
+        return json([{ id: 1, title: '思考', is_pinned: false, updated_at: '2026-12-05T09:00:00Z' }]);
+      }
+      if (url === '/api/conversations/1/messages') return json(messages);
+      if (url === '/api/keys') {
+        return json([{ id: 7, alias: 'Gemini Free', provider: 'gemini', billing_mode: 'free' }]);
+      }
+      if (url === '/api/conversations/1/chat' && method === 'POST') {
+        const body = JSON.parse(String(init?.body));
+        chatBodies.push(body);
+        return successChat(body);
+      }
+      if (/quick-replies$/.test(url)) return json({ items: [] });
+      return json({});
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('Gemma 4：預設開啟思考，送出帶 thinking；完成後思考過程收起、點開可看', async () => {
+    const wrapper = mount(ChatView);
+    await flushPromises();
+
+    const toggle = wrapper.find('[data-testid="thinking-toggle"]');
+    expect(toggle.exists()).toBe(true);
+    expect(toggle.text()).toContain('思考：開');
+
+    await wrapper.find('textarea').setValue('請問答案');
+    await wrapper.find('.send-btn').trigger('click');
+    await flushPromises();
+    await flushPromises();
+
+    expect(chatBodies).toHaveLength(1);
+    expect(chatBodies[0].thinking).toBe(true);
+    expect(chatBodies[0].model).toBe('google/gemma-4-e2b');
+
+    const panel = wrapper.find('[data-testid="reasoning-panel"]');
+    expect(panel.exists()).toBe(true);
+    expect(panel.text()).toContain('思考過程（約 2 秒）');
+    expect(wrapper.find('[data-testid="reasoning-body"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain('答案是 42。');
+
+    await wrapper.find('[data-testid="reasoning-toggle"]').trigger('click');
+    expect(wrapper.find('[data-testid="reasoning-body"]').text()).toContain(REASONING);
+  });
+
+  it('關閉思考後不帶 thinking，並記在這台瀏覽器', async () => {
+    const wrapper = mount(ChatView);
+    await flushPromises();
+    await wrapper.find('[data-testid="thinking-toggle"]').trigger('click');
+    expect(wrapper.find('[data-testid="thinking-toggle"]').text()).toContain('思考：關');
+    expect(store.ai_platform_thinking).toBe('0');
+
+    await wrapper.find('textarea').setValue('請問答案');
+    await wrapper.find('.send-btn').trigger('click');
+    await flushPromises();
+    await flushPromises();
+    expect(chatBodies).toHaveLength(1);
+    expect(chatBodies[0].thinking).toBeUndefined();
+    expect(wrapper.find('[data-testid="reasoning-panel"]').exists()).toBe(false);
+  });
+
+  it('不是 Gemma 4 的模型不顯示開關、不帶 thinking', async () => {
+    setupStore('gemini-3.5-flash-lite');
+    const wrapper = mount(ChatView);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="thinking-toggle"]').exists()).toBe(false);
+
+    await wrapper.find('textarea').setValue('你好');
+    await wrapper.find('.send-btn').trigger('click');
+    await flushPromises();
+    await flushPromises();
+    expect(chatBodies).toHaveLength(1);
+    expect(chatBodies[0].thinking).toBeUndefined();
+  });
+});

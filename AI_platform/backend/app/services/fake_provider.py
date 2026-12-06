@@ -89,6 +89,18 @@ class FakeProvider:
             _extract_message_text(m) for m in messages if m.get("role") == "user"
         )
 
+        # D-053：整理搜尋關鍵字的請求，回傳「搜尋關鍵字：「問題 最新資訊」」（順便驗證標籤與引號的解析）。
+        # 問題含 [EMPTY_QUERY] 時回傳空白，模擬模型沒給出關鍵字（要退回原本的文字）。
+        from app.services.web_search import SEARCH_QUERY_MARKER
+
+        if SEARCH_QUERY_MARKER in combined_user_text:
+            q_match = re.search(r"<current_question>\n(.*?)\n</current_question>", combined_user_text, re.DOTALL)
+            question = (q_match.group(1) if q_match else "").strip()
+            if "[EMPTY_QUERY]" in question:
+                return "   "
+            first_line = question.splitlines()[0].strip() if question else ""
+            return f"搜尋關鍵字：「{first_line} 最新資訊」"
+
         # D-047：情境式快捷欄的建議請求，回傳固定的 JSON（包在 ```json 內，順便驗證解析）
         from app.services.quick_replies import QUICK_REPLY_MARKER
 
@@ -171,7 +183,7 @@ class FakeProvider:
         api_key: str,
         stream: bool = True,
         stream_options: Optional[Dict[str, Any]] = None,
-        scenario: str = "normal",  # normal | 429 | mid_error | no_usage | slow | 429_on_<k> | fail_on_<k> | slow_on_<k>
+        scenario: str = "normal",  # normal | 429 | mid_error | no_usage | slow | 429_on_<k> | fail_on_<k> | slow_on_<k> | thinking | thinking_tags | thinking_gemma
         chunk_delay: float = 0.0,
         **kwargs
     ) -> AsyncGenerator[Dict[str, Any], None]:
@@ -246,6 +258,15 @@ class FakeProvider:
                 raise
 
         response_text = self._build_mock_response_text(model, messages)
+        # D-052：思考過程情境。thinking = 獨立欄位 reasoning_content（LM Studio 拆分後的格式）；
+        # thinking_tags = 正文開頭 <think>…</think>；thinking_gemma = Gemma 4 原生 <|channel>thought…<channel|>
+        reasoning_chunks: List[str] = []
+        if effective_scenario == "thinking":
+            reasoning_chunks = ["先想一想：", "使用者想知道", "答案，我來整理重點。"]
+        elif effective_scenario == "thinking_tags":
+            response_text = "<think>\n先想一想：使用者想知道答案。\n</think>\n" + response_text
+        elif effective_scenario == "thinking_gemma":
+            response_text = "<|channel>thought\n先想一想：使用者想知道答案。<channel|>" + response_text
         chunks = [response_text[i:i + 4] for i in range(0, len(response_text), 4)]
 
         from app.services.llm import _count_cjk_aware_text_tokens, _extract_message_text
@@ -255,6 +276,16 @@ class FakeProvider:
         output_tokens = max(_count_cjk_aware_text_tokens(response_text), 1)
 
         try:
+            for r_idx, r_text in enumerate(reasoning_chunks):
+                if effective_delay > 0:
+                    await asyncio.sleep(effective_delay)
+                yield {
+                    "id": f"fake-{current_call}-r{r_idx}",
+                    "choices": [{
+                        "delta": {"content": None, "reasoning_content": r_text, "role": "assistant"},
+                        "finish_reason": None,
+                    }]
+                }
             for idx, ch in enumerate(chunks):
                 if effective_scenario == "mid_error" and idx == len(chunks) // 2:
                     raise FakeProviderError("Stream connection interrupted unexpectedly", status_code=500, error_code="SERVER_ERROR")

@@ -28,8 +28,20 @@ export interface WebSearchSource {
 
 export interface WebSearchMeta {
   provider: string;
+  /** 實際送到 Tavily 的關鍵字 */
   query: string;
+  /** D-053：使用者原本的文字（整理前） */
+  original_query?: string;
+  /** D-053：model = 模型整理過；original = 模型沒給出關鍵字，改用原文字；off = 沒開整理 */
+  query_source?: 'model' | 'original' | 'off';
   sources?: WebSearchSource[];
+}
+
+/** 搜尋相關的請求欄位（/chat 的 web_search） */
+export interface WebSearchRequestOption {
+  key_id?: number;
+  /** D-053：先讓模型整理搜尋關鍵字（預設開） */
+  rewrite_query: boolean;
 }
 
 export async function fetchWebSearchStatus(): Promise<WebSearchStatus | null> {

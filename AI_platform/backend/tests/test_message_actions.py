@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
+from app.services import active_turns
 from app.core.crypto import get_crypto_service
 from app.core.database import Base, get_db
 from app.main import app
@@ -263,15 +264,13 @@ async def test_rerun_guards_do_not_call_model_tp48_3(tmp_path, monkeypatch):
         assert len(calls) == 3
         assert len(await _rows(sm, conv_id)) == 7
 
-        # 對話還在產生回覆
-        async with sm() as db:
-            last = (await _rows(sm, conv_id))[-1]
-            row = await db.get(Message, last.id)
-            row.status = "streaming"
-            await db.commit()
+        # 對話還在產生回覆（D-055：看記憶體登記，不看資料庫 status）
+        last = (await _rows(sm, conv_id))[-1]
+        active_turns.mark_streaming(conv_id, last.id)
         r = await _post(sm, spy, f"/api/conversations/{conv_id}/messages/{a2}/regenerate", {"api_key_id": key_id})
         assert r.status_code == 409 and r.json()["detail"]["error"]["code"] == "CONVERSATION_BUSY"
         assert len(calls) == 3
+        active_turns.mark_finished(last.id)
     finally:
         app.dependency_overrides.clear()
         await engine.dispose()

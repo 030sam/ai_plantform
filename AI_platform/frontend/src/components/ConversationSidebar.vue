@@ -11,6 +11,8 @@ import {
   MessageSquare,
   Check,
   X,
+  ChevronsLeft,
+  ChevronsRight,
 } from 'lucide-vue-next';
 
 export interface SidebarConversationItem {
@@ -35,7 +37,59 @@ const emit = defineEmits<{
   (e: 'rename', id: number, title: string): void;
   (e: 'toggle-pin', id: number, isPinned: boolean): void;
   (e: 'delete', id: number): void;
+  (e: 'collapse-change', collapsed: boolean): void;
 }>();
+
+// ───────── 側欄收合（記在瀏覽器 localStorage，重新整理後維持） ─────────
+const COLLAPSE_STORAGE_KEY = 'ai_platform_sidebar_collapsed';
+
+function readCollapsedPref(): boolean {
+  try {
+    return localStorage.getItem(COLLAPSE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+const collapsed = ref(readCollapsedPref());
+
+function setCollapsed(next: boolean) {
+  collapsed.value = next;
+  try {
+    localStorage.setItem(COLLAPSE_STORAGE_KEY, next ? '1' : '0');
+  } catch {
+    // localStorage 不可用時只影響「記住狀態」，不影響收合本身
+  }
+  emit('collapse-change', next);
+}
+
+function toggleCollapsed() {
+  if (!collapsed.value) {
+    closeMenu();
+    cancelRename();
+  }
+  setCollapsed(!collapsed.value);
+}
+
+/** 收合狀態下點搜尋：展開側欄並把游標放進搜尋框 */
+function expandAndFocusSearch() {
+  setCollapsed(false);
+  nextTick(() => {
+    sidebarRef.value?.querySelector<HTMLInputElement>('.search-input')?.focus();
+  });
+}
+
+/** 收合列上的對話圖示：取標題第一個字 */
+function railInitial(title?: string): string {
+  const t = (title || '').trim();
+  return t ? Array.from(t)[0] : '?';
+}
+
+/** 收合列用：置頂在前、其餘在後（不套用搜尋字） */
+const railConversations = computed(() => [
+  ...props.conversations.filter((c) => Boolean(c.is_pinned)),
+  ...props.conversations.filter((c) => !c.is_pinned),
+]);
 
 const searchQuery = ref('');
 const openMenuId = ref<number | null>(null);
@@ -156,6 +210,8 @@ function handleDocumentKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  // 讓父層（ChatView）在載入時就拿到記住的收合狀態，調整聊天區版面
+  emit('collapse-change', collapsed.value);
   document.addEventListener('click', handleDocumentClick);
   document.addEventListener('keydown', handleDocumentKeydown);
 });
@@ -167,7 +223,65 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <aside ref="sidebarRef" class="sidebar">
+  <aside
+    ref="sidebarRef"
+    :class="['sidebar', { collapsed }]"
+    :data-collapsed="collapsed ? 'true' : 'false'"
+  >
+    <!-- 收合狀態：窄條，只留展開、新增、搜尋與對話圖示 -->
+    <div v-if="collapsed" class="sidebar-rail" data-testid="sidebar-rail">
+      <button
+        type="button"
+        class="rail-btn rail-toggle"
+        data-testid="sidebar-toggle"
+        title="展開對話紀錄"
+        aria-label="展開對話紀錄"
+        aria-expanded="false"
+        @click="toggleCollapsed"
+      >
+        <ChevronsRight :size="17" />
+      </button>
+      <button
+        type="button"
+        class="rail-btn rail-new"
+        data-testid="rail-new-chat"
+        title="新增對話"
+        aria-label="新增對話"
+        @click="emit('create')"
+      >
+        <Plus :size="17" :stroke-width="2.4" />
+      </button>
+      <button
+        type="button"
+        class="rail-btn"
+        data-testid="rail-search"
+        title="搜尋對話（會展開側欄）"
+        aria-label="搜尋對話"
+        @click="expandAndFocusSearch"
+      >
+        <Search :size="16" />
+      </button>
+
+      <div class="rail-divider"></div>
+
+      <div class="rail-list">
+        <button
+          v-for="c in railConversations"
+          :key="c.id"
+          type="button"
+          :class="['rail-conv', { active: c.id === activeConvId, pinned: c.is_pinned }]"
+          :title="c.title"
+          :aria-label="c.title"
+          data-testid="rail-conv"
+          @click="handleSelect(c.id)"
+        >
+          {{ railInitial(c.title) }}
+          <span v-if="streamingSet.has(c.id)" class="rail-streaming-dot" title="正在背景生成回覆"></span>
+        </button>
+      </div>
+    </div>
+
+    <template v-else>
     <!-- 頂部標題與新增對話區 -->
     <div class="sidebar-header">
       <div class="sidebar-title-row">
@@ -175,7 +289,20 @@ onUnmounted(() => {
           <span class="heading-dot"></span>
           <span class="heading-text">對話紀錄</span>
         </div>
-        <span class="conv-count-pill">{{ conversations.length }}</span>
+        <div class="title-row-right">
+          <span class="conv-count-pill">{{ conversations.length }}</span>
+          <button
+            type="button"
+            class="collapse-btn"
+            data-testid="sidebar-toggle"
+            title="收合對話紀錄"
+            aria-label="收合對話紀錄"
+            aria-expanded="true"
+            @click="toggleCollapsed"
+          >
+            <ChevronsLeft :size="16" />
+          </button>
+        </div>
       </div>
 
       <button class="new-chat-btn" type="button" @click="emit('create')">
@@ -515,6 +642,7 @@ onUnmounted(() => {
         </div>
       </template>
     </div>
+    </template>
   </aside>
 </template>
 
@@ -529,7 +657,139 @@ onUnmounted(() => {
   user-select: none;
   position: relative;
   z-index: 2;
-  transition: background-color 0.25s ease, border-color 0.25s ease;
+  transition: width 0.22s ease, background-color 0.25s ease, border-color 0.25s ease;
+}
+
+/* ───────── 收合狀態（窄條） ───────── */
+.sidebar.collapsed {
+  width: 60px;
+}
+
+.title-row-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.collapse-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid var(--t-border, rgba(255, 255, 255, 0.08));
+  background: transparent;
+  color: var(--t-text-subtle, #64748b);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.16s, background-color 0.16s, border-color 0.16s;
+}
+
+.collapse-btn:hover {
+  color: var(--t-text, #f8fafc);
+  background: var(--t-hover-fill, rgba(255, 255, 255, 0.06));
+  border-color: var(--t-border-strong, rgba(255, 255, 255, 0.14));
+}
+
+.sidebar-rail {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 0 16px;
+}
+
+.rail-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  border: 1px solid var(--t-border, rgba(255, 255, 255, 0.08));
+  background: var(--t-surface-2, rgba(15, 23, 42, 0.6));
+  color: var(--t-text-muted, #94a3b8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color 0.16s, background-color 0.16s, border-color 0.16s;
+}
+
+.rail-btn:hover {
+  color: var(--t-text, #f8fafc);
+  border-color: var(--t-border-accent, rgba(59, 130, 246, 0.45));
+  background: var(--t-primary-soft, rgba(59, 130, 246, 0.14));
+}
+
+.rail-btn.rail-new {
+  background: var(--t-primary-grad, linear-gradient(135deg, #3b82f6, #1d4ed8));
+  color: var(--t-on-primary, #ffffff);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.rail-divider {
+  width: 28px;
+  height: 1px;
+  margin: 2px 0;
+  background: var(--t-border, rgba(255, 255, 255, 0.08));
+  flex-shrink: 0;
+}
+
+.rail-list {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0 8px;
+}
+
+.rail-conv {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--t-surface-2, rgba(255, 255, 255, 0.04));
+  color: var(--t-text-muted, #94a3b8);
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.16s, background-color 0.16s, border-color 0.16s;
+}
+
+.rail-conv:hover {
+  color: var(--t-text, #f8fafc);
+  border-color: var(--t-border-strong, rgba(255, 255, 255, 0.12));
+}
+
+.rail-conv.pinned {
+  background: var(--t-warn-bg, rgba(245, 158, 11, 0.1));
+  color: var(--t-warn-fg, #fbbf24);
+}
+
+.rail-conv.active {
+  background: var(--t-primary-soft, rgba(59, 130, 246, 0.2));
+  border-color: var(--t-border-accent, rgba(59, 130, 246, 0.5));
+  color: var(--t-primary-text, #93c5fd);
+}
+
+.rail-streaming-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--t-stream, #38bdf8);
+  box-shadow: 0 0 6px var(--t-stream, #38bdf8);
+  animation: convPulse 1.1s infinite;
 }
 
 .sidebar-header {
@@ -1032,6 +1292,9 @@ onUnmounted(() => {
 @media (max-width: 900px) {
   .sidebar {
     width: 230px;
+  }
+  .sidebar.collapsed {
+    width: 56px;
   }
 }
 </style>

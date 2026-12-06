@@ -3,7 +3,7 @@ import re
 import asyncio
 import datetime
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as dataclass_replace
 from typing import Annotated, Awaitable, Callable, List, Literal, Optional, Dict, Any, Tuple, Union
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
@@ -28,16 +28,33 @@ from app.services.web_search import (
     WebSearchError,
     WebSearchService,
     build_query,
+    build_query_rewrite_messages,
     inject_search_results,
     mask_upstream_message,
+    parse_rewritten_query,
     projected_search_tokens,
 )
 from app.models.attachments import Attachment
+from app.services.reasoning import (
+    ReasoningTagSplitter,
+    build_reasoning_metadata,
+    extract_reasoning_delta,
+    supports_gemma_thinking_toggle,
+    thinking_extra_body,
+)
+from app.services.stream_finalizer import run_cleanup, run_finalizer, run_finalizer_in_finally
+from app.services import active_turns
 from app.core.config import settings
 from fastapi.concurrency import run_in_threadpool
 
 logger = logging.getLogger("app.api.chat")
 router = APIRouter(prefix="/api/conversations", tags=["Chat"])
+
+
+_AUTH_TEXT_RE = re.compile(
+    r"api[_ ]key[_ ](?:invalid|not[_ ]valid|missing|not[_ ]found)"
+    r"|(?:invalid|incorrect|missing|no)[_ ]api[_ ]key"
+)
 
 
 def classify_chat_error(
@@ -119,14 +136,31 @@ def classify_chat_error(
         err_lower = raw_msg.lower()
         class_name = e.__class__.__name__.lower()
 
-        if http_status == 429 or "rate_limit" in class_name or "rate limit" in err_lower or "429" in err_lower or "resource_exhausted" in err_lower:
+        # 掃描 M5：只有在上游沒給 HTTP 狀態碼時才看文字；「429」要是獨立數字，
+        # 避免把「…14290 tokens…」這種內容誤判成流量限制。
+        text_says_rate_limited = http_status is None and (
+            "ratelimit" in class_name
+            or "rate_limit" in class_name
+            or "rate limit" in err_lower
+            or re.search(r"\b429\b", err_lower) is not None
+            or "resource_exhausted" in err_lower
+            or "resource has been exhausted" in err_lower
+        )
+        # 「api_key」單獨出現（例如參數名稱）不代表金鑰錯誤，要搭配 invalid／missing 等字
+        text_says_auth_failed = (
+            "unauthorized" in err_lower
+            or "invalid api key" in err_lower
+            or _AUTH_TEXT_RE.search(err_lower) is not None
+        )
+
+        if http_status == 429 or text_says_rate_limited:
             if "quota" in err_lower or ("exhausted" in err_lower and "rate" not in err_lower):
                 code = "QUOTA_EXHAUSTED"
                 http_status = http_status or 429
             else:
                 code = "RATE_LIMITED"
                 http_status = http_status or 429
-        elif http_status in (401, 403) or "auth" in class_name or "permission" in class_name or "unauthorized" in err_lower or "api_key" in err_lower or "invalid api key" in err_lower:
+        elif http_status in (401, 403) or "auth" in class_name or "permission" in class_name or text_says_auth_failed:
             code = "AUTH_FAILED"
             http_status = http_status or 401
         elif http_status == 404 or "notfound" in class_name or "not found" in err_lower or "is not found for api version" in err_lower:
@@ -337,6 +371,8 @@ class WebSearchOptions(BaseModel):
     """D-050：這則訊息要先做網頁搜尋。key_id 省略時用最早建立的 Tavily 金鑰。"""
     key_id: Optional[int] = None
     scenario: Optional[str] = "normal"  # 測試用（Mock）：normal | empty | injection | auth | 429 | quota | server_error | hang
+    # D-053：先讓回答用的模型把問題整理成一行搜尋關鍵字（多一次模型呼叫）；False 時直接用原文字
+    rewrite_query: bool = True
 
 
 class ChatRequest(BaseModel):
@@ -350,6 +386,8 @@ class ChatRequest(BaseModel):
     confirm_tiered_pricing: bool = False
     # D-050：網頁搜尋（預設關閉，每則訊息手動開啟）
     web_search: Optional[WebSearchOptions] = None
+    # D-052：自架 Gemma 4 開啟思考（請求多帶 chat_template_kwargs.enable_thinking=true；其他模型忽略）
+    thinking: bool = False
 
 
 @dataclass
@@ -358,6 +396,8 @@ class WebSearchPlan:
     key_obj: APIKey
     query: str
     scenario: str = "normal"
+    # D-053：送 Tavily 前先讓模型整理關鍵字（WEB_SEARCH_REWRITE_QUERY 關閉時一律 False）
+    rewrite_query: bool = False
 
 
 def message_text(blocks: Any) -> str:
@@ -405,7 +445,12 @@ async def resolve_web_search_plan(
                 model_name,
             )
         key = min(candidates, key=lambda k: k.id)
-    return WebSearchPlan(key_obj=key, query=query, scenario=options.scenario or "normal")
+    return WebSearchPlan(
+        key_obj=key,
+        query=query,
+        scenario=options.scenario or "normal",
+        rewrite_query=bool(options.rewrite_query and settings.WEB_SEARCH_REWRITE_QUERY),
+    )
 
 
 async def _record_search_usage(
@@ -439,6 +484,21 @@ async def _record_search_usage(
 
 _SEARCH_POLL_SECONDS = 0.2
 
+# 掃描 M2：整理搜尋關鍵字時，模型輸出超過這個長度就停止接收（只需要一行字）
+REWRITE_MAX_STREAM_CHARS = 4000
+
+
+def rewrite_output_complete(text: str) -> bool:
+    """
+    整理關鍵字的輸出是否已經夠用，可以提早停止串流：
+    1) 已超過 REWRITE_MAX_STREAM_CHARS 字（模型講個不停時不再浪費 Token）；
+    2) 已出現換行，且換行前的內容能解析出一行有效的搜尋字串。
+    """
+    if len(text) > REWRITE_MAX_STREAM_CHARS:
+        return True
+    cut = text.rfind("\n")
+    return cut > 0 and bool(parse_rewritten_query(text[:cut]))
+
 
 async def run_web_search(request: Request, db: AsyncSession, plan: WebSearchPlan, model_name: str) -> SearchOutcome:
     """
@@ -453,6 +513,7 @@ async def run_web_search(request: Request, db: AsyncSession, plan: WebSearchPlan
     start_time = datetime.datetime.now()
     task = asyncio.create_task(WebSearchService().search(plan.query, api_key=search_key, scenario=plan.scenario))
     is_aborted = False
+    cancelled = False
     try:
         while not task.done():
             await asyncio.wait({task}, timeout=_SEARCH_POLL_SECONDS)
@@ -461,10 +522,18 @@ async def run_web_search(request: Request, db: AsyncSession, plan: WebSearchPlan
             if await request.is_disconnected():
                 is_aborted = True
                 break
+    except (asyncio.CancelledError, GeneratorExit):
+        cancelled = True
+        raise
     finally:
-        if not task.done():
-            task.cancel()
-        await asyncio.shield(asyncio.gather(task, return_exceptions=True))
+
+        async def _stop_search() -> None:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+        # D-055：外層被取消時（例如後端關閉）也確實取消搜尋請求
+        await run_cleanup(_stop_search(), cancelled)
 
     latency = int((datetime.datetime.now() - start_time).total_seconds() * 1000)
     if is_aborted or task.cancelled():
@@ -515,11 +584,193 @@ async def run_web_search(request: Request, db: AsyncSession, plan: WebSearchPlan
     )
 
 
+# D-053：query_source = model（模型整理過）| original（模型沒給出可用的關鍵字，改用原文字）| off（沒開整理）
+QUERY_SOURCE_MODEL = "model"
+QUERY_SOURCE_ORIGINAL = "original"
+QUERY_SOURCE_OFF = "off"
+
+
+def last_round_texts(history_rows: List[Message]) -> Tuple[str, str]:
+    """上一輪（最後一則完成的回答與它前面的問題）的文字，整理搜尋關鍵字時補代稱用。圖片與 PDF 只留檔名。"""
+    from app.services.quick_replies import blocks_to_text
+
+    rows = list(history_rows)
+    for i in range(len(rows) - 1, -1, -1):
+        m = rows[i]
+        if m.role != "assistant" or m.status != "completed":
+            continue
+        asst_text = blocks_to_text(m.content_blocks).strip()
+        if not asst_text:
+            continue
+        user_text = ""
+        for j in range(i - 1, -1, -1):
+            if rows[j].role == "user":
+                user_text = blocks_to_text(rows[j].content_blocks).strip()
+                break
+        return user_text, asst_text
+    return "", ""
+
+
+async def rewrite_search_query(
+    request: Request,
+    db: AsyncSession,
+    *,
+    messages: List[Dict[str, Any]],
+    fallback_query: str,
+    model_name: str,
+    key_obj: Optional[APIKey],
+    decrypted_key: str,
+    base_url: Optional[str],
+) -> Tuple[str, str]:
+    """
+    D-053：用這次回答的同一個模型（同一把金鑰／自架網址）把問題整理成一行搜尋關鍵字。
+    - 不重試（#16）；前端中止（斷線）時取消上游呼叫、記 aborted、回 499（#5）。
+    - 每次呼叫記一筆 usage_logs（成功／失敗／中止都記，model 是回答用的模型）。
+    - 模型回錯誤：整輪停止、錯誤完整顯示（code=WEB_SEARCH_QUERY_FAILED，details.upstream_code 是原本的分類），
+      此時還沒搜尋、沒建訊息，不會用掉 Tavily 額度。
+    - 模型有回但看不出關鍵字：改用原本的文字搜尋（query_source=original）。
+    回傳 (關鍵字, query_source)。
+    """
+    llm_service = LLMService()
+    api_key_alias = key_obj.alias if key_obj else "自架 API"
+    state: Dict[str, Any] = {"text": "", "usage": None}
+    start_time = datetime.datetime.now()
+    stream = llm_service.stream_chat(
+        model_name=model_name,
+        messages=messages,
+        decrypted_api_key=decrypted_key,
+        base_url=base_url,
+        scenario="normal",
+    )
+
+    async def _consume() -> None:
+        async for chunk in stream:
+            choices = chunk.get("choices") or []
+            if choices:
+                delta = choices[0].get("delta") or {}
+                piece = delta.get("content") or ""
+                if piece:
+                    state["text"] += piece
+            if chunk.get("usage"):
+                state["usage"] = chunk["usage"]
+            # D-055：已經有完整的一行關鍵字（或內容太長）就停，不等模型講完（自架端點不送 max_tokens）
+            if rewrite_output_complete(state["text"]):
+                return
+
+    is_aborted = False
+    cancelled = False
+    failed_info: Optional[Dict[str, Any]] = None
+    consume_task = asyncio.create_task(_consume())
+    try:
+        while not consume_task.done():
+            await asyncio.wait({consume_task}, timeout=_SEARCH_POLL_SECONDS)
+            if consume_task.done():
+                break
+            if await request.is_disconnected():
+                is_aborted = True
+                break
+        if not is_aborted:
+            consume_task.result()
+    except (asyncio.CancelledError, GeneratorExit):
+        is_aborted = True
+        cancelled = True
+        raise
+    except Exception as exc:
+        failed_info = classify_chat_error(
+            e=exc,
+            model_name=model_name,
+            api_key_alias=api_key_alias,
+            decrypted_key=decrypted_key,
+            base_url=base_url,
+        )
+    finally:
+
+        async def _finalize() -> None:
+            # D-055：停止上游與寫用量放在同一個收尾裡（外層被取消時在背景跑完，見 services/stream_finalizer.py）
+            if not consume_task.done():
+                consume_task.cancel()
+            await asyncio.gather(consume_task, return_exceptions=True)
+            try:
+                await stream.aclose()
+            except Exception:
+                pass
+            try:
+                in_tok, out_tok, tok_is_est = resolve_usage_tokens(
+                    llm_service=llm_service,
+                    model_name=model_name,
+                    normalized_messages=messages,
+                    accumulated_text=state["text"],
+                    final_usage=state["usage"],
+                    base_url=base_url,
+                )
+                if is_aborted:
+                    status_str, http_status_val = "aborted", 499
+                elif failed_info:
+                    status_str, http_status_val = "failed", failed_info.get("http_status") or 500
+                else:
+                    status_str, http_status_val = "success", 200
+                await UsageService(db).record_usage(
+                    api_key=key_obj,
+                    model=model_name,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    is_estimated=bool(is_aborted or failed_info or tok_is_est),
+                    status=status_str,
+                    http_status=http_status_val,
+                    error_code=(failed_info or {}).get("code"),
+                    error_message=(failed_info or {}).get("upstream_message"),
+                    retry_after_seconds=(failed_info or {}).get("retry_after_seconds"),
+                    latency_ms=int((datetime.datetime.now() - start_time).total_seconds() * 1000),
+                )
+            except Exception as err:
+                logger.exception("整理搜尋關鍵字寫入用量紀錄失敗：%s", err)
+
+        await run_cleanup(_finalize(), cancelled)
+
+    if is_aborted:
+        _chat_error(499, "CLIENT_ABORTED", "已取消（正在整理搜尋關鍵字）", model_name)
+    if failed_info is not None:
+        http_status_val = int(failed_info.get("http_status") or 502)
+        raise HTTPException(
+            status_code=http_status_val,
+            detail={
+                "error": {
+                    **failed_info,
+                    "code": "WEB_SEARCH_QUERY_FAILED",
+                    "http_status": http_status_val,
+                    "message": (
+                        f"整理搜尋關鍵字時模型回傳錯誤（{failed_info.get('message')}），"
+                        "這則訊息沒有送出，也還沒用掉搜尋額度。可以稍後再送，或在搜尋列取消「先讓模型整理搜尋關鍵字」"
+                    ),
+                    "details": {
+                        **(failed_info.get("details") or {}),
+                        "phase": "search_query",
+                        "upstream_code": failed_info.get("code"),
+                    },
+                }
+            },
+        )
+
+    query = parse_rewritten_query(state["text"])
+    if query:
+        return query, QUERY_SOURCE_MODEL
+    return fallback_query, QUERY_SOURCE_ORIGINAL
+
+
+def web_search_info(outcome: SearchOutcome, original_query: str, query_source: str) -> Dict[str, Any]:
+    """訊息 metadata 與 meta 事件共用的搜尋資訊（不含搜尋內容，#22）。"""
+    return {
+        "provider": WEB_SEARCH_PROVIDER,
+        "query": outcome.query,
+        "original_query": original_query,
+        "query_source": query_source,
+    }
+
+
 async def _save_web_search_metadata(
-    db: AsyncSession, user_msg_id: int, asst_msg_id: int, outcome: SearchOutcome
+    db: AsyncSession, user_msg_id: int, asst_msg_id: int, outcome: SearchOutcome, info: Dict[str, Any]
 ) -> None:
-    """問題記「有搜尋、關鍵字」；回答記這次的來源（只有編號、標題、網址，#22）。"""
-    info = {"provider": WEB_SEARCH_PROVIDER, "query": outcome.query}
+    """問題記「有搜尋、關鍵字」；回答記這次的關鍵字與來源（只有編號、標題、網址，#22）。"""
     user_msg = await db.get(Message, user_msg_id)
     if user_msg is not None and not (user_msg.metadata_ or {}).get("web_search"):
         user_msg.metadata_ = {**(user_msg.metadata_ or {}), "web_search": info}
@@ -727,10 +978,36 @@ async def chat_stream(
         image_attachments=image_attachments,
         persist=persist,
         web_search=web_plan,
+        thinking=req_body.thinking,
     )
 
 
-async def start_chat_turn(
+CONVERSATION_BUSY_MESSAGE = "這個對話還在產生回覆，請等它完成或按「停止生成」後再試"
+
+
+def ensure_conversation_idle(conv_id: int, model_name: str) -> None:
+    """D-055：這個對話有進行中的回答（記憶體登記，見 services/active_turns.py）時回 409。"""
+    if active_turns.is_conversation_busy(conv_id):
+        _chat_error(409, "CONVERSATION_BUSY", CONVERSATION_BUSY_MESSAGE, model_name)
+
+
+async def start_chat_turn(*, conv: Conversation, model_name: str, **kwargs: Any) -> StreamingResponse:
+    """
+    D-055：開始一輪回答前先在記憶體登記這個對話（/chat 原本沒有忙碌檢查）。
+    檢查不通過、整理關鍵字或搜尋失敗等還沒開始串流就結束的情況，釋放登記；
+    串流開始後由 event_generator 接手（mark_streaming），收尾寫完才移除（mark_finished）。
+    """
+    conv_id_val = conv.id
+    if not active_turns.claim(conv_id_val):
+        _chat_error(409, "CONVERSATION_BUSY", CONVERSATION_BUSY_MESSAGE, model_name)
+    try:
+        return await _start_chat_turn_inner(conv=conv, model_name=model_name, **kwargs)
+    except BaseException:
+        active_turns.release(conv_id_val)
+        raise
+
+
+async def _start_chat_turn_inner(
     *,
     request: Request,
     db: AsyncSession,
@@ -746,12 +1023,13 @@ async def start_chat_turn(
     image_attachments: List[Attachment],
     persist: PersistTurn,
     web_search: Optional[WebSearchPlan] = None,
+    thinking: bool = False,
 ) -> StreamingResponse:
     """
     一輪回答的共用流程（/chat 與 D-048 重跑／重新生成／編輯共用）：
-    滑動視窗 → MessageNormalizer → 額度預檢 → 階梯價同意 → 圖片 → 解密 → 網頁搜尋（D-050）→ persist() 寫入訊息 → SSE 串流與收尾。
+    滑動視窗 → MessageNormalizer → 額度預檢 → 階梯價同意 → 圖片 → 解密 → 整理搜尋關鍵字（D-053）→ 網頁搜尋（D-050）→ persist() 寫入訊息 → SSE 串流與收尾。
     persist 只在所有檢查都通過後才呼叫；檢查不通過時資料庫不會有任何變動、也不會呼叫模型
-    （搜尋失敗或中止時只多一筆搜尋的 usage_logs）。
+    （整理關鍵字或搜尋失敗、中止時，只多整理關鍵字與搜尋的 usage_logs）。
     """
     from app.services.context_window import ContextWindowService
     from app.normalizer.message_normalizer import MessageNormalizer
@@ -797,6 +1075,20 @@ async def start_chat_turn(
     if web_search is not None:
         # D-050：搜尋結果會接在問題前面，預檢先用偏高的估計值
         projected_tokens_high += projected_search_tokens()
+    # D-053：整理搜尋關鍵字是另一次較小的模型呼叫：只加進額度預檢，不算進這次回答的階梯價判斷
+    rewrite_messages: Optional[List[Dict[str, Any]]] = None
+    rewrite_tokens_high = 0
+    if web_search is not None and web_search.rewrite_query:
+        prev_user_text, prev_asst_text = last_round_texts(history_rows)
+        rewrite_messages = build_query_rewrite_messages(
+            web_search.query,
+            prev_user_text,
+            prev_asst_text,
+            today=datetime.date.today().isoformat(),
+        )
+        rewrite_tokens_high = max(
+            llm_est_svc.estimate_tokens(model_name, rewrite_messages, base_url=effective_base_url), 1
+        ) + int(settings.WEB_SEARCH_QUERY_MAX_CHARS)
     projected_usd_high: Optional[float] = None
     tier_impact: Optional[Dict[str, Any]] = None
     if key_obj is not None and (key_obj.billing_mode or "free").lower() == "paid":
@@ -805,13 +1097,15 @@ async def start_chat_turn(
             # D-034：本次輸入超過階梯門檻時，預估改用階梯單價（輸出 Token 尚未知，僅估輸入）
             if key_obj.hard_limit_usd is not None or key_obj.soft_limit_usd is not None:
                 projected_usd_high = compute_request_cost(pricing, projected_tokens_high, 0)
+                if rewrite_tokens_high:
+                    projected_usd_high += compute_request_cost(pricing, rewrite_tokens_high, 0)
             tier_impact = describe_tier_impact(pricing, [(projected_tokens_high, 0)])
 
     quota_res = await check_projected_quota(
         db,
         key_obj,
         model_name,
-        projected_tokens_high=projected_tokens_high,
+        projected_tokens_high=projected_tokens_high + rewrite_tokens_high,
         projected_usd_high=projected_usd_high,
     )
     if quota_res["blocked"]:
@@ -888,44 +1182,61 @@ async def start_chat_turn(
 
     # 5.1 D-050：所有檢查通過後才搜尋（用掉一次 Tavily 額度）；結果只在記憶體接到這次的問題前面（#22、#25）
     search_outcome: Optional[SearchOutcome] = None
+    search_info: Optional[Dict[str, Any]] = None
     usage_messages = normalized_messages
     if web_search is not None:
-        search_outcome = await run_web_search(request, db, web_search, model_name)
+        # 5.1.1 D-053：先讓同一個模型整理搜尋關鍵字（失敗時整輪停止，還沒搜尋、沒建訊息）
+        original_query = web_search.query
+        query_source = QUERY_SOURCE_OFF
+        search_plan = web_search
+        if rewrite_messages is not None:
+            new_query, query_source = await rewrite_search_query(
+                request,
+                db,
+                messages=rewrite_messages,
+                fallback_query=original_query,
+                model_name=model_name,
+                key_obj=key_obj,
+                decrypted_key=decrypted_key,
+                base_url=effective_base_url,
+            )
+            search_plan = dataclass_replace(web_search, query=new_query)
+        search_outcome = await run_web_search(request, db, search_plan, model_name)
+        search_info = web_search_info(search_outcome, original_query, query_source)
         usage_messages = inject_search_results(normalized_messages, search_outcome)
     send_messages = _attach_images_to_last_user(usage_messages, image_parts) if image_parts else usage_messages
+    # 5.2 D-052：自架 Gemma 4 要思考時，請求多帶 chat_template_kwargs.enable_thinking=true
+    # （PO 2026-12-05 實測 LM Studio 這樣會回 reasoning_content；不改訊息內容、不存資料庫）
+    stream_extra: Dict[str, Any] = {}
+    if thinking and supports_gemma_thinking_toggle(model_name, effective_base_url):
+        stream_extra["extra_body"] = thinking_extra_body()
 
     # 6. 所有檢查通過後才寫入訊息（/chat 建立新訊息；D-048 各動作各自處理）
     user_msg_id, asst_msg_id = await persist(key_obj)
-    if search_outcome is not None:
-        await _save_web_search_metadata(db, user_msg_id, asst_msg_id, search_outcome)
+    if search_outcome is not None and search_info is not None:
+        await _save_web_search_metadata(db, user_msg_id, asst_msg_id, search_outcome, search_info)
     api_key_id_val = key_obj.id if key_obj else None
     api_key_alias = key_obj.alias if key_obj else "自架 API"
     api_key_billing = key_obj.billing_mode if key_obj else "free"
+    conv_id_val = conv.id
 
     async def event_generator():
+        # D-055：串流真的開始了，登記這則回覆（收尾寫完才移除，之前同一對話的其他動作回 409）
+        active_turns.mark_streaming(conv_id_val, asst_msg_id)
         accumulated_text = ""
+        # D-052：思考過程（獨立欄位或正文裡的思考標籤），只存 metadata.reasoning、不送回模型
+        reasoning_text = ""
+        reasoning_started_at: Optional[datetime.datetime] = None
+        reasoning_ended_at: Optional[datetime.datetime] = None
+        tag_splitter = ReasoningTagSplitter()
+        # D-055：從正文思考標籤拆出來的部分另外記，標籤沒結束又沒有正文時改當成答案
+        field_reasoning_text = ""
+        tag_reasoning_text = ""
         is_aborted = False
         is_failed = False
         final_usage = None
         failed_error_info: Optional[Dict[str, Any]] = None
         start_time = datetime.datetime.now()
-
-        # 首先發送 meta 事件（D-050：有搜尋時附上關鍵字與來源，只有編號、標題、網址）
-        meta_payload: Dict[str, Any] = {
-            "user_message_id": user_msg_id,
-            "assistant_message_id": asst_msg_id,
-        }
-        if search_outcome is not None:
-            meta_payload["web_search"] = {
-                "provider": WEB_SEARCH_PROVIDER,
-                "query": search_outcome.query,
-                "sources": search_outcome.sources(),
-            }
-        yield sse_format("meta", meta_payload)
-
-        # 若觸及付費軟上限，於 meta 之後發出 SSE warning 事件 (契約 §6.5, P1-25)
-        for warning_evt in quota_res.get("warnings", []):
-            yield sse_format("warning", warning_evt)
 
         llm_service = LLMService()
         stream = None
@@ -945,14 +1256,137 @@ async def start_chat_turn(
                     pass
 
         watch_task = asyncio.create_task(_watch_disconnect())
+        next_task: Optional[asyncio.Task] = None
+        disc_task: Optional[asyncio.Task] = None
+        finished = False
+
+        async def _finalize_chat(status_str: str) -> None:
+            try:
+                async with AsyncSessionLocal() as post_session:
+                    msg_to_update = await post_session.get(Message, asst_msg_id)
+
+                    in_tok, out_tok, tok_is_est = resolve_usage_tokens(
+                        llm_service=llm_service,
+                        model_name=model_name,
+                        normalized_messages=usage_messages,
+                        accumulated_text=accumulated_text + reasoning_text,
+                        final_usage=final_usage,
+                        base_url=effective_base_url,
+                        extra_input_tokens=image_tokens_estimate,
+                    )
+                    effective_is_estimated = bool(status_str != "completed" or tok_is_est)
+
+                    if msg_to_update:
+                        msg_to_update.status = status_str
+                        msg_to_update.content_blocks = [{"type": "text", "text": accumulated_text}]
+                        # D-052：思考過程存在 metadata（不進 content_blocks，之後不會送回模型）
+                        reasoning_info = build_reasoning_metadata(
+                            reasoning_text,
+                            int(((reasoning_ended_at or datetime.datetime.now()) - reasoning_started_at).total_seconds() * 1000)
+                            if reasoning_started_at is not None
+                            else None,
+                        )
+                        if reasoning_info is not None:
+                            msg_to_update.metadata_ = {**(msg_to_update.metadata_ or {}), "reasoning": reasoning_info}
+                        msg_to_update.usage = {
+                            "input_tokens": in_tok,
+                            "output_tokens": out_tok,
+                            "is_estimated": effective_is_estimated,
+                            # D-051：生成耗時（毫秒），中止或失敗時是到停止為止的時間
+                            "duration_ms": int((datetime.datetime.now() - start_time).total_seconds() * 1000),
+                        }
+                        await post_session.commit()
+
+                    # 寫入 usage_logs (依 06-spec-amendments.md §C)
+                    usage_service = UsageService(post_session)
+                    key_in_db = await post_session.get(APIKey, api_key_id_val) if api_key_id_val is not None else None
+                    latency = int((datetime.datetime.now() - start_time).total_seconds() * 1000)
+
+                    usage_status = "success" if status_str == "completed" else status_str
+
+                    http_status_val = 200
+                    error_code_val = None
+                    error_msg_val = None
+                    retry_after_val = None
+
+                    if status_str == "failed" and failed_error_info:
+                        http_status_val = failed_error_info.get("http_status") or 500
+                        error_code_val = failed_error_info.get("code")
+                        error_msg_val = failed_error_info.get("upstream_message")
+                        retry_after_val = failed_error_info.get("retry_after_seconds")
+                    elif status_str == "aborted":
+                        http_status_val = 499
+
+                    await usage_service.record_usage(
+                        api_key=key_in_db,
+                        model=model_name,
+                        input_tokens=in_tok,
+                        output_tokens=out_tok,
+                        is_estimated=effective_is_estimated,
+                        status=usage_status,
+                        http_status=http_status_val,
+                        error_code=error_code_val,
+                        error_message=error_msg_val,
+                        retry_after_seconds=retry_after_val,
+                        latency_ms=latency
+                    )
+            except Exception as finally_err:
+                logger.exception("Error during chat stream cleanup in finally block: %s", finally_err)
+
+        async def _stop_and_finalize(status_str: str) -> None:
+            # 依硬性規範 #5：立即停止斷線監看與上游讀取、明確 aclose() 上游串流 (P-01)，再寫入最終狀態與用量
+            try:
+                disconnect_event.set()
+                pending_tasks = [t for t in (next_task, disc_task, watch_task) if t is not None]
+                for t in pending_tasks:
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(*pending_tasks, return_exceptions=True)
+                if stream is not None:
+                    try:
+                        await stream.aclose()
+                    except Exception:
+                        pass
+                await _finalize_chat(status_str)
+            finally:
+                # D-055：最終狀態寫完才解除忙碌（前端停止後重新載入，看到的就是 aborted）
+                active_turns.mark_finished(asst_msg_id)
+
+        async def _finish_once() -> None:
+            """
+            D-054：收尾只做一次，且在獨立 task 執行（見 services/stream_finalizer.py）。
+            正常完成與上游失敗時，在送出 done 之前就先寫好最終狀態：前端收到 done 立刻重新載入訊息，
+            不會再讀到還沒收尾的 status="streaming"。
+            """
+            nonlocal finished
+            if finished:
+                return
+            finished = True
+            status_str = "aborted" if is_aborted else ("failed" if is_failed else "completed")
+            await run_finalizer(_stop_and_finalize(status_str))
 
         try:
+            # 首先發送 meta 事件（D-050：有搜尋時附上關鍵字與來源，只有編號、標題、網址）
+            # D-055：meta／warning 也放在 try 裡，在這裡就斷線時收尾一樣會寫入 aborted
+            meta_payload: Dict[str, Any] = {
+                "user_message_id": user_msg_id,
+                "assistant_message_id": asst_msg_id,
+            }
+            if search_outcome is not None and search_info is not None:
+                meta_payload["web_search"] = {**search_info, "sources": search_outcome.sources()}
+            yield sse_format("meta", meta_payload)
+
+            # 若觸及付費軟上限，於 meta 之後發出 SSE warning 事件 (契約 §6.5, P1-25)
+            for warning_evt in quota_res.get("warnings", []):
+                yield sse_format("warning", warning_evt)
+
             stream = llm_service.stream_chat(
                 model_name=model_name,
                 messages=send_messages,
                 decrypted_api_key=decrypted_key,
                 base_url=effective_base_url,
-                scenario=scenario or "normal"
+                scenario=scenario or "normal",
+                **stream_extra,
             )
             stream_iter = stream.__aiter__()
 
@@ -986,13 +1420,48 @@ async def start_chat_turn(
                 choices = chunk.get("choices") or []
                 if choices:
                     delta = choices[0].get("delta") or {}
-                    delta_text = delta.get("content") or ""
+                    # D-052：思考內容先送 reasoning 事件；正文開始後前端自動收起思考區
+                    field_reasoning = extract_reasoning_delta(delta)
+                    tag_reasoning, delta_text = tag_splitter.feed(delta.get("content") or "")
+                    field_reasoning_text += field_reasoning
+                    tag_reasoning_text += tag_reasoning
+                    piece = field_reasoning + tag_reasoning
+                    if piece:
+                        if reasoning_started_at is None:
+                            reasoning_started_at = datetime.datetime.now()
+                        reasoning_text += piece
+                        yield sse_format("reasoning", {"text": piece})
                     if delta_text:
+                        if reasoning_started_at is not None and reasoning_ended_at is None:
+                            reasoning_ended_at = datetime.datetime.now()
                         accumulated_text += delta_text
                         yield sse_format("delta", {"text": delta_text})
 
                 if chunk.get("usage"):
                     final_usage = chunk["usage"]
+
+            # D-052：串流結束時把拆分器裡剩下的文字送出
+            if not is_aborted:
+                tail_reasoning, tail_text = tag_splitter.flush()
+                if tail_reasoning:
+                    if reasoning_started_at is None:
+                        reasoning_started_at = datetime.datetime.now()
+                    reasoning_text += tail_reasoning
+                    tag_reasoning_text += tail_reasoning
+                    yield sse_format("reasoning", {"text": tail_reasoning})
+                if tail_text:
+                    accumulated_text += tail_text
+                    yield sse_format("delta", {"text": tail_text})
+                # D-055：模型寫了思考開始標籤卻沒有結束標籤、也沒有正文時，那段其實就是答案，
+                # 改當正文存（不然回答會是空白，內容只藏在思考區）
+                if tag_splitter.ended_in_think and not accumulated_text.strip() and tag_reasoning_text.strip():
+                    recovered = tag_reasoning_text.strip()
+                    accumulated_text = recovered
+                    reasoning_text = field_reasoning_text
+                    if not reasoning_text.strip():
+                        reasoning_started_at = None
+                        reasoning_ended_at = None
+                    yield sse_format("delta", {"text": recovered})
 
             if not is_aborted:
                 # 正常完成
@@ -1000,16 +1469,21 @@ async def start_chat_turn(
                     llm_service=llm_service,
                     model_name=model_name,
                     normalized_messages=usage_messages,
-                    accumulated_text=accumulated_text,
+                    accumulated_text=accumulated_text + reasoning_text,
                     final_usage=final_usage,
                     base_url=effective_base_url,
                     extra_input_tokens=image_tokens_estimate,
                 )
 
+                # D-051：本次生成耗時（從呼叫模型到回答結束，毫秒）
+                duration_ms = int((datetime.datetime.now() - start_time).total_seconds() * 1000)
+                # D-054：先寫好 completed 再送 done
+                await _finish_once()
                 yield sse_format("usage", {
                     "input_tokens": input_toks,
                     "output_tokens": output_toks,
-                    "is_estimated": is_est
+                    "is_estimated": is_est,
+                    "duration_ms": duration_ms,
                 })
                 yield sse_format("done", {"status": "completed"})
 
@@ -1062,88 +1536,15 @@ async def start_chat_turn(
                 suspected_windows=real_suspected,
             )
             failed_error_info = error_info
+            # D-054：先寫好 failed 再送 error／done
+            await _finish_once()
             yield sse_format("error", {"error": error_info})
             yield sse_format("done", {"status": "failed"})
 
         finally:
-            # 依硬性規範 #5：立即停止斷線監看、明確 aclose() 上游串流 (P-01)，並以 asyncio.shield 安全寫入最終狀態與用量
-            disconnect_event.set()
-            watch_task.cancel()
-            try:
-                await asyncio.shield(asyncio.gather(watch_task, return_exceptions=True))
-            except Exception:
-                pass
-
-            if stream is not None:
-                try:
-                    await asyncio.shield(stream.aclose())
-                except Exception:
-                    pass
-
-            async def _finalize_chat() -> None:
-                try:
-                    async with AsyncSessionLocal() as post_session:
-                        msg_to_update = await post_session.get(Message, asst_msg_id)
-                        status_str = "aborted" if is_aborted else ("failed" if is_failed else "completed")
-
-                        in_tok, out_tok, tok_is_est = resolve_usage_tokens(
-                            llm_service=llm_service,
-                            model_name=model_name,
-                            normalized_messages=usage_messages,
-                            accumulated_text=accumulated_text,
-                            final_usage=final_usage,
-                            base_url=effective_base_url,
-                            extra_input_tokens=image_tokens_estimate,
-                        )
-                        effective_is_estimated = bool(is_aborted or is_failed or tok_is_est)
-
-                        if msg_to_update:
-                            msg_to_update.status = status_str
-                            msg_to_update.content_blocks = [{"type": "text", "text": accumulated_text}]
-                            msg_to_update.usage = {
-                                "input_tokens": in_tok,
-                                "output_tokens": out_tok,
-                                "is_estimated": effective_is_estimated,
-                            }
-                            await post_session.commit()
-
-                        # 寫入 usage_logs (依 06-spec-amendments.md §C)
-                        usage_service = UsageService(post_session)
-                        key_in_db = await post_session.get(APIKey, api_key_id_val) if api_key_id_val is not None else None
-                        latency = int((datetime.datetime.now() - start_time).total_seconds() * 1000)
-
-                        usage_status = "aborted" if is_aborted else ("failed" if is_failed else "success")
-
-                        http_status_val = 200
-                        error_code_val = None
-                        error_msg_val = None
-                        retry_after_val = None
-
-                        if is_failed and failed_error_info:
-                            http_status_val = failed_error_info.get("http_status") or 500
-                            error_code_val = failed_error_info.get("code")
-                            error_msg_val = failed_error_info.get("upstream_message")
-                            retry_after_val = failed_error_info.get("retry_after_seconds")
-                        elif is_aborted:
-                            http_status_val = 499
-
-                        await usage_service.record_usage(
-                            api_key=key_in_db,
-                            model=model_name,
-                            input_tokens=in_tok,
-                            output_tokens=out_tok,
-                            is_estimated=effective_is_estimated,
-                            status=usage_status,
-                            http_status=http_status_val,
-                            error_code=error_code_val,
-                            error_message=error_msg_val,
-                            retry_after_seconds=retry_after_val,
-                            latency_ms=latency
-                        )
-                except Exception as finally_err:
-                    logger.exception("Error during chat stream cleanup in finally block: %s", finally_err)
-
-            await asyncio.shield(_finalize_chat())
+            # D-054：被取消（停止生成、重新整理頁面）時，收尾在獨立 task 跑完，不會被持續的取消打斷
+            if not finished:
+                await run_finalizer_in_finally(_finish_once())
 
     return StreamingResponse(
         event_generator(),

@@ -19,13 +19,13 @@ import {
   Loader2,
   Ban,
   ImagePlus,
-  RefreshCw,
   Palette,
   Globe,
+  Brain,
 } from 'lucide-vue-next';
 import MessageHistory, { ChatMessage } from '../components/MessageHistory.vue';
 import StreamingMessage from '../components/StreamingMessage.vue';
-import RerunModelMenu from '../components/RerunModelMenu.vue';
+import QuickActionBar from '../components/QuickActionBar.vue';
 import ImageGenPanel from '../components/ImageGenPanel.vue';
 import WebSearchPanel from '../components/WebSearchPanel.vue';
 import { latestAnswerGroup, countedAnswers, isPdfAnswer, hasFileBlock, isImageGenMessage, MAX_ANSWERS_PER_QUESTION } from '../utils/answerGroups';
@@ -62,6 +62,8 @@ import { useConversations } from '../composables/useConversations';
 import { useQuickReplies, quickReplyItemsOf } from '../composables/useQuickReplies';
 import { useImageGeneration } from '../composables/useImageGeneration';
 import { useWebSearch } from '../composables/useWebSearch';
+import { useThinking, isGemma4Model } from '../composables/useThinking';
+import { useChatModes } from '../composables/useChatModes';
 import { isWebSearchErrorCode } from '../api/webSearch';
 import type { QuickReplyItem } from '../api/quickReplies';
 
@@ -86,10 +88,12 @@ const {
   isStreaming,
   isPdfRunning,
   displayedText,
+  streamingReasoning,
   pdfStreamingProgress,
   streamingConvIds,
   startStreamSession,
   appendChunkToSession,
+  appendReasoningToSession,
   finishStreamSession,
   removeStreamSession,
   releaseStreamSession,
@@ -106,6 +110,10 @@ const {
   clearActiveWarning,
 } = useConvBanners(activeConvId);
 
+// D-055（掃描 H2）：對話模式。還沒有對話時先記在這裡，新增對話時帶過去（用過就清掉）
+const { modes: chatModes, loadModes: loadChatModes } = useChatModes();
+const draftModeId = ref<number | null>(null);
+
 // P-12 第 3 次：對話清單、每個對話的訊息與新增／改名／置頂／刪除／切換已抽到 useConversations（行為不變）
 const {
   conversations,
@@ -118,6 +126,7 @@ const {
   createNewConversation,
   renameConversation,
   togglePinConversation,
+  setConversationMode,
   deleteConversation,
   selectConversation,
 } = useConversations({
@@ -138,17 +147,43 @@ const {
     setConvWarning(convId, '');
   },
   onActiveMessagesLoaded: () => scrollToBottom(),
+  getNewConversationModeId: () => {
+    const id = draftModeId.value;
+    draftModeId.value = null;
+    return id;
+  },
 });
+
+/** 目前對話使用的模式（null：不使用模式）；還沒有對話時是預先選好的模式 */
+const activeModeId = computed<number | null>(() => {
+  if (activeConvId.value === null) return draftModeId.value;
+  return conversations.value.find((c) => c.id === activeConvId.value)?.mode_id ?? null;
+});
+const modeSwitching = ref(false);
+async function onModeChange(event: Event) {
+  const raw = (event.target as HTMLSelectElement).value;
+  const modeId = raw === '' ? null : Number(raw);
+  const convId = activeConvId.value;
+  if (convId === null) {
+    draftModeId.value = modeId;
+    return;
+  }
+  modeSwitching.value = true;
+  try {
+    const err = await setConversationMode(convId, modeId);
+    if (err) setConvError(convId, err);
+  } finally {
+    modeSwitching.value = false;
+  }
+}
 
 // D-047：情境式快捷欄（模型建議的下一步按鈕）
 const {
-  quickRepliesEnabled,
   quickReplyLoading,
   quickReplyErrors,
   requestQuickRepliesFor,
   cancelQuickReplies,
   cancelAllQuickReplies,
-  setQuickRepliesEnabled,
   clearQuickReplyError,
 } = useQuickReplies({ messagesByConv });
 
@@ -173,10 +208,43 @@ const {
   webSearchReady,
   effectiveSearchKeyId,
   webSearchKeyId,
+  webSearchRewrite,
   refreshWebSearchStatus,
   webSearchRequestOption,
 } = useWebSearch();
 /** 正在搜尋的對話（已送出、還沒收到 meta） */
+// D-052：自架 Gemma 4 的「思考」開關（記在這台瀏覽器）；只在選到 Gemma 4 時顯示
+const { thinkingOn, toggleThinking } = useThinking();
+/**
+ * D-055：「思考」只對自架端點上的 Gemma 4 有作用（後端 supports_gemma_thinking_toggle 同樣判斷），
+ * 經 Gemini API 使用的雲端 Gemma 4（例如 gemma-4-31b）不顯示開關、也不帶 thinking。
+ */
+function isCloudUrl(url: string): boolean {
+  const u = url.toLowerCase();
+  return u.includes('generativelanguage.googleapis.com') || u.includes('api.anthropic.com');
+}
+function isSelfHostedTarget(apiKeyId: number | null | undefined, baseUrl: string | null | undefined): boolean {
+  const url = (baseUrl || '').trim();
+  if (url) return !isCloudUrl(url);
+  const key = apiKeyId != null ? keys.value.find((k) => k.id === apiKeyId) : undefined;
+  if (!key) return false;
+  const keyUrl = (key.base_url || '').trim();
+  if (keyUrl) return !isCloudUrl(keyUrl);
+  return ['custom', 'openai'].includes((key.provider || '').toLowerCase());
+}
+const showThinkingToggle = computed(() => {
+  if (!isGemma4Model(selectedModel.value) || imageGenMode.value) return false;
+  const { effectiveApiKeyId, trimmedCustomBaseUrl } = getRequestKeyContext();
+  return isSelfHostedTarget(effectiveApiKeyId, trimmedCustomBaseUrl);
+});
+function thinkingOption(
+  model: string,
+  apiKeyId: number | null | undefined,
+  baseUrl: string | null | undefined
+): { thinking: true } | Record<string, never> {
+  return thinkingOn.value && isGemma4Model(model) && isSelfHostedTarget(apiKeyId, baseUrl) ? { thinking: true } : {};
+}
+
 const webSearchPendingConvs = ref<Record<number, boolean>>({});
 const isWebSearching = computed(
   () => activeConvId.value !== null && !!webSearchPendingConvs.value[activeConvId.value]
@@ -223,7 +291,6 @@ const quickReplyError = computed(() =>
 );
 const showQuickReplyBar = computed(
   () =>
-    quickRepliesEnabled.value &&
     !isStreaming.value &&
     lastCompletedAssistant.value !== null &&
     (quickReplyItems.value.length > 0 || quickReplyIsLoading.value || !!quickReplyError.value)
@@ -231,10 +298,6 @@ const showQuickReplyBar = computed(
 
 function onQuickReplyPick(item: QuickReplyItem) {
   applySuggestion(item.prompt);
-}
-
-function toggleQuickReplies() {
-  setQuickRepliesEnabled(!quickRepliesEnabled.value);
 }
 
 const keys = ref<APIKeyItem[]>([]);
@@ -267,6 +330,8 @@ watch(customBaseUrl, (newUrl) => {
 
 // ---- 介面狀態 (雙主題 + 新版首頁互動) ----
 const { theme, setTheme } = useTheme();
+// 左側對話紀錄是否收合（狀態由 ConversationSidebar 記在 localStorage，載入時回報）
+const sidebarCollapsed = ref(false);
 const textareaEl = ref<HTMLTextAreaElement | null>(null);
 
 const suggestions = [
@@ -1008,6 +1073,13 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
             scrollToBottom();
           }
         },
+        onReasoning: (data) => {
+          // D-052：思考過程（正式回答開始後畫面自動收起）
+          appendReasoningToSession(targetConvId, data.text);
+          if (activeConvId.value === targetConvId) {
+            scrollToBottom();
+          }
+        },
         onDelta: (data) => {
           appendChunkToSession(targetConvId, data.text);
           if (activeConvId.value === targetConvId) {
@@ -1056,17 +1128,32 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
     );
 
     if (!doneHandled) {
+      // D-055（掃描 H3）：沒有收到 done 就結束，不能當成完成：標成失敗並提示可能不完整
       const finalText = finishStreamSession(targetConvId);
+      const interruptedError: StructuredErrorPayload =
+        streamErrorPayload ??
+        normalizeSseErrorPayload(
+          {
+            error: {
+              code: 'STREAM_INTERRUPTED',
+              message: '連線中斷，回覆可能沒有完成（沒有收到結束訊號）',
+            },
+          },
+          lastProgressSnapshot.phase,
+          lastProgressSnapshot.index
+        );
+      if (!streamErrorPayload) setConvError(targetConvId, STREAM_INTERRUPTED_MESSAGE);
       await reloadConversationMessages(targetConvId);
       syncReloadedAssistantPdfState(
         targetConvId,
         receivedMeta,
-        streamErrorPayload ? 'failed' : 'completed',
+        'failed',
         finalText,
         receivedUsage,
         lastProgressSnapshot,
-        streamErrorPayload
+        interruptedError
       );
+      void reloadUntilSettled(targetConvId);
     }
   } catch (err: any) {
     const partialText = finishStreamSession(targetConvId);
@@ -1082,6 +1169,7 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
         lastProgressSnapshot,
         null
       );
+      void reloadUntilSettled(targetConvId);
     } else if (!receivedMeta) {
       // SSE 尚未建立即被後端 JSON 拒絕（例如 403 QUOTA_HARD_LIMIT / PRICE_UNKNOWN / 409 ESTIMATE_STALE）
       messagesByConv.value = {
@@ -1431,7 +1519,7 @@ async function sendMessage() {
   try {
     const { trimmedCustomBaseUrl, effectiveApiKeyId } = getRequestKeyContext();
 
-    await fetchSSE(
+    const gotDone = await fetchSSE(
       `/api/conversations/${targetConvId}/chat`,
       {
         content_blocks: requestBlocks,
@@ -1440,6 +1528,7 @@ async function sendMessage() {
         base_url: trimmedCustomBaseUrl || undefined,
         ...(confirmTiered ? { confirm_tiered_pricing: true } : {}),
         ...(searchOption ? { web_search: searchOption } : {}),
+        ...thinkingOption(sendModel, effectiveApiKeyId, trimmedCustomBaseUrl),
       },
       {
         onMeta: (metaData) => {
@@ -1449,6 +1538,13 @@ async function sendMessage() {
             setWebSearchPending(targetConvId, false);
             webSearchOn.value = false;
             void refreshWebSearchStatus();
+          }
+        },
+        onReasoning: (data) => {
+          // D-052：思考過程（正式回答開始後畫面自動收起）
+          appendReasoningToSession(targetConvId, data.text);
+          if (activeConvId.value === targetConvId) {
+            scrollToBottom();
           }
         },
         onDelta: (data) => {
@@ -1483,6 +1579,14 @@ async function sendMessage() {
       },
       session.abortController.signal
     );
+    if (gotDone === false) {
+      // D-055：串流結束卻沒有 done：不能當成功，提示可能不完整並載入資料庫裡的實際狀態
+      setConvError(targetConvId, STREAM_INTERRUPTED_MESSAGE);
+      finishStreamSession(targetConvId);
+      await loadConversations();
+      await reloadConversationMessages(targetConvId);
+      void reloadUntilSettled(targetConvId);
+    }
   } catch (err: any) {
     if (err.name === 'AbortError') {
       console.log('使用者手動中止生成');
@@ -1513,6 +1617,8 @@ async function sendMessage() {
     if (searchOption && !session.receivedMeta) void refreshWebSearchStatus();
     finishStreamSession(targetConvId);
     await reloadConversationMessages(targetConvId);
+    // D-055：停止後等後端把回覆寫成 aborted（不然快捷欄的重新生成會暫時消失）
+    if (err?.name === 'AbortError') void reloadUntilSettled(targetConvId);
   } finally {
     setWebSearchPending(targetConvId, false);
     releaseStreamSession(targetConvId, session);
@@ -1548,7 +1654,33 @@ const canRerunLatest = computed(
     !isImageGenRunning.value &&
     !latestGroup.value.answers.some((a) => a.status === 'streaming')
 );
+/** D-051：快捷欄的「重新生成」針對最新一輪後續用的那份回答（只有一份時就是它） */
+const regenerateTarget = computed<ChatMessage | null>(() => {
+  const g = latestGroup.value;
+  if (!g || !canRerunLatest.value) return null;
+  return g.answers.find((a) => a.id === g.contextAnswerId) ?? g.answers[g.answers.length - 1] ?? null;
+});
+function onRegenerateLatest() {
+  if (regenerateTarget.value) onRegenerate(regenerateTarget.value);
+}
 const showQuickActionBar = computed(() => canRerunLatest.value || showQuickReplyBar.value);
+/** D-051：快捷欄（固定放在最新回答下方）用到的資料 */
+const quickActionBarProps = computed(() => ({
+  canRerun: canRerunLatest.value,
+  canRegenerate: regenerateTarget.value !== null,
+  regenerateModel: regenerateTarget.value?.model || '',
+  showRerunMenu: showRerunMenu.value,
+  currentModel: selectedModel.value,
+  currentBaseUrl: customBaseUrl.value.trim(),
+  keys: keys.value,
+  answerCount: latestAnswerCount.value,
+  maxAnswers: MAX_ANSWERS_PER_QUESTION,
+  rerunError: rerunMenuError.value,
+  showQuickReplies: showQuickReplyBar.value,
+  loading: quickReplyIsLoading.value,
+  error: quickReplyError.value,
+  items: quickReplyItems.value,
+}));
 
 watch(activeConvId, () => {
   showRerunMenu.value = false;
@@ -1688,6 +1820,7 @@ async function runAnswerAction(action: AnswerAction, confirmTiered = false) {
     base_url: baseUrl || undefined,
     ...(action.kind === 'edit' ? { text: action.text } : {}),
     ...(confirmTiered ? { confirm_tiered_pricing: true } : {}),
+    ...thinkingOption(model, apiKeyId, baseUrl),
   };
   const session = startStreamSession(targetConvId, { modelName: model, isPdfRunning: false });
   if (activeConvId.value === targetConvId) {
@@ -1695,13 +1828,20 @@ async function runAnswerAction(action: AnswerAction, confirmTiered = false) {
   }
 
   try {
-    await fetchSSE(
+    const gotDone = await fetchSSE(
       `/api/conversations/${targetConvId}/messages/${action.messageId}/${action.kind}`,
       body,
       {
         onMeta: (metaData) => {
           session.receivedMeta = metaData;
           applyAnswerActionLocally(targetConvId, action, metaData.user_message_id);
+        },
+        onReasoning: (data) => {
+          // D-052：思考過程（正式回答開始後畫面自動收起）
+          appendReasoningToSession(targetConvId, data.text);
+          if (activeConvId.value === targetConvId) {
+            scrollToBottom();
+          }
         },
         onDelta: (data) => {
           appendChunkToSession(targetConvId, data.text);
@@ -1733,6 +1873,14 @@ async function runAnswerAction(action: AnswerAction, confirmTiered = false) {
       },
       session.abortController.signal
     );
+    if (gotDone === false) {
+      // D-055：串流結束卻沒有 done：提示可能不完整並載入資料庫裡的實際狀態
+      setConvError(targetConvId, STREAM_INTERRUPTED_MESSAGE);
+      finishStreamSession(targetConvId);
+      await loadConversations();
+      await reloadConversationMessages(targetConvId);
+      void reloadUntilSettled(targetConvId);
+    }
   } catch (err: any) {
     if (err.name === 'AbortError') {
       console.log('使用者手動中止生成');
@@ -1754,6 +1902,7 @@ async function runAnswerAction(action: AnswerAction, confirmTiered = false) {
     }
     finishStreamSession(targetConvId);
     await reloadConversationMessages(targetConvId);
+    if (err?.name === 'AbortError') void reloadUntilSettled(targetConvId);
   } finally {
     releaseStreamSession(targetConvId, session);
   }
@@ -1762,6 +1911,28 @@ async function runAnswerAction(action: AnswerAction, confirmTiered = false) {
 function stopGeneration() {
   abortActiveStream();
 }
+
+/**
+ * D-055（掃描 H1）：按「停止生成」或連線中斷後，後端在背景把回覆寫成 aborted（D-054），
+ * 前端第一次重新載入時可能還讀到 streaming（快捷欄的「重新生成」「換模型再跑」會因此消失）。
+ * 這裡每 300 毫秒再載入一次，最多約 3 秒，直到這個對話沒有 streaming 的回覆為止。
+ */
+const SETTLE_RELOAD_INTERVAL_MS = 300;
+const SETTLE_RELOAD_MAX_TRIES = 10;
+async function reloadUntilSettled(convId: number) {
+  for (let i = 0; i < SETTLE_RELOAD_MAX_TRIES; i += 1) {
+    if (streamSessions.value[convId]?.isStreaming) return; // 已經開始新的一輪
+    const list = messagesByConv.value[convId] || [];
+    if (!list.some((m) => m.role === 'assistant' && m.status === 'streaming')) return;
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_RELOAD_INTERVAL_MS));
+    if (streamSessions.value[convId]?.isStreaming) return;
+    await reloadConversationMessages(convId);
+  }
+}
+
+/** D-055（掃描 H3）：串流結束卻沒有收到 done（連線中途斷了、後端出錯）時顯示的說明 */
+const STREAM_INTERRUPTED_MESSAGE =
+  '[STREAM_INTERRUPTED] 連線中斷，回覆可能沒有完成（沒有收到結束訊號）。請確認內容，必要時按「重新生成」。';
 
 onUnmounted(() => {
   cancelAllQuickReplies();
@@ -1785,11 +1956,15 @@ onMounted(() => {
   }
   loadConversations();
   loadKeys();
+  void loadChatModes();
 });
 </script>
 
 <template>
-  <div class="chat-container" :data-theme="theme">
+  <div
+    :class="['chat-container', { 'sidebar-collapsed': sidebarCollapsed }]"
+    :data-theme="theme"
+  >
     <!-- 左側現代化對話清單側邊欄 (含漢堡選單：置頂 / 修改標籤 / 刪除，並支援雙主題) -->
     <ConversationSidebar
       :conversations="conversations"
@@ -1800,6 +1975,7 @@ onMounted(() => {
       @rename="renameConversation"
       @toggle-pin="togglePinConversation"
       @delete="deleteConversation"
+      @collapse-change="sidebarCollapsed = $event"
     />
 
     <!-- 右側對話區域 -->
@@ -1837,6 +2013,25 @@ onMounted(() => {
         </div>
 
         <div class="controls">
+          <!-- D-055：對話模式（送出時帶入該模式的 System Prompt；在「對話模式」頁編輯） -->
+          <label
+            v-if="chatModes.length > 0"
+            class="key-select mode-select"
+            title="對話模式：送出時帶入該模式的 System Prompt（在「對話模式」頁編輯）"
+          >
+            <Sparkles :size="15" class="key-icon" />
+            <span class="key-label">模式</span>
+            <select
+              data-testid="conv-mode-select"
+              :value="activeModeId === null ? '' : String(activeModeId)"
+              :disabled="isStreaming || modeSwitching"
+              @change="onModeChange"
+            >
+              <option value="">不使用模式</option>
+              <option v-for="m in chatModes" :key="m.id" :value="String(m.id)">{{ m.name }}</option>
+            </select>
+          </label>
+
           <label class="key-select">
             <KeyRound :size="15" class="key-icon" />
             <span class="key-label">金鑰</span>
@@ -1988,11 +2183,22 @@ onMounted(() => {
             @regenerate="onRegenerate"
             @use-as-context="onUseAsContext"
           />
+          <!-- D-051：快捷欄固定放在最新回答的下方 -->
+          <QuickActionBar
+            v-if="showQuickActionBar"
+            v-bind="quickActionBarProps"
+            @toggle-rerun="toggleRerunMenu"
+            @regenerate="onRegenerateLatest"
+            @rerun-confirm="onRerunConfirm"
+            @rerun-cancel="showRerunMenu = false"
+            @pick="onQuickReplyPick"
+          />
           <StreamingMessage
             v-if="isStreaming"
             :text="displayedText"
             :model-name="activeStream?.modelName || selectedModel"
             :pdf-progress="isPdfRunning ? pdfStreamingProgress : null"
+            :reasoning="streamingReasoning"
           />
         </div>
       </div>
@@ -2068,53 +2274,6 @@ onMounted(() => {
 
       <!-- 底部輸入列 -->
       <footer class="chat-input-area">
-        <!-- D-048：換模型再跑一次的選單 -->
-        <RerunModelMenu
-          v-if="showRerunMenu && canRerunLatest"
-          :current-model="selectedModel"
-          :current-base-url="customBaseUrl.trim()"
-          :keys="keys"
-          :answer-count="latestAnswerCount"
-          :max-answers="MAX_ANSWERS_PER_QUESTION"
-          :error="rerunMenuError"
-          @confirm="onRerunConfirm"
-          @cancel="showRerunMenu = false"
-        />
-        <!-- 快捷欄：D-048「換模型再跑」固定在最前面（建議開關關閉時也顯示），後面是 D-047 模型建議的下一步 -->
-        <div v-if="showQuickActionBar" class="quick-action-bar" data-testid="quick-action-bar">
-        <button
-          v-if="canRerunLatest"
-          type="button"
-          :class="['quick-reply-btn', 'rerun-btn', { active: showRerunMenu }]"
-          data-testid="rerun-open-btn"
-          title="用另一個（或同一個）模型再回答一次這個問題，結果並排顯示"
-          @click="toggleRerunMenu"
-        >
-          <RefreshCw :size="12" /> 換模型再跑
-        </button>
-        <!-- D-047：情境式快捷欄（模型建議的下一步；點按鈕會把內容放進輸入框，可修改後再送出） -->
-        <div v-if="showQuickReplyBar" class="quick-reply-bar" data-testid="quick-reply-bar">
-          <span v-if="quickReplyIsLoading" class="quick-reply-state" data-testid="quick-reply-loading">
-            <Loader2 :size="13" class="spin-icon" /> 正在想下一步…
-          </span>
-          <span v-else-if="quickReplyError" class="quick-reply-state error" data-testid="quick-reply-error">
-            沒有產生建議：{{ quickReplyError }}
-          </span>
-          <template v-else>
-            <button
-              v-for="item in quickReplyItems"
-              :key="item.label"
-              type="button"
-              class="quick-reply-btn"
-              data-testid="quick-reply-btn"
-              :title="item.prompt"
-              @click="onQuickReplyPick(item)"
-            >
-              {{ item.label }}
-            </button>
-          </template>
-        </div>
-        </div>
         <div class="input-wrapper">
           <!-- 上傳中即時進度列 -->
           <div
@@ -2235,11 +2394,13 @@ onMounted(() => {
             v-if="webSearchOn && !imageGenMode"
             :key-id="effectiveSearchKeyId"
             @update:key-id="(v) => (webSearchKeyId = v)"
+            :rewrite="webSearchRewrite"
+            @update:rewrite="(v) => (webSearchRewrite = v)"
             :status="webSearchStatus"
             :disabled="isStreaming"
           />
           <div v-if="isWebSearching" class="web-search-running" data-testid="web-search-running">
-            <Loader2 :size="13" class="spin-icon" /> 正在搜尋網頁…
+            <Loader2 :size="13" class="spin-icon" /> {{ webSearchRewrite ? '正在整理搜尋關鍵字並搜尋網頁…' : '正在搜尋網頁…' }}
           </div>
 
           <!-- D-049：生圖設定（只接自架 OpenAI 相容生圖伺服器） -->
@@ -2317,15 +2478,17 @@ onMounted(() => {
                 <span>{{ webSearchOn ? '搜尋：開' : '搜尋：關' }}</span>
               </button>
               <button
+                v-if="showThinkingToggle"
                 type="button"
-                :class="['pdf-toggle-btn', { active: quickRepliesEnabled }]"
-                data-testid="quick-reply-toggle"
-                :aria-pressed="quickRepliesEnabled"
-                :title="quickRepliesEnabled ? '回覆後會請模型建議下一步（多呼叫一次模型，雲端模型會多佔額度）。按一下關閉' : '目前不產生下一步建議。按一下開啟'"
-                @click="toggleQuickReplies"
+                :class="['pdf-toggle-btn', { active: thinkingOn }]"
+                data-testid="thinking-toggle"
+                :aria-pressed="thinkingOn"
+                :disabled="isStreaming"
+                :title="thinkingOn ? '自架 Gemma 4 會先思考再回答（較慢），思考過程會顯示，開始回答後自動收起。按一下關閉' : '不要求 Gemma 4 思考（LM Studio 若自己開了思考，仍會顯示）。按一下開啟'"
+                @click="toggleThinking"
               >
-                <Sparkles :size="15" />
-                <span>{{ quickRepliesEnabled ? '建議：開' : '建議：關' }}</span>
+                <Brain :size="15" />
+                <span>{{ thinkingOn ? '思考：開' : '思考：關' }}</span>
               </button>
               <span class="input-hint"><kbd>Enter</kbd> 發送　<kbd>Shift</kbd> + <kbd>Enter</kbd> 換行</span>
             </div>
@@ -2394,62 +2557,13 @@ onMounted(() => {
   transition: background-color 0.25s ease;
 }
 
-/* ───────── D-047：情境式快捷欄 ───────── */
-.quick-action-bar {
-  max-width: 960px;
-  margin: 0 auto 8px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+/* ───────── 側欄收合後：聊天區多出的寬度給輸入框、快捷欄與空狀態 ───────── */
+.chat-container.sidebar-collapsed .input-wrapper {
+  max-width: 1160px;
 }
 
-.quick-reply-bar {
-  display: contents;
-}
-
-.quick-reply-btn.rerun-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border-style: dashed;
-}
-
-.quick-reply-btn.rerun-btn.active {
-  border-color: var(--t-border-accent);
-  background: var(--t-primary-soft);
-}
-
-.quick-reply-btn {
-  max-width: 100%;
-  padding: 5px 12px;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--t-border-strong);
-  background: var(--t-surface-2);
-  color: var(--t-text);
-  font-family: inherit;
-  font-size: 0.82rem;
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: border-color 0.15s, background-color 0.15s;
-}
-
-.quick-reply-btn:hover {
-  border-color: var(--t-border-accent);
-}
-
-.quick-reply-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.78rem;
-  color: var(--t-text-subtle);
-}
-
-.quick-reply-state.error {
-  color: var(--t-text-muted);
+.chat-container.sidebar-collapsed .empty-state {
+  max-width: 980px;
 }
 
 /* ───────── D-046：輸入框附圖 ───────── */

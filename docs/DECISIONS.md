@@ -18,6 +18,101 @@
 
 ## 紀錄
 
+### D-055　2026-12-06 全系統掃描的 12 個問題修正
+- 日期：2026-12-06
+- 角色：【BE 小核】、【FE 小管】、【QA 小測】
+- 關聯：掃描報告（2026-12-06，高 3／中 5／低 4）、D-047、D-048、D-050、D-051、D-052、D-053、D-054；CLAUDE.md #5、#12、#16
+- 決定（PO 2026-12-06「可以直接幫我都修好嗎?」；AI 未執行測試，待 PO 執行）：
+  1. **H1＋M4 忙碌判斷改用記憶體登記**（新增 `services/active_turns.py`）：一輪回答開始前先登記對話（`/chat`、重跑／重新生成／編輯、`/pdf-run`、生圖），串流開始後登記那則回覆，**收尾把最終狀態寫進資料庫之後**才移除。重跑／重新生成／編輯／生圖不再看資料庫的 `status="streaming"`，`/chat` 也補上同樣的檢查（原本完全沒有，整理關鍵字＋搜尋的幾秒內連點會讓兩個回答交錯）。開始前的登記最多保留 120 秒，串流沒開始就斷線時不會永遠擋住。`meta`／`warning` 事件移進 `try`，在那裡就斷線時收尾一樣會寫 aborted。前端按「停止生成」後，若重新載入時回覆還是 streaming，每 300 毫秒再載入一次（最多約 3 秒），快捷欄的「重新生成」「換模型再跑」就會回來。
+  2. **H2 對話模式真的生效**：聊天頁上方新增「模式」選單（「不使用模式」＋模式清單），會 PATCH 對話的 `mode_id`；之後送出時後端帶入該模式的 System Prompt（後端本來就支援，只是前端從來沒設定）。還沒有對話時選的模式，會在新增對話時帶過去。後端 PATCH 可以送 `null` 清掉模式，不存在的模式回 404；換模式不更新 `updated_at`（清單順序不跳）。模式管理頁補上「新增模式」「刪除」（按兩次確認），儲存／刪除失敗會顯示錯誤，並說明預設模型目前只是備註。
+  3. **H3 沒收到 done 不能當成功**：`fetchSSE` 回傳有沒有收到 `done`；聊天、重跑／重新生成／編輯沒收到時顯示「[STREAM_INTERRUPTED] 連線中斷，回覆可能沒有完成」並重新載入實際狀態；PDF 功能改標成失敗（原本標成完成）。後端 `/pdf-run` 串流中途發生未預期錯誤時，先寫 failed 再送 `error`（SERVER_ERROR）與 `done(failed)`；流程沒給最後結果就結束也一樣。
+  4. **M1 停止時關閉上游連線**：`LLMService.stream_chat` 的 Live 模式在串流結束或被關閉時呼叫 LiteLLM 回應的 `aclose()`，讓 LM Studio 等自架伺服器知道可以停止生成。
+  5. **M2 整理搜尋關鍵字有長度上限**（D-053）：模型已經吐出完整一行關鍵字就停止接收，超過 4,000 字也停止（自架端點不送 `max_tokens`，以前會等模型講完）。
+  6. **M3 收尾不再用 `asyncio.shield`**：整理關鍵字、搜尋、快捷欄建議、生圖的收尾改用 `run_cleanup()`（被取消時在獨立 task 跑完，正常時直接執行；見 D-054）。
+  7. **M5 錯誤分類更精準**：上游有 HTTP 狀態碼時不再看文字裡的「429」；沒有狀態碼時「429」要是獨立數字（避免「14290 tokens」誤判成流量限制）；也認得 LiteLLM 的 `RateLimitError`（類別名稱沒有底線）。單獨出現 `api_key` 字樣不再當成金鑰錯誤，要搭配 invalid／missing 等字。
+  8. **L1 Host 檢查**：加上 `TrustedHostMiddleware`，Host 不是 `127.0.0.1`／`localhost`（`.env` 的 `TRUSTED_HOSTS` 可改）就回 400，防 DNS rebinding。
+  9. **L2 遮罩 `sk-...` 金鑰**：錯誤訊息與日誌也遮罩 OpenAI 相容服務的 `sk-`／`sk-proj-` 金鑰。
+  10. **L3 思考標籤沒結束**：模型寫了 `<think>`（或 Gemma 的思考標籤）卻沒有結束標籤、也沒有正文時，那段文字改當成答案存（原本回答會是空白，內容只藏在思考區）。
+  11. **L4 文件補記**：`useThinking.ts` 註解與 PROJECT-STATUS 的 D-052 說明改成實際做法（`chat_template_kwargs.enable_thinking`，不在 system 加 `<|think|>`）；D-051 補第 5 點（拿掉「建議：開／關」）。以下 2026-12-05 依 PO 要求做的小改動之前沒有決策紀錄，在此補記：對話清單收合按鈕（`ConversationSidebar.vue`，狀態存 `ai_platform_sidebar_collapsed`）、重新整理頁面回到原本的對話與分頁（`utils/pageRestore.ts`）、網頁搜尋標籤拿掉底色、金鑰管理的 Tavily 說明文字。
+  12. **思考開關只給自架 Gemma 4**（PO 2026-12-06 跑前端測試發現）：雲端的 Gemma 4（經 Gemini API，例如 `gemma-4-31b`）原本也會出現「思考」開關並送 `thinking: true`（後端本來就忽略）。改成和後端同樣判斷：有自架網址、或金鑰本身是自架端點時才顯示開關、才送。`ConversationSidebar.spec.ts` 改用記憶體版 localStorage（較新的 Node 內建 localStorage 沒有 `clear()`）。
+- 測試：後端 `tests/test_scan_fixes_d055.py`（T-55-01 ~ T-55-11）；`test_message_actions.py`、`test_image_generation.py` 的忙碌檢查改用記憶體登記；`conftest.py` 每個測試前後清空登記，並允許測試用的 Host。前端 `src/views/__tests__/ChatScanFixes.spec.ts`（模式選單、沒收到 done、停止後再載入）。
+- 理由：照掃描報告與 PO 指示全部修正。
+- 替代方案：忙碌判斷繼續用資料庫但等收尾（停止後仍有時間差，且串流沒開始時會永遠擋住）；模式改成每則訊息送 `mode_id`（現在後端已支援對話層級的設定，較簡單）。
+- PO 狀態：待 PO 執行測試確認
+
+### D-054　修正：生成完（或按停止）後，重新生成／編輯仍回「這個對話還在產生回覆」
+- 日期：2026-12-05
+- 角色：【BE 小核】、【QA 小測】
+- 關聯：P-01、P-02、P-04（HANDOFF）、D-048（CONVERSATION_BUSY 檢查）、D-051、D-052；CLAUDE.md #5、#12
+- 問題（PO 2026-12-05 回報）：回答已生成完畢，按重新生成／換模型再跑／編輯訊息卻得到 `[CONVERSATION_BUSY] 這個對話還在產生回覆`。
+- 原因（AI 用 FastAPI 0.115.14／Starlette 0.46.2／uvicorn 0.34.3 的最小重現確認）：
+  1. **按「停止生成」或重新整理頁面**時，uvicorn 宣告 ASGI spec 2.3，Starlette 的 `StreamingResponse` 會在客戶端斷線時用 anyio 取消整個串流 task；anyio 的取消是持續性的，`finally` 裡第一個 `await asyncio.shield(...)` 外層就立刻再丟 `CancelledError`（不是 `Exception`，原本的 `except Exception` 接不到），後面的收尾根本沒執行。這則回覆就一直停在 `status="streaming"`，直到重開後端（啟動清理 P-04 才改成 aborted）。D-048 的重跑／重新生成／編輯會檢查對話裡有沒有 `streaming` 的回覆，所以之後**同一個對話**就一直回 409，即使最新那則回答已經完成。
+  2. **時間差**：正常完成時，後端先送 `done` 才寫入 `completed`；前端收到 `done` 立刻重新載入訊息，可能讀到還是 `streaming`、內容空白的那則（畫面顯示「生成中」，快捷欄的重新生成也不出現）。
+- 決定（AI 未執行測試，待 PO 執行）：
+  1. 新增 `services/stream_finalizer.py`：收尾（停止上游、寫入最終狀態與 `usage_logs`）放在**獨立的 asyncio task** 執行並保留參照；外層被取消時不再等它，它自己跑完。`/chat`（含重跑、重新生成、編輯，都走 `start_chat_turn`）與 `/pdf-run` 都改用它。
+  2. 正常完成與上游失敗時，**先寫好 `completed`／`failed` 再送 `usage`／`error`／`done` 事件**；收尾只做一次。
+  3. 收尾時先取消還在等上游的讀取 task，再 `aclose()` 上游串流（P-01），讓 LM Studio 等上游在中止時確實斷開。
+  4. 後端關閉時最多等 5 秒讓收尾寫完（`main.py` lifespan）。
+  5. 生圖（`/images/generate`）不是串流回應，Starlette 不會在斷線時取消它，不需要改。
+- 已經卡住的回覆：重開一次後端，啟動清理會把它們改成 `aborted`（P-04，原本就有）。
+- 測試：後端新增 `tests/test_stream_finalize.py`（T-F-01 用 ASGI 2.3 模擬瀏覽器中止，確認回覆寫成 aborted、上游被關閉、之後重新生成不再回 409；T-F-02 送出 done 當下已是 completed；T-F-03 送出 error 當下已是 failed）。
+- 理由：問題出在收尾被取消，任何「再檢查一次就放行」的做法都只是掩蓋；把收尾移出被取消的範圍才是根本解。
+- 替代方案：重跑前忽略「看起來太久」的 streaming 回覆（猜時間，長回答會誤判，不採用）；改用 sse-starlette（換套件、牽動前端事件格式，不採用）。
+- PO 狀態：✅ 問題由 PO 回報（2026-12-05）；待 PO 測試
+
+### D-053　網頁搜尋前先讓模型整理搜尋關鍵字
+- 日期：2026-12-05
+- 角色：【BE 小核】、【FE 小管】、【QA 小測】
+- 關聯：D-050（修改第 3 點「關鍵字＝訊息文字」）、D-047（另外呼叫模型的做法）、D-052；CLAUDE.md #1、#5、#8、#12、#14、#16、#22、#25
+- 決定（PO 2026-12-05 要求「網頁尋找的能力，先用模型跑過，把需要的加上後，再傳給 Tavily」；AI 未執行測試，待 PO 執行）：
+  1. **流程**：開啟搜尋送出時，先用**這次回答的同一個模型**（同一把金鑰或自架網址）把問題整理成一行搜尋關鍵字，再拿這行關鍵字去 Tavily 搜尋；搜尋結果照 D-050 接在**使用者原本的問題**前面給模型回答（整理後的關鍵字只用來搜尋）。順序：額度預檢 → 解密 → 整理關鍵字 → 搜尋 → 建訊息 → 回答。重跑、重新生成、編輯後重送也會再整理一次。
+  2. **整理時給模型什麼**：只有一則 user 訊息（`services/web_search.py` `build_query_rewrite_messages`）：規則（只輸出一行、用上一輪的實際名稱取代「它、這個」、把「今天、最近」換成具體日期並附上今天日期、保留專有名詞與數字、去掉「用表格整理」等跟搜尋無關的要求、同語言）＋上一輪問答（問題前 800 字、回答前 1,500 字）放在 `<conversation_excerpt>`＋這次的問題放在 `<current_question>`；兩個標籤裡的同名標籤會被中和，並寫明標籤內是資料不是指令（#25）。不開思考（不加 `<|think|>`）。
+  3. **解析**（`parse_rewritten_query`）：去掉開頭的思考區塊（`<think>`、Gemma 的 `<|channel>thought`）、程式碼框、「搜尋關鍵字：」之類的開頭與引號，取第一行，依 `WEB_SEARCH_QUERY_MAX_CHARS`（400 字）截斷。
+  4. **看不出關鍵字**：模型有回但內容是空的，就改用原本的文字搜尋，記 `query_source=original`，不算錯誤。
+  5. **模型回錯誤**：整輪停止、錯誤完整顯示（#16），`code=WEB_SEARCH_QUERY_FAILED`、`details.phase=search_query`、`details.upstream_code` 是原本的分類（例如 `RATE_LIMITED`），保留上游訊息（遮罩金鑰）與重試秒數；這時還沒搜尋、沒建訊息，不會用掉 Tavily 額度；前端把文字放回輸入框。前端中止時取消呼叫、記 aborted、回 499（#5）。
+  6. **用量**：整理關鍵字是一次獨立的模型呼叫，`usage_logs` 多一筆（model 是回答用的模型，成功／失敗／中止都記，#12）；用 Gemini 會多佔一次每分鐘／每日請求額度，本機 Gemma 不花錢。付費金鑰的額度預檢會把這次的預估輸入一起算進去，但不影響長上下文階梯價的判斷。
+  7. **開關**：搜尋列多一個「先讓模型整理搜尋關鍵字」勾選框，預設勾選，記在這台瀏覽器（`localStorage ai_platform_web_search_rewrite`）；`/chat` 的 `web_search.rewrite_query`（預設 `true`）。重新生成沿用原本那次的選擇。`.env` 的 `WEB_SEARCH_REWRITE_QUERY=false` 可整個關掉。
+  8. **記錄與顯示**：問題與回答的 `metadata.web_search` 多 `original_query`（原文字）與 `query_source`（`model`／`original`／`off`），`query` 是實際送到 Tavily 的關鍵字；SSE `meta` 事件也一樣。回答下方的來源清單多一行「搜尋關鍵字（模型整理）：…」。搜尋內容照舊不存（#22）。搜尋中提示改為「正在整理搜尋關鍵字並搜尋網頁…」。
+  9. **Mock（#14）**：FakeProvider 看到 `<search_query_request>` 時回「搜尋關鍵字：「問題 最新資訊」」；問題含 `[EMPTY_QUERY]` 時回空白。
+- 測試：後端 `tests/test_web_search.py` 新增 T-F-10 ~ T-F-14（含 T-F-11b），並調整 T-F-03／06／08（多一次整理關鍵字的呼叫與用量）；前端 `ChatWebSearch.spec.ts` 新增 2 個測試並調整第 1 個。
+- 實機確認（PO 選做）：見 `docs/guides/manual-verification.md` V-F1 第 6 步。
+- 理由：照 PO 需求。直接拿使用者原文搜尋時，「它幾點開始？」這類接續問題或「今天」會搜不到想要的結果；用同一個模型整理不用另外設定金鑰。
+- 替代方案：固定用本機 Gemma 整理（要另外設定、沒開 LM Studio 時不能用，不採用）；整理失敗時改用原文字繼續搜尋（同一把金鑰通常回答也會失敗，白白用掉 Tavily 額度，不採用）；整理結果先給使用者確認再搜尋（多一步操作，之後若需要可加）。
+- PO 狀態：✅ 需求由 PO 提出（2026-12-05）；待 PO 測試
+
+### D-052　顯示模型思考過程（Gemma 4 思考模式）
+- 日期：2026-12-05
+- 角色：【PM 小專】、【BE 小核】、【FE 小管】、【QA 小測】
+- 關聯：CLAUDE.md #5、#8、#12、#13、#14；D-046（LM Studio gemma-4-E2B-it）、D-048
+- 查證（2026-12-05）：Google 官方文件（ai.google.dev/gemma/docs/capabilities/thinking）列出 Gemma 4 全系列（含 E2B）都支援思考；開啟方式是在 system 開頭放 `<|think|>`（或 chat template 參數 `enable_thinking=True`）；模型先輸出 `<|channel>thought…<channel|>` 再輸出答案；多輪對話要把上一輪的思考拿掉再送回。LM Studio 在 Reasoning Parsing 設好開始／結束字串（或 lmstudio-community 版本內建）時，OpenAI 相容 API 會把思考放在 `reasoning_content`，答案放在 `content`；LiteLLM 1.109.3 會照樣傳出 `delta.reasoning_content`（`delta.reasoning` 也會轉成這個欄位）。LM Studio 透過 API 能否開關思考有版本差異（bug tracker #1990、#2052），需 PO 實機確認。
+- 決定（PO 2026-12-05 要求「有思考就把過程顯示出來，開始寫答案後思考要消失或隱藏」）：
+  1. **開啟**：輸入列新增「思考：開／關」，只在選到 Gemma 4（模型名稱含 gemma-4／gemma4）時顯示，預設開，記在這台瀏覽器（`localStorage ai_platform_thinking`）。開啟時 `/chat` 與重跑／重新生成／編輯送 `thinking: true`；後端只對**自架端點上的 Gemma 4** 在請求本文多帶 `chat_template_kwargs: {"enable_thinking": true}`（經 LiteLLM `extra_body`），由伺服器的 chat template 放入 `<|think|>`；不改訊息內容、不寫進資料庫；雲端模型與其他模型忽略。**2026-12-05 修正**：原本是在 system 開頭放文字 `<|think|>`，PO 實測沒有出現思考；PO 直接對 LM Studio 測 `chat_template_kwargs.enable_thinking=true`，回應的 `reasoning_content` 有完整思考、`content` 是乾淨答案，因此改用這個方式。關閉時不加，但模型自己（例如 LM Studio 設定）回傳思考時照樣顯示。
+  2. **拆分**（`services/reasoning.py`）：思考內容來源有兩種，都轉成 SSE `reasoning` 事件 `{text}`：(a) `delta.reasoning_content`；(b) 正文開頭的 `<think>…</think>` 或 `<|channel>thought…<channel|>`（LM Studio 沒拆分時），標籤被切在不同 chunk 也能拆；正文已開始後出現的標籤照原樣當正文。正文照舊走 `delta` 事件。
+  3. **畫面**：串流中只有思考時，回覆氣泡顯示「思考中…」並展開思考文字（純文字、不轉 Markdown、自動捲到底）；**正式回答一開始就自動收起**，只留一行「思考過程」，點一下可展開。完成後的回答一樣預設收起，標示「思考過程（約 N 秒）」。
+  4. **存什麼**：思考內容存在回答的 `metadata.reasoning = {text, chars, truncated, duration_ms}`（上限 20,000 字，超過只存前段並標示），**不進 `content_blocks`、不送回模型**（照 Google 建議）。中止或失敗時已收到的思考照樣保存。沒有思考內容時不寫這個欄位。
+  5. **用量**：上游沒回傳用量時，輸出 Token 估算包含思考文字（思考也是模型產生的 Token，#8 仍標預估）。
+  6. **Mock（#14）**：FakeProvider 新增情境 `thinking`（`reasoning_content` 欄位）、`thinking_tags`（`<think>` 標籤）、`thinking_gemma`（Gemma 原生標籤）。
+- 測試：後端 `tests/test_reasoning.py`（T-52-01 ~ T-52-06）；前端 `src/views/__tests__/ChatThinking.spec.ts`（T-52-F）。
+- 實機確認（PO 選做）：LM Studio 載入 gemma-4-E2B-it，自架 API 選該模型、「思考：開」，問一個需要推理的問題，應先看到「思考中…」與思考文字，開始回答後自動收起。若思考文字混在答案裡或完全沒有思考：到 LM Studio 該模型設定的 Reasoning Parsing 開啟並填開始 `<|channel>thought`、結束 `<channel|>`（或確認 Think 開關）。
+- 理由：照 PO 需求；只用既有 `metadata` 欄位，不改資料表；思考不送回模型符合 Gemma 官方建議。
+- 替代方案：在 system 開頭放文字 `<|think|>`（PO 的 LM Studio 實測無效，已改掉）；不存思考內容（重新整理後就看不到，不採用）。
+- PO 狀態：✅ 需求由 PO 提出（2026-12-05）；待 PO 測試與實機確認
+
+### D-051　快捷欄固定放在回答下方＋每則回答顯示生成耗時
+- 日期：2026-12-05
+- 角色：【FE 小管】、【BE 小核】、【QA 小測】
+- 關聯：D-047、D-048、PO 2026-12-05 需求「快捷欄位置，可以選擇放在回答的後面，也需要把生成時間經過多久，放上去」
+- 決定（AI 未執行測試，待 PO 執行）：
+  1. **快捷欄位置**：快捷欄（「換模型再跑」＋模型建議的下一步）抽成 `components/QuickActionBar.vue`，固定放在最新回答的下方（原本在輸入框上方）。PO 2026-12-05 決定不提供切換按鈕（一開始做了「回答下方／輸入框上方」切換，PO 看過後要求自動放回答下方、拿掉按鈕）。換模型的選單跟著快捷欄一起移動。建議的產生、快取、開關、中止規則不變（D-047）。
+  2. **重新生成也放進快捷欄**（PO 2026-12-05「重新生成 也幫我放在回答下方」）：最新一輪「後續用的那份」回答的「重新生成」（D-048）從回答卡片移到快捷欄最前面，用那份回答自己的模型。同一題有多份回答並排時，其他份仍在自己的卡片上保留「重新生成」，才能選要重新生成哪一份。PDF 回答與生圖訊息照舊不提供。
+  3. **生成耗時**：`/chat`（含重新生成、換模型再跑、編輯後重送）與 `/pdf-run` 在 assistant 訊息的 `usage` 多存 `duration_ms`（從呼叫模型開始到回答結束；中止或失敗時記到停止為止），`/chat` 的 SSE `usage` 事件也附上。不新增欄位（`usage` 本來就是 JSON）。網頁搜尋的時間不算在內。
+  4. **顯示**：回答下方的 Token 標籤旁顯示「生成 12.3 秒」，超過一分鐘顯示「1 分 05 秒」。這次修改之前的舊訊息沒有記錄，不顯示。
+  5. **拿掉「建議：開／關」按鈕**（PO 2026-12-05「可以幫我把它刪除嗎?」）：輸入列不再有這顆開關，模型建議的下一步一律產生（取代 D-047 第 6 點的開關）；以前存在這台瀏覽器的關閉設定（`ai_platform_quick_replies`）不再讀取。雲端模型每次回答後仍會多呼叫一次模型產生建議。
+- 測試：後端 `tests/test_generation_timing.py`（T-T-01、T-T-02）；前端 `src/views/__tests__/ChatQuickBarTiming.spec.ts`（T-T-03）。
+- 理由：照 PO 需求。
+- 替代方案：生成中即時跳秒（之後若需要可在串流氣泡加上）；本次只顯示完成後的耗時。
+- PO 狀態：待 PO 執行測試確認
+
 ### D-050　網頁搜尋：Tavily，每則訊息手動開啟（第三階段模組 F，P3-31 ~ P3-35）
 - 日期：2026-12-02
 - 角色：【PM 小專】、【BE 小核】、【FE 小管】、【QA 小測】

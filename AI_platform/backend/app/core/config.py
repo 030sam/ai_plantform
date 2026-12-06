@@ -38,6 +38,23 @@ class Settings(BaseSettings):
             return [x.strip() for x in val.split(",") if x.strip()]
         return self.CORS_ORIGINS
 
+    # D-055（掃描 L1）：允許的 Host 標頭（逗號分隔或 JSON 陣列）。擋掉 DNS rebinding：
+    # 惡意網站把自己的網域解析到 127.0.0.1 時，瀏覽器送來的 Host 會是那個網域，後端直接回 400。
+    TRUSTED_HOSTS: Union[str, List[str]] = ["127.0.0.1", "localhost"]
+
+    @property
+    def trusted_hosts_list(self) -> List[str]:
+        if isinstance(self.TRUSTED_HOSTS, str):
+            val = self.TRUSTED_HOSTS.strip()
+            if val.startswith("[") and val.endswith("]"):
+                import json
+                try:
+                    return json.loads(val)
+                except Exception:
+                    pass
+            return [x.strip() for x in val.split(",") if x.strip()]
+        return list(self.TRUSTED_HOSTS)
+
     # 資料庫連線
     DATABASE_URL: str = "mysql+aiomysql://ai_platform:your_db_password@127.0.0.1:3306/ai_platform?charset=utf8mb4"
     TEST_DATABASE_URL: str = "mysql+aiomysql://ai_platform:your_db_password@127.0.0.1:3306/ai_platform_test?charset=utf8mb4"
@@ -102,6 +119,8 @@ class Settings(BaseSettings):
     WEB_SEARCH_QUERY_MAX_CHARS: int = 400
     WEB_SEARCH_TIMEOUT_SECONDS: int = 20
     WEB_SEARCH_DEPTH: str = "basic"
+    # D-053：送 Tavily 前先讓回答用的模型整理一行搜尋關鍵字（多一次模型呼叫）；設 false 則整個功能關閉、一律用原文字
+    WEB_SEARCH_REWRITE_QUERY: bool = True
     # 只用於介面顯示「免費方案每月 N 次」，實際額度以 Tavily 網站為準（2026-12-02 官網：每月 1,000 credits）
     WEB_SEARCH_FREE_MONTHLY_CREDITS: int = 1000
 

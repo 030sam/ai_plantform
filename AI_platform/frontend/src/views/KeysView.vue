@@ -422,14 +422,16 @@ onMounted(() => {
     <!-- 新增 Modal -->
     <div v-if="showAddModal" class="modal-backdrop">
       <div class="modal">
-        <h3>新增 API 金鑰</h3>
-        <p class="modal-sub">金鑰在後端即刻以 Fernet 加密，密文儲存於 MySQL。</p>
+        <h3>{{ newProvider === 'tavily' ? '新增 Tavily 搜尋金鑰' : '新增 API 金鑰' }}</h3>
+        <p class="modal-sub">
+          金鑰在後端即刻以 Fernet 加密，密文儲存於 MySQL。<template v-if="newProvider === 'tavily'">這把金鑰只用來搜尋網頁，不選模型；回答用的模型照樣在對話右下角選。</template>
+        </p>
 
         <div v-if="formError" class="form-error">{{ formError }}</div>
 
         <div class="form-group">
-          <label>金鑰別名 (例如: Gemini 個人)：</label>
-          <input v-model="newAlias" type="text" placeholder="別名" />
+          <label>{{ newProvider === 'tavily' ? '金鑰別名（例如：Tavily 免費）：' : '金鑰別名 (例如: Gemini 個人)：' }}</label>
+          <input v-model="newAlias" type="text" :placeholder="newProvider === 'tavily' ? 'Tavily 免費' : '別名'" />
         </div>
 
         <div class="form-group">

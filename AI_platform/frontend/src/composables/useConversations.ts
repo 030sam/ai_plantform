@@ -1,9 +1,11 @@
-import { ref, computed, type Ref } from 'vue';
+import { ref, computed, watch, type Ref } from 'vue';
 import type { ChatMessage } from '../components/MessageHistory.vue';
 import type { SidebarConversationItem } from '../components/ConversationSidebar.vue';
 import type { ConvStreamSession } from './useStreamSessions';
+import { RESTORE_CONV_KEY, restoredValue, writeRestoreValue } from '../utils/pageRestore';
 
-type ConversationItem = SidebarConversationItem;
+/** D-055：對話另外帶著它使用的對話模式（null：不使用模式） */
+type ConversationItem = SidebarConversationItem & { mode_id?: number | null };
 
 /**
  * 對話清單與每個對話的訊息（P-12 第 3 次，自 ChatView.vue 抽出；行為不變）。
@@ -22,6 +24,8 @@ export interface ConversationsDeps {
   onConversationDeleted: (convId: number) => void;
   /** 訊息重新載入完成且為目前對話時呼叫（捲到最底） */
   onActiveMessagesLoaded: () => void;
+  /** D-055：新增對話時要套用的對話模式（沒有就不帶） */
+  getNewConversationModeId?: () => number | null;
 }
 
 export function useConversations(deps: ConversationsDeps) {
@@ -30,6 +34,13 @@ export function useConversations(deps: ConversationsDeps) {
   const activeConvTitle = ref('新對話');
   const messagesByConv = ref<Record<number, ChatMessage[]>>({});
   const fetchSeqByConv: Record<number, number> = {};
+
+  // 重新整理還原（PO 2026-12-05）：重新整理時回到上次開著的對話（只在這次頁面載入後第一次載入清單時用一次）
+  let pendingRestoreId: number | null = (() => {
+    const n = Number(restoredValue(RESTORE_CONV_KEY));
+    return Number.isInteger(n) && n > 0 ? n : null;
+  })();
+  watch(activeConvId, (id) => writeRestoreValue(RESTORE_CONV_KEY, id !== null ? String(id) : null));
 
   const messages = computed(() =>
     activeConvId.value !== null ? (messagesByConv.value[activeConvId.value] ?? []) : []
@@ -49,7 +60,12 @@ export function useConversations(deps: ConversationsDeps) {
       if (res.ok) {
         conversations.value = await res.json();
         if (conversations.value.length > 0 && !activeConvId.value) {
-          selectConversation(conversations.value[0].id);
+          const restoreId = pendingRestoreId;
+          pendingRestoreId = null;
+          const target = restoreId !== null && conversations.value.some(c => c.id === restoreId)
+            ? restoreId
+            : conversations.value[0].id;
+          selectConversation(target);
         }
       }
     } catch (err) {
@@ -96,10 +112,11 @@ export function useConversations(deps: ConversationsDeps) {
 
   async function createNewConversation() {
     try {
+      const modeId = deps.getNewConversationModeId?.() ?? null;
       const res = await fetch('/api/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: '新對話' }),
+        body: JSON.stringify({ title: '新對話', ...(modeId !== null ? { mode_id: modeId } : {}) }),
       });
       if (res.ok) {
         const newConv: ConversationItem = await res.json();
@@ -143,6 +160,38 @@ export function useConversations(deps: ConversationsDeps) {
       }
     } catch (err) {
       console.error('修改對話標籤失敗:', err);
+    }
+  }
+
+  /**
+   * D-055（掃描 H2）：設定對話使用的模式（null：不使用模式）。之後送出時後端會帶入該模式的 System Prompt。
+   * 成功回傳空字串；失敗回傳要顯示的錯誤訊息。
+   */
+  async function setConversationMode(id: number, modeId: number | null): Promise<string> {
+    try {
+      const res = await fetch(`/api/conversations/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode_id: modeId }),
+      });
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const body = await res.json();
+          detail = typeof body?.detail === 'string' ? body.detail : '';
+        } catch {
+          // ignore
+        }
+        return `切換對話模式失敗${detail ? `：${detail}` : `（HTTP ${res.status}）`}`;
+      }
+      const updated: ConversationItem = await res.json();
+      conversations.value = conversations.value.map((c) =>
+        c.id === id ? { ...c, mode_id: updated.mode_id ?? null } : c
+      );
+      return '';
+    } catch (err) {
+      console.error('切換對話模式失敗:', err);
+      return '切換對話模式失敗：連不到後端';
     }
   }
 
@@ -212,6 +261,7 @@ export function useConversations(deps: ConversationsDeps) {
     createNewConversation,
     renameConversation,
     togglePinConversation,
+    setConversationMode,
     deleteConversation,
     selectConversation,
   };

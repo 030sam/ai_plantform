@@ -142,7 +142,6 @@ describe('ChatView.vue 換模型再跑／重新生成／編輯（D-048）', () =
   }
 
   it('快捷欄的「換模型再跑」用同一個模型再跑一次，結果並排並標示第 2 次', async () => {
-    store.ai_platform_quick_replies = '0'; // 建議關閉時也要有這顆按鈕
     const wrapper = await mountReady();
     const open = wrapper.find('[data-testid="rerun-open-btn"]');
     expect(open.exists()).toBe(true);
