@@ -131,6 +131,11 @@
 ## V-E1　第三階段模組 E 生圖實測（選做，需要自己安裝本機生圖程式）
 
 - **前置**：在本機啟動一個 OpenAI 相容的生圖伺服器（例如 stable-diffusion.cpp 的 `sd-server`、LocalAI），確認它提供 `/v1/images/generations` 並支援 `response_format=b64_json`；重新執行 `start.bat`。
+- **PO 實測紀錄（2026-12-06，RTX 4050 Laptop 6 GB）**：
+  - 用 stable-diffusion.cpp 的 Windows CUDA 12 版，解壓到專案根目錄 `sd-master-<commit>-bin-win-cuda12-x64\`（`.gitignore` 已排除 `/sd-master-*/`），模型 `v1-5-pruned-emaonly.safetensors` 放在其中的 `models\checkpoints\`。
+  - 啟動：`start-server.bat --listen-port 7860 -m models\checkpoints\v1-5-pruned-emaonly.safetensors`。要用 7860，因為 sd-server 預設的 1234 和 LM Studio 衝突；只給 `--model-dir` 不會載入模型（生圖回 503 `model_not_loaded`），要加 `-m`。
+  - 平台生圖網址填 `http://127.0.0.1:7860/v1`，模型名稱隨便填（sd-server 不看）。SD 1.5 只看得懂英文提示詞。
+  - 版本：commit `825c96f` 不論 GPU 或 CPU 都只生出看不出內容的紋理（設定、模型、提示詞都正確，判斷是該版程式問題）；改用 commit `e637c7b` 後正常。
 - **做法**：
   1. 在對話室按輸入列的「生圖」，填生圖網址（例如 `http://127.0.0.1:7860/v1`）、模型名稱與尺寸。
   2. 輸入「夕陽下的海邊小鎮，水彩風格」按發送：應出現「正在生成圖片…」，完成後對話中出現圖片，點開可看原圖。

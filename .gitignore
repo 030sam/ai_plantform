@@ -52,3 +52,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# 本機生圖程式 stable-diffusion.cpp（sd-server 執行檔與模型，很大，不進版本控制）
+/sd-master-*/
