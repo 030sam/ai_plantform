@@ -126,6 +126,8 @@ def build_live_call_kwargs(
     decrypted_api_key: str,
     base_url: Optional[str] = None,
     extra_body: Optional[Dict[str, Any]] = None,
+    reasoning_effort: Optional[str] = None,
+    thinking_config: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     組出 Live 模式呼叫 litellm.acompletion 的參數（P-13 抽出，方便在 Mock 測試中直接驗證，不需切到 live）。
@@ -153,6 +155,12 @@ def build_live_call_kwargs(
     if extra_body:
         # D-052：例如 Gemma 4 思考 {"chat_template_kwargs": {"enable_thinking": True}}，原樣放進請求本文
         call_kwargs["extra_body"] = extra_body
+    if reasoning_effort:
+        # D-059：雲端模型思考，LiteLLM 會轉成 Gemini thinkingConfig／Claude thinking／OpenAI reasoning_effort
+        call_kwargs["reasoning_effort"] = reasoning_effort
+    if thinking_config:
+        # D-059：經 Gemini API 的雲端 Gemma 4 用 thinkingLevel（LiteLLM 會原樣放進 generationConfig.thinkingConfig）
+        call_kwargs["thinkingConfig"] = thinking_config
     return call_kwargs
 
 
@@ -334,6 +342,8 @@ class LLMService:
         base_url: Optional[str] = None,
         scenario: str = "normal",
         extra_body: Optional[Dict[str, Any]] = None,
+        reasoning_effort: Optional[str] = None,
+        thinking_config: Optional[Dict[str, Any]] = None,
         **kwargs
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """
@@ -373,7 +383,14 @@ class LLMService:
 
             # 確保環境變數不殘留金鑰（api_key 只以參數傳入）
             call_kwargs = build_live_call_kwargs(
-                info, target_model, messages, decrypted_api_key, base_url=base_url, extra_body=extra_body
+                info,
+                target_model,
+                messages,
+                decrypted_api_key,
+                base_url=base_url,
+                extra_body=extra_body,
+                reasoning_effort=reasoning_effort,
+                thinking_config=thinking_config,
             )
 
             response = await litellm.acompletion(**call_kwargs)

@@ -4,9 +4,10 @@ import ChatView from '../ChatView.vue';
 import StreamingMessage from '../../components/StreamingMessage.vue';
 
 /**
- * T-52-F（D-052）：顯示模型思考過程
- * - 選到 Gemma 4 才出現「思考」開關（預設開，記在這台瀏覽器）；開啟時送出帶 thinking: true，關閉時不帶
- * - 非 Gemma 4 模型不出現開關、不帶 thinking
+ * T-52-F（D-052）／T-59-F（D-059）：顯示模型思考過程、所有模型的思考開關
+ * - 換模型時向後端查能不能思考（GET /api/thinking-models/check），能才出現「思考」開關（預設開，記在這台瀏覽器）；
+ *   開啟時送出帶 thinking: true，關閉時不帶
+ * - 查不到能力（不支援）的模型不出現開關；固定會思考的模型顯示「思考：固定開」且不能按
  * - 串流中：只有思考內容時展開顯示「思考中…」；正式回答開始後自動收起，點一下可再展開
  * - 完成後：歷史訊息的思考過程預設收起，點開才看到內容
  */
@@ -54,10 +55,19 @@ describe('StreamingMessage.vue 思考過程（D-052）', () => {
   });
 });
 
-describe('ChatView.vue 思考開關（D-052）', () => {
+describe('ChatView.vue 思考開關（D-052／D-059）', () => {
   let store: Record<string, string> = {};
   let messages: Msg[] = [];
   let chatBodies: any[] = [];
+  let checkCalls: URLSearchParams[] = [];
+
+  /** 模擬後端判斷結果（後端只讀已知能力資訊，不發訊息測試） */
+  const SUPPORT: Record<string, { supports_thinking: boolean; can_disable: boolean; source: string; custom_endpoint: boolean }> = {
+    'google/gemma-4-e2b': { supports_thinking: true, can_disable: true, source: 'name_rule', custom_endpoint: true },
+    'gemini-2.5-flash': { supports_thinking: true, can_disable: true, source: 'litellm', custom_endpoint: false },
+    'claude-sonnet-5-5': { supports_thinking: true, can_disable: false, source: 'litellm', custom_endpoint: false },
+    'gemini-2.0-flash': { supports_thinking: false, can_disable: true, source: 'litellm', custom_endpoint: false },
+  };
 
   const json = (data: unknown, status = 200) =>
     new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
@@ -105,10 +115,18 @@ describe('ChatView.vue 思考開關（D-052）', () => {
     };
   }
 
+  async function send(wrapper: any, text = '請問答案') {
+    await wrapper.find('textarea').setValue(text);
+    await wrapper.find('.send-btn').trigger('click');
+    await flushPromises();
+    await flushPromises();
+  }
+
   beforeEach(() => {
     vi.restoreAllMocks();
     messages = [];
     chatBodies = [];
+    checkCalls = [];
     setupStore('google/gemma-4-e2b', 'http://127.0.0.1:1234/v1');
     Object.defineProperty(window, 'localStorage', {
       value: {
@@ -133,6 +151,13 @@ describe('ChatView.vue 思考開關（D-052）', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = (init?.method || 'GET').toUpperCase();
+      if (url.startsWith('/api/thinking-models/check?')) {
+        const params = new URLSearchParams(url.split('?')[1]);
+        checkCalls.push(params);
+        const model = params.get('model') || '';
+        const info = SUPPORT[model] ?? { supports_thinking: false, can_disable: true, source: 'unknown', custom_endpoint: false };
+        return json({ model, ...info });
+      }
       if (url === '/api/conversations' && method === 'GET') {
         return json([{ id: 1, title: '思考', is_pinned: false, updated_at: '2026-12-05T09:00:00Z' }]);
       }
@@ -154,19 +179,21 @@ describe('ChatView.vue 思考開關（D-052）', () => {
     vi.restoreAllMocks();
   });
 
-  it('Gemma 4：預設開啟思考，送出帶 thinking；完成後思考過程收起、點開可看', async () => {
+  it('自架 Gemma 4：查詢能力後顯示開關，預設開啟、送出帶 thinking；完成後思考過程收起、點開可看', async () => {
     const wrapper = mount(ChatView);
     await flushPromises();
+
+    // 查詢帶目前模型與自架網址（雲端金鑰不送到自架網址）
+    const last = checkCalls[checkCalls.length - 1];
+    expect(last.get('model')).toBe('google/gemma-4-e2b');
+    expect(last.get('base_url')).toBe('http://127.0.0.1:1234/v1');
+    expect(last.get('api_key_id')).toBeNull();
 
     const toggle = wrapper.find('[data-testid="thinking-toggle"]');
     expect(toggle.exists()).toBe(true);
     expect(toggle.text()).toContain('思考：開');
 
-    await wrapper.find('textarea').setValue('請問答案');
-    await wrapper.find('.send-btn').trigger('click');
-    await flushPromises();
-    await flushPromises();
-
+    await send(wrapper);
     expect(chatBodies).toHaveLength(1);
     expect(chatBodies[0].thinking).toBe(true);
     expect(chatBodies[0].model).toBe('google/gemma-4-e2b');
@@ -188,26 +215,59 @@ describe('ChatView.vue 思考開關（D-052）', () => {
     expect(wrapper.find('[data-testid="thinking-toggle"]').text()).toContain('思考：關');
     expect(store.ai_platform_thinking).toBe('0');
 
-    await wrapper.find('textarea').setValue('請問答案');
-    await wrapper.find('.send-btn').trigger('click');
-    await flushPromises();
-    await flushPromises();
+    await send(wrapper);
     expect(chatBodies).toHaveLength(1);
     expect(chatBodies[0].thinking).toBeUndefined();
     expect(wrapper.find('[data-testid="reasoning-panel"]').exists()).toBe(false);
   });
 
-  it('不是 Gemma 4 的模型不顯示開關、不帶 thinking', async () => {
-    setupStore('gemini-3.5-flash-lite');
+  it('雲端模型（Gemini 2.5 Flash）也能用：顯示開關，查詢帶金鑰 id', async () => {
+    setupStore('gemini-2.5-flash');
+    const wrapper = mount(ChatView);
+    await flushPromises();
+    const last = checkCalls[checkCalls.length - 1];
+    expect(last.get('model')).toBe('gemini-2.5-flash');
+    expect(last.get('api_key_id')).toBe('7');
+    expect(last.get('base_url')).toBeNull();
+
+    const toggle = wrapper.find('[data-testid="thinking-toggle"]');
+    expect(toggle.exists()).toBe(true);
+    expect(toggle.text()).toContain('思考：開');
+    await send(wrapper);
+    expect(chatBodies[0].thinking).toBe(true);
+  });
+
+  it('不能思考的模型不顯示開關', async () => {
+    setupStore('gemini-2.0-flash');
+    const wrapper = mount(ChatView);
+    await flushPromises();
+    expect(checkCalls.some((p) => p.get('model') === 'gemini-2.0-flash')).toBe(true);
+    expect(wrapper.find('[data-testid="thinking-toggle"]').exists()).toBe(false);
+  });
+
+  it('查詢失敗時當作不支援，不顯示開關也不跳錯誤', async () => {
+    setupStore('gemini-2.5-flash');
+    const original = (globalThis.fetch as any).getMockImplementation();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith('/api/thinking-models/check?')) return json({ detail: 'boom' }, 500);
+      return original(input, init);
+    });
     const wrapper = mount(ChatView);
     await flushPromises();
     expect(wrapper.find('[data-testid="thinking-toggle"]').exists()).toBe(false);
+  });
 
-    await wrapper.find('textarea').setValue('你好');
-    await wrapper.find('.send-btn').trigger('click');
+  it('固定會思考的模型：顯示「思考：固定開」，按了也不會改設定', async () => {
+    setupStore('claude-sonnet-5-5');
+    store.ai_platform_thinking = '0';
+    const wrapper = mount(ChatView);
     await flushPromises();
-    await flushPromises();
-    expect(chatBodies).toHaveLength(1);
-    expect(chatBodies[0].thinking).toBeUndefined();
+    const toggle = wrapper.find('[data-testid="thinking-toggle"]');
+    expect(toggle.exists()).toBe(true);
+    expect(toggle.text()).toContain('思考：固定開');
+    expect(toggle.attributes('disabled')).toBeDefined();
+    expect(toggle.attributes('aria-pressed')).toBe('true');
+    await toggle.trigger('click');
+    expect(store.ai_platform_thinking).toBe('0');
   });
 });

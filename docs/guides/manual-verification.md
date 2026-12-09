@@ -163,6 +163,21 @@
 
 ---
 
+## V-59　所有模型的「思考」開關實測（選做，D-059）
+
+- **前置**：後端以 Live 模式啟動；有 Gemini 金鑰；LM Studio 開著（埠 1235）。
+- **做法**：
+  1. 選 LM Studio 的 `google/gemma-4-e2b`：應出現「思考：開」，送出後有思考區（與 D-052 相同）。
+  2. 選 Gemini `gemini-2.5-flash`（或 `gemini-3.5-flash-lite`）：應出現「思考：開」；問一題需要推理的問題，回答前應出現思考區（Gemini 回傳的是思考摘要）。改成「思考：關」再問：不應出現思考區。
+  3. 選 `gemini-2.0-flash`：不應出現思考開關。
+  4. （有 Claude 金鑰才做）選 `claude-sonnet-5-5`：應顯示「思考：固定開」且按不動；回答前應有思考區。
+  5. （可選）在 LM Studio 載入一個會思考的模型（例如 Qwen3）：應出現開關；「關」時回答不應有思考區。
+  6. 瀏覽器開發者工具 Network 看 `/api/thinking-models/check`：回應的 `source` 欄位寫了判斷依據（litellm、lmstudio、name_rule 等）。
+- **花費**：Gemini／Claude 的思考 Token 照輸出價計費（開啟時回答會變慢、Token 變多）；LM Studio 不花錢。
+- **回報**：每個模型有沒有出現開關、`source` 是什麼、思考區有沒有出現；如果某個模型開了思考卻報錯，請附錯誤訊息。
+
+---
+
 ## 回報格式
 
 ```

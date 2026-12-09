@@ -19,6 +19,7 @@ from app.api.attachments import router as attachments_router
 from app.api.pdf_run import router as pdf_run_router
 from app.api.ocr import router as ocr_router
 from app.api.vision_models import router as vision_models_router
+from app.api.thinking_models import router as thinking_models_router
 from app.api.quick_replies import router as quick_replies_router
 from app.api.message_actions import router as message_actions_router
 from app.api.image_generation import router as image_generation_router
@@ -98,6 +99,7 @@ app.include_router(attachments_router)
 app.include_router(pdf_run_router)
 app.include_router(ocr_router)
 app.include_router(vision_models_router)
+app.include_router(thinking_models_router)
 app.include_router(quick_replies_router)
 app.include_router(message_actions_router)
 app.include_router(image_generation_router)

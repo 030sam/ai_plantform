@@ -11,6 +11,8 @@ D-052：模型思考過程（reasoning）的開啟與拆分。
    - 夾在正文裡的標籤：`<think>…</think>`，或 Gemma 4 原生的 `<|channel>thought…<channel|>`（LM Studio 沒設定拆分時）。
      由 `ReasoningTagSplitter` 邊串流邊拆，標籤被切在兩個 chunk 之間也能正確處理。
    思考內容不送回模型（Google 建議多輪對話要移除上一輪的思考），只存在回答的 `metadata.reasoning`，供畫面點開查看。
+3. D-059：開關擴大到所有模型。「能不能思考、要送什麼參數」改由 services/thinking_support.py 判斷，
+   這裡的 Gemma 4 名稱規則只當自架端點查不到能力資訊時的備援。
 """
 
 import re

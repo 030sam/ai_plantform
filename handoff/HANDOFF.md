@@ -1,5 +1,7 @@
 # HANDOFF — 專案交接文件
 
+> **🟡 2026-12-09 更新註記（D-059，待 PO 測試）**：「思考：開／關」擴大到所有模型。能不能思考由 `services/thinking_support.py` 用已知能力資訊判斷（不發訊息測試）：雲端看 LiteLLM 內附資料與 `model_registry.json` 的選填 `supports_thinking`；自架讀 LM Studio `/api/v1/models`、Ollama `/api/show`、llama.cpp `/props`，查不到時 Gemma 4 名稱規則備援。新 API `GET /api/thinking-models/check`；新設定 `THINKING_REASONING_EFFORT`（預設 medium）、`THINKING_PROBE_TIMEOUT_SECONDS`、`THINKING_PROBE_CACHE_SECONDS`。細節見 `docs/DECISIONS.md` D-059。
+>
 > **✅ 2026-12-05 更新註記（第三階段第二批與對話體驗）**：第二批 D 圖片輸入（D-046）、G 情境式快捷欄（D-047）已提交 `5a54d39`；換模型重跑／重新生成／編輯訊息（D-048）已提交 `c669e00`；E 圖片生成＋圖片庫（D-049，只接自架 OpenAI 相容生圖伺服器）與 F 網頁搜尋（D-050，Tavily，每則訊息手動開啟）已由 PO 提交 **`b36f665`**（master）。真實環境實測（V-D1、V-G1、V-E1、V-F1）由 PO 決定是否執行。各模組細節見 `docs/DECISIONS.md` 與 `docs/14-phase3-tasks.md` §5。
 >
 > **✅ 2026-11-29 更新註記（第三階段第一批）**：第三階段第一批模組 B 完整用量儀表板（D-040）、模組 A 長文件問答（D-041，本地 Embedding）、模組 C 掃描檔 OCR（D-042，Tesseract＋可選視覺模型）均已完成、PO 執行前後端全量測試通過，並由 PO 提交 **`bcedc4e`**（master）。P3-14 驗收報告 `docs/reports/acceptance-phase-3.md` 已由 PO 確認，**第三階段第一批驗收完成**。V-A1 實測後相似度門檻預設改為 0.82（D-044），已一併提交 `f639eb7`（master）。

@@ -18,6 +18,80 @@
 
 ## 紀錄
 
+### D-061　盤點所有功能在各模型能不能用：修正雲端 Gemma 4 模型代碼、自架模型可做視覺 OCR、Google 生圖查證
+- 日期：2026-12-09
+- 角色：【PM 小專】、【BE 小核】、【FE 小管】、【QA 小測】
+- 關聯：D-046（看圖）、D-047、D-048、D-049（生圖）、D-050／D-053（網頁搜尋）、D-042（OCR）、D-041（長文件問答）、D-033（Cloud Billing 已關）、D-055 第 12 點；CLAUDE.md #13、#14
+- 問題（PO 2026-12-09）：「確認一下，現在的所有功能是不是只有限制在 gemma 的，我現在想要把所有的功能都能夠確定在所有的模型中都能作用（也幫我確認一下生圖與網頁搜尋的功能）（也確認一下，是否有免費的生成圖片的功能在 Google API 模型中，如果有，也請幫我製作相關功能）」
+- 盤點結果（AI 逐一看程式，未執行測試、未呼叫真實 API）：
+  | 功能 | Gemini 雲端 | 雲端 Gemma 4 | Claude | 自架（LM Studio 等） | 說明 |
+  |---|---|---|---|---|---|
+  | 一般對話、對話模式（System Prompt） | 可 | 可（本次修正後） | 可 | 可 | LiteLLM 依模型轉換 system；模型路由不看 Gemma |
+  | 看圖（D-046） | 依註冊表 `supports_vision` | 可（本次改為 true） | 依註冊表 | 依「這個模型支援看圖」勾選 | 不能看圖的模型送出前就擋，畫面有說明 |
+  | 快捷欄建議（D-047）、換模型重跑／重新生成／編輯（D-048） | 可 | 可 | 可 | 可 | 只用一則 user 訊息、用同一個模型 |
+  | 網頁搜尋（D-050、D-053） | 可 | 可 | 可 | 可 | Tavily 與對話模型無關；整理關鍵字用同一個模型，只送一則 user 訊息 |
+  | 生圖（D-049） | — | — | — | — | 只用生圖面板填的自架生圖網址（sd-server 等），**跟對話模型無關**，選哪個對話模型都能生圖；雲端模型本身不能生圖 |
+  | PDF 快速功能、長文件問答（D-041） | 可 | 可 | 可 | 可 | Embedding 在本機（e5-small），回答用選的模型 |
+  | 掃描檔 OCR：Tesseract | 與模型無關 | | | | |
+  | 掃描檔 OCR：視覺模型（D-042） | 依註冊表 | 可（本次） | 依註冊表 | **原本不能用，本次修正** | |
+  | 顯示思考（D-052） | — | — | — | 只有自架 Gemma 4 | 另一個執行緒「讓所有模型都能用思考模式」處理，本次不動 |
+- 發現並修正（AI 未執行測試，待 PO 執行）：
+  1. **雲端 Gemma 4 模型代碼錯誤**：`model_registry.json` 的 `gemma-4-31b`／`gemma-4-26b` 送給 LiteLLM 的是 `gemini/gemma-4-31b`／`gemini/gemma-4-26b`，但 Gemini API 實際的模型代碼是 `gemma-4-31b-it`／`gemma-4-26b-a4b-it`（Google Gemma 文件 gemma.ai/deployment/gemini-api 2026-12 查證；LiteLLM 1.109.3 內附資料同名），原本會回「找不到模型」。改 `litellm_model` 為正確代碼；畫面上的模型名稱、單價、限流設定的鍵不變（仍是 `gemma-4-31b`），舊對話不受影響。同時依 Google 文件與 LiteLLM 改為可看圖（`supports_vision: true`）、上限 262,144／32,768；前端模型清單顯示「256,000 Tokens（可看圖）」。
+  2. **自架模型不能做視覺模型 OCR**：`/ocr/estimate`、`/ocr` 原本只查註冊表與 LiteLLM，自架端點（例如 LM Studio `google/gemma-4-e2b`）一律被判成不能看圖。改成和聊天附圖一樣：自架端點依「這個模型支援看圖」勾選（`storage/settings/vision_models.json`，D-046），沒勾選時錯誤訊息提示先在輸入框附圖並勾選；雲端模型照舊。
+  3. **生圖面板說明**：多一行「生圖只用上面填的生圖網址，跟右下角選的對話模型無關」，不能用的說明補上「Google 生圖 API 沒有免費額度」。
+- Google 生圖查證（2026-12-09）：Gemini API 官方價目表（aistudio.google.com/docs/pricing）所有生圖模型（Nano Banana 3、Nano Banana 2.1、Gemini 3.1 Flash Image、3.1 Flash Lite Image、3 Pro Image、2.5 Flash Image）免費層都標「Not available」，最便宜約每張 US$0.0336；Imagen 系列已於 2026-06-24 停用、改用 Gemini 生圖模型；Google 論壇（2026-08）也回覆 API 金鑰的免費層不能生圖（AI Studio 網頁可以試用，但那不是 API）。PO 已關閉 Cloud Billing（D-033），所以**不做 Google 生圖**，維持 D-049 只接自架生圖網址。
+- 其他觀察（未改，供 PO 決定）：模型清單裡的 Claude 3.x（3.7 Sonnet、3.5 Sonnet、3.5 Haiku、3 Opus）可能已被 Anthropic 停用，選了會失敗；要不要從清單移除或換成新版由 PO 決定。
+- 測試：後端 `tests/test_pdf_ocr.py` 新增 T-61-01（自架模型未勾選 422、勾選後可預估、不計費）；`test_model_registry.py` 改檢查新代碼與看圖；`test_image_input.py`、`test_message_actions.py`、`test_pdf_ocr.py` 原本拿 `gemma-4-31b` 當「不能看圖的模型」，改用 `gemini-decision-1`。前端 `ChatImageGeneration.spec.ts` 多檢查兩行說明。
+- 實機確認（PO 選做）：用 Gemini 免費金鑰選「Gemma 4 31B」問一句話應正常回答；附一張圖也能回答。LM Studio 模型勾選「這個模型支援看圖」後，掃描 PDF 的「視覺模型」OCR 可以預估與執行。
+- 理由：照 PO 要求讓功能不綁特定模型；不能支援的（生圖、思考）在畫面上寫清楚。
+- 替代方案：把畫面上的模型名稱也改成 `gemma-4-31b-it`（會讓舊訊息、單價、限流設定對不起來，不採用）；接 Google 付費生圖（PO 已關計費，不採用）。
+- PO 狀態：PO 提出，待 PO 執行測試確認
+
+### D-060　新手指引改成畫面聚焦式導覽
+- 日期：2026-12-09
+- 角色：【FE 小管】、【QA 小測】
+- 關聯：原新手指引 `OnboardingModal.vue`（5 張說明卡片）；`docs/guides/user-guide.md`（介紹內容依據）；D-051 ~ D-058
+- 問題（PO 2026-12-09）：「新手指引的部分，可以幫我做更新嗎？且我想用的是，他會在畫面中聚焦在某個功能，且會介紹它的作用。」原本的新手指引是畫面中央的 5 張卡片，內容停在第一階段（只提 Gemini／Claude、沒有 PDF、圖片、生圖、搜尋、思考、圖片庫、模式），也沒有指出功能在畫面上的位置。
+- 決定（只改前端；AI 未執行測試，待 PO 執行）：
+  1. 新增 `components/tour/GuidedTour.vue`＋`components/tour/tourSteps.ts`，取代 `OnboardingModal.vue`。觸發方式不變：第一次開啟自動出現，右上角「新手指引」可隨時重看。
+  2. 聚焦做法：在目標元件外放一個透明框（外擴 6px、藍色脈動外框），框外用大範圍陰影把其他畫面變暗；說明卡片依空間放在元件下方、上方、右側或左側，附小箭頭指向元件。視窗縮放、捲動、元件移動時每 0.25 秒重新定位。
+  3. 共 17 步，依使用順序：歡迎 → 上方分頁 → 金鑰管理（新增金鑰）→ 左側對話清單 → 右下角模型選擇器 → 模式／金鑰／主題 → 輸入框 → PDF 功能 → 圖片 → 生圖 → 搜尋 → 思考 → 回答下方快捷欄 → 限流儀表板 → 圖片庫 → 模式設定 → 完成（指向「新手指引」按鈕）。每步會自動切到該分頁。
+  4. 找元件只用各畫面既有的 class／`data-testid`（例如 `[data-testid="thinking-toggle"]`、`.floating-trigger-btn`），不改 ChatView 等其他元件。找不到（例如目前模型沒有「思考」按鈕、還沒有回答所以沒有快捷欄）時，卡片改在畫面中央並說明何時才會出現，導覽不會卡住。切分頁後最多等 2 秒、同分頁等 0.4 秒。
+  5. 導覽期間攔下對頁面的點擊，以及 Enter、方向鍵、Esc（在捕獲階段攔截並取消預設動作），避免誤送輸入框的訊息；開始時讓輸入框失去焦點。Enter／→ 下一步、← 上一步、Esc 跳過（見第 8 點，會先確認）。
+  6. 按「跳過」回到開始導覽前的分頁；走完按「開始使用」留在對話室。
+  7. 完成紀錄沿用 `localStorage` 的 `ai_platform_onboarding_completed`，值改成導覽版本 `tour-v1`；值不同（沒看過，或舊版存的 `true`）就自動開一次，所以看過舊版的人會再看到一次新導覽。之後步驟大改時改 `TOUR_VERSION` 即可讓大家再看一次。
+  8. （PO 2026-12-09 追加「第一次打開的人，一定需要跑過新手指引。也可以選擇性跳過，但選擇權在玩家手上」）
+     - 不論第一次進入哪個分頁（包含重新整理還原到其他分頁）都會自動開啟；只有「走完按開始使用」或「使用者確認跳過」才寫入完成紀錄，中途關掉或重新整理頁面，下次開啟仍會再出現。
+     - 讀不到 `localStorage`（瀏覽器封鎖儲存空間）時當作第一次使用，一樣開啟。紀錄存在各瀏覽器自己的 `localStorage`，所以換瀏覽器或清除網站資料後也會再出現。
+     - 點導覽以外的地方不會關閉。按「跳過」或 Esc 不會立刻離開，先出現「確定要跳過新手導覽嗎？」並列「繼續導覽」「確定跳過」（鍵盤：Esc＝繼續、Enter＝確定），按「確定跳過」才結束。
+- 舊檔處理：`OnboardingModal.vue` 與 `components/__tests__/OnboardingModal.spec.ts` 已不使用，請 PO 用 `git rm` 刪除（AI 無法在 PO 電腦刪檔）。
+- 測試：新增前端 `components/__tests__/GuidedTour.spec.ts`（聚焦框位置、找不到元件時置中與提示、切分頁、鍵盤攔截、跳過要先確認、點外面不關閉、跳過／完成寫入版本、關閉後不再攔截）；改寫 `src/__tests__/AppOnboarding.spec.ts`（自動開啟條件含舊版 `true` 與讀不到儲存空間、沒走完就重新整理仍會再出現、按鈕重開、跳過回原分頁、走完留在對話室）。
+- 理由：直接在畫面上指出功能位置比文字描述好懂；用既有選擇器不需要動其他元件，也避免和同時進行的思考模式修改衝突。
+- 替代方案：引入 driver.js／shepherd.js 等導覽套件（多一個相依套件，且要配合 Vue 分頁切換與深淺色主題，自己寫的元件約 300 行程式加樣式即可，不採用）；在各元件加 `data-tour` 標記（要改多個大檔，與其他進行中的修改衝突，不採用）。
+- PO 狀態：✅ PO 測試通過（2026-12-09：`GuidedTour.spec.ts`、`AppOnboarding.spec.ts` 2 個檔案 20 tests passed）
+
+### D-059　所有模型都能用「思考」開關（先判斷能不能思考，不發訊息測試）
+- 日期：2026-12-09
+- 角色：【BE 小核】、【FE 小管】、【QA 小測】
+- 關聯：D-052（Gemma 4 思考）、D-055（雲端 Gemma 不顯示開關）、D-046（看圖能力判斷的做法）、D-034（LiteLLM 內附資料）
+- 問題（PO 2026-12-09）：「所有的都可以，但會先測試是否模型可以思考（不能發送訊息來做測試）（可以用背後有的功能的）」。原本「思考：開／關」只對自架端點上的 Gemma 4 顯示。
+- 決定（AI 未執行測試，待 PO 執行）：
+  1. 新增 `services/thinking_support.py` 判斷模型能不能思考，只讀已經存在的能力資訊、不發聊天訊息：
+     - 雲端（沒有網址，或 Google／Anthropic 官方網址）：`model_registry.json` 的 `supports_thinking`（新的選填欄位，手動覆寫，目前沒有模型寫）→ LiteLLM 內附資料 `supports_reasoning`（同筆資料 `thinking_always_on=true` 表示無法關閉，例如 claude-sonnet-5-5）→ LiteLLM 參數表對 Gemini／Anthropic 接受 `reasoning_effort`（例如 gemini-4-carbon、claude-3-7-sonnet；Gemini 只採用名稱明確是 gemini-3 以後的型號，因為 LiteLLM 會把 antigravity 等認不得版本的名稱也當成 Gemini 3）→ 都沒有＝不支援。
+     - 自架（其他網址）：同時讀三種伺服器的模型資訊端點（不是聊天、不產生 Token），各等 2 秒，結果快取 120 秒：LM Studio `GET /api/v1/models` 的 `capabilities.reasoning`（`allowed_options` 沒有 off＝固定思考）、Ollama `POST /api/show` 的 `capabilities` 含 `thinking`、llama.cpp `GET /props` 的 `chat_template` 含 `enable_thinking`（可開關）或 `<think>`（固定思考）。都沒說會思考時，Gemma 4 名稱規則備援（D-052 PO 實測可用）；其他＝不支援。有金鑰時帶 `Authorization`。Mock 模式不連線（P1-32）。
+  2. 依能力送參數（`thinking_request_kwargs`）：雲端送 LiteLLM 的 `reasoning_effort`（新設定 `THINKING_REASONING_EFFORT`，預設 medium），LiteLLM 轉成 Gemini `thinkingConfig`（含 `includeThoughts`）、Claude `thinking`（Sonnet 5.5 為 adaptive＋summarized）、OpenAI `reasoning_effort`；自架送 `chat_template_kwargs.enable_thinking=true`（LM Studio 回報可選強度時另帶 `reasoning_effort`）；Ollama 送 `reasoning_effort`（Ollama OpenAI 相容文件列出的欄位）。不支援的模型開了也不帶。
+  3. 「關」＝不另外要求思考（跟以前一樣不送參數）；只有 LM Studio 明確說「預設會思考、而且可以關」時才主動送 `enable_thinking=false`（例如 Qwen3）。模型固定會思考時一律送開啟參數，思考過程才會回傳（例如 Claude adaptive 不送時思考內容是空的）。
+  3a. 例外：經 Gemini API 的雲端 Gemma 4（D-061 改成 `gemini/gemma-4-31b-it`、`gemini/gemma-4-26b-a4b-it`，LiteLLM 資料說會思考）：Google「Run Gemma with the Gemini API」只支援 `thinkingLevel` high（開）／minimal（關），而 LiteLLM 會把 `reasoning_effort` 轉成 `thinkingBudget`，所以改為直接送 `thinkingConfig`（開：`{thinkingLevel: high, includeThoughts: true}`；關：`minimal`，因開發者論壇回報不送參數時預設會思考）。已在本機用假的 Gemini 伺服器確認 LiteLLM 會原樣放進 `generationConfig.thinkingConfig`，且 `thought` 片段會轉成 `reasoning_content`。
+  4. 回傳的思考內容沿用 D-052 的接法：LiteLLM 把 Gemini thought、Claude thinking、Ollama／LM Studio 的 `reasoning` 都轉成 `delta.reasoning_content`，送 SSE `reasoning` 事件、存 `metadata.reasoning`、不送回模型。OpenAI 的 o 系列／GPT-5 經 Chat Completions 不回傳思考文字，所以只會變慢、不會出現思考區。
+  5. 新 API `GET /api/thinking-models/check?model=&api_key_id=&base_url=`（金鑰與網址規則同 `/chat`，P-06），回 `supports_thinking`、`can_disable`、`source`、`custom_endpoint`，不回傳網址或金鑰。
+  6. 前端：換模型、金鑰、自架網址（或金鑰清單載入完）時查詢，能思考才顯示開關；固定思考的模型顯示「思考：固定開」且不能按；查詢失敗當作不支援、不跳錯誤。送出時只帶使用者偏好 `thinking: true`，由後端判斷（所以「換模型再跑」用別的模型也正確）。按鈕 `data-testid="thinking-toggle"` 不變（D-060 導覽會用到）。
+- 測試：新增後端 `tests/test_thinking_support.py`（T-59-01 ~ T-59-08，含用 httpx MockTransport 模擬三種伺服器，不連外）；改寫前端 `views/__tests__/ChatThinking.spec.ts` 的 ChatView 部分（雲端支援、不支援、查詢失敗、固定開）。原 `test_reasoning.py` 不用改。
+- 理由：PO 要求不能發訊息試；LiteLLM 內附資料與各伺服器的模型資訊端點都是現成、免費、離線或本機就能查的資訊。
+- 替代方案：每個模型送一則短訊息試（PO 明確不要）；全部讓使用者手動勾選（像 D-046 看圖，雲端模型 LiteLLM 已有資料，不需要）；把開關改成一直顯示、不支援時忽略（使用者會以為有效，不採用）。
+- 未涵蓋：vLLM 等沒有模型資訊端點的自架伺服器、經自訂網址呼叫的雲端 OpenAI 相容服務（例如 DeepSeek 官方網址）目前查不到 → 不顯示開關；需要時可再加「自架模型手動勾選支援思考」。
+- 測試修正（2026-12-09）：PO 第一次全量測試有 7 個失敗，已修正：換模型再跑／重新生成／編輯的請求現在帶 `thinking: true`（更新 `ChatRerunEdit.spec.ts` 預期）；`thinking_always_on` 改用 `supports_factory` 並直接查內附字典（PO 電腦上 `get_model_info` 讀不到）；`test_model_registry.py` 改用 `load_vision_flags` 檢查看圖（D-061 的測試寫法錯誤）；`ChatMultiConvStream.spec.ts` 在 D-057 多一次建立對話請求後多推進一次節流計時器。
+- PO 狀態：PO 提出；2026-12-09 PO 測試通過（全量：後端 292＋修正後重跑 16 passed、前端 172＋修正後重跑 2 files / 8 tests passed），待提交
+
 ### D-058　一鍵安裝 setup.bat（空電腦裝好就能執行）
 - 日期：2026-12-07
 - 角色：【BE 小核】、【BE 小料】、【QA 小測】
@@ -34,7 +108,9 @@
   8. （PO 2026-12-08「分開裝，且如果有安裝錯誤的，是因為沒有安裝其中一個的話，請直接請求安裝」）每個選項開始前先檢查前置軟體（例如前端要 Node.js、後端要 Visual C++、遷移要後端套件與資料庫），缺少時說明缺什麼並以 `choice` 詢問「現在安裝嗎」，按 Y 立刻安裝再繼續；需要系統管理員時以 UAC 在新視窗重跑同一個選項並帶 `/y` 自動回答是。後端套件載入缺 DLL 時 `setup_tasks.py backend` 回傳 31，setup.bat 詢問安裝 Visual C++ 後重試。啟動（S／L）前也會先檢查 python 指令、Node.js、Visual C++ 與資料庫。`setup_tasks.py need` 新增 `longpaths`、`backend`、`database`。
   9. （PO 2026-12-08 回報選單文字被切斷、出現 `is not recognized`）原因：`setup.bat` 原本存成 UTF-8 並在開頭 `chcp 65001`，cmd.exe 讀 UTF-8 批次檔中的中文時會算錯讀取位置，把半行文字當成指令執行（換行本來就是 CRLF，不是換行問題）。修正：`setup.bat` 改存成 **Big5（cp950）＋ CRLF**；開頭只用 ASCII 指令記下原本的字碼頁並切到 950，結束時切回；從選單呼叫 `start.bat`（會切到 65001）回來後立刻 `chcp 950`。其他 .bat 都是純 ASCII，不受影響。之後修改 `setup.bat` 必須用 Big5 存檔（檔案開頭有英文註解提醒）。
   10. （PO 2026-12-08 要求分成必要與進階）選單重新分組：**必要安裝**（少一樣就無法啟動）1 一次全裝、2 Python、3 Node.js、4 Visual C++、5 MySQL＋建資料庫（含遷移）、6 `.env`、7 後端套件、8 前端套件、9 資料庫遷移；**進階安裝**（選用，不裝也能使用）10 一次全裝、11 Tesseract OCR、12 Embedding 模型、13 長路徑支援；**其他** A 必要＋進階全裝、C、R、H、S／L。分類依據：缺少 Tesseract 只影響掃描檔本機 OCR、缺少 Embedding 只影響長文件問答（CLAUDE.md #26：缺少時只停用對應功能），長路徑只在路徑很深時才會讓 pip 失敗。上面第 2 點的編號以這一點為準。
-- 測試：後端 `tests/test_setup_tasks.py`（`.env` 讀寫、連線字串、密碼規則、版本判斷、以本機臨時 socket 測 MySQL 握手偵測；不安裝軟體、不連 MySQL）。手動驗收 S-01 ~ S-05 見 `docs/guides/setup-windows.md`。
+  11. （PO 2026-12-09 在新電腦實測）3306 沒有程式在用，卻顯示「3306 被其他程式佔用，而且不是 MySQL」。原因：Windows 連到沒人在聽的 127.0.0.1 連接埠會先重試約 2 秒才回「拒絕」，`probe_mysql` 的連線逾時只設 2 秒，又把連線逾時當成「有其他程式」。修正：連線階段的任何錯誤（拒絕或逾時）都算「沒有程式在聽」，逾時放寬到 5 秒；判成「其他程式」時再用 netstat 確認真的有程式在聽 3306，找不到就當作沒有被佔用。新增測試 `test_probe_mysql_connect_timeout_means_nothing_listening`。`setup-windows.md` 新增「從舊電腦搬資料到新電腦」一節（`.env`、mysqldump 匯出匯入、遷移、`storage`、`models`）。
+  12. （PO 2026-12-09「你可以依樣幫我放在setup.bat中嗎?」）新增【搬移資料】選單：**E 匯出**（舊電腦，不需系統管理員）用 MySQL root 執行 mysqldump（`--no-tablespaces --set-gtid-purged=OFF --default-character-set=utf8mb4 --hex-blob`，不加 `--single-transaction`；MySQL 26 的 mysqldump 會讀遮罩規則系統表，ai_platform 沒權限），連同 `.env`、`storage`（Embedding 模型選用）放進 `ai_platform_move` 資料夾，並把每個資料表筆數寫進 `move.json`；**I 匯入**（新電腦，需系統管理員）自動尋找各磁碟根目錄與桌面的匯出資料夾（也接受手動匯出的 `.sql`），備份並套用舊 `.env`（新電腦已設定好的 `DATABASE_URL` 保留，不存在的 `STORAGE_DIR`／`EMBEDDING_DIR`／`TESSERACT_CMD` 清空），接著做選單 5、清空資料表後用 `mysql.exe` 匯入（權限不足改用 root）、比對筆數、複製 `storage`、遷移、健檢。密碼只寫在 `%TEMP%` 的暫存登入檔並在用完後刪除，不出現在指令列、畫面或 log。
+- 測試：後端 `tests/test_setup_tasks.py`（`.env` 讀寫、連線字串、密碼規則、版本判斷、搬移資料的 `.env` 合併與暫存登入檔、以本機臨時 socket 測 MySQL 握手偵測；不安裝軟體、不連 MySQL）。手動驗收 S-01 ~ S-05 見 `docs/guides/setup-windows.md`。
 - 理由：`start.bat` 預設電腦已經有 Python、Node、MySQL 與專用帳號；新電腦要照三份文件手動做很多步驟，容易漏。
 - 替代方案：全部寫在批次檔（多程序、密碼輸入、MySQL 設定在批次檔很難寫得穩，不採用）；改用 Chocolatey（多裝一個工具，Windows 10／11 已內建 winget，不採用）；用 Docker 跑 MySQL（新電腦還要裝 Docker 與 WSL，不採用）。
 - PO 狀態：PO 提出，待 PO 執行測試確認

@@ -62,7 +62,7 @@ import { useConversations } from '../composables/useConversations';
 import { useQuickReplies, quickReplyItemsOf } from '../composables/useQuickReplies';
 import { useImageGeneration } from '../composables/useImageGeneration';
 import { useWebSearch } from '../composables/useWebSearch';
-import { useThinking, isGemma4Model } from '../composables/useThinking';
+import { useThinking } from '../composables/useThinking';
 import { useChatModes } from '../composables/useChatModes';
 import { isWebSearchErrorCode } from '../api/webSearch';
 import type { QuickReplyItem } from '../api/quickReplies';
@@ -117,13 +117,16 @@ const draftModeId = ref<number | null>(null);
 // P-12 第 3 次：對話清單、每個對話的訊息與新增／改名／置頂／刪除／切換已抽到 useConversations（行為不變）
 const {
   conversations,
+  sidebarConversations,
   activeConvTitle,
   messagesByConv,
   messages,
   appendConvMessage,
   loadConversations,
   reloadConversationMessages,
+  startNewConversation,
   createNewConversation,
+  revealConversation,
   renameConversation,
   togglePinConversation,
   setConversationMode,
@@ -213,36 +216,24 @@ const {
   webSearchRequestOption,
 } = useWebSearch();
 /** 正在搜尋的對話（已送出、還沒收到 meta） */
-// D-052：自架 Gemma 4 的「思考」開關（記在這台瀏覽器）；只在選到 Gemma 4 時顯示
-const { thinkingOn, toggleThinking } = useThinking();
-/**
- * D-055：「思考」只對自架端點上的 Gemma 4 有作用（後端 supports_gemma_thinking_toggle 同樣判斷），
- * 經 Gemini API 使用的雲端 Gemma 4（例如 gemma-4-31b）不顯示開關、也不帶 thinking。
- */
-function isCloudUrl(url: string): boolean {
-  const u = url.toLowerCase();
-  return u.includes('generativelanguage.googleapis.com') || u.includes('api.anthropic.com');
-}
-function isSelfHostedTarget(apiKeyId: number | null | undefined, baseUrl: string | null | undefined): boolean {
-  const url = (baseUrl || '').trim();
-  if (url) return !isCloudUrl(url);
-  const key = apiKeyId != null ? keys.value.find((k) => k.id === apiKeyId) : undefined;
-  if (!key) return false;
-  const keyUrl = (key.base_url || '').trim();
-  if (keyUrl) return !isCloudUrl(keyUrl);
-  return ['custom', 'openai'].includes((key.provider || '').toLowerCase());
-}
-const showThinkingToggle = computed(() => {
-  if (!isGemma4Model(selectedModel.value) || imageGenMode.value) return false;
-  const { effectiveApiKeyId, trimmedCustomBaseUrl } = getRequestKeyContext();
-  return isSelfHostedTarget(effectiveApiKeyId, trimmedCustomBaseUrl);
+// D-052 → D-059：「思考」開關（記在這台瀏覽器）。所有模型都可用：先向後端查目前模型能不能思考
+// （後端只讀 LiteLLM／註冊表／自架伺服器的模型資訊，不發訊息測試），能思考才顯示；固定會思考的模型鎖定為「固定開」。
+const { thinkingOn, toggleThinking, thinkingSupported, thinkingLocked, refreshThinkingSupport } = useThinking();
+const showThinkingToggle = computed(() => thinkingSupported.value && !imageGenMode.value);
+/** 按鈕顯示的狀態：固定會思考的模型一律算「開」 */
+const thinkingShownOn = computed(() => thinkingLocked.value || thinkingOn.value);
+const thinkingToggleTitle = computed(() => {
+  if (thinkingLocked.value) return '這個模型一定會先思考（無法關閉）；思考過程有回傳時會顯示，開始回答後自動收起';
+  return thinkingOn.value
+    ? '模型會先思考再回答（較慢，思考也算輸出 Token）；思考過程有回傳時會顯示，開始回答後自動收起。按一下關閉'
+    : '不另外要求模型思考（有些模型仍會在內部思考，但不一定顯示）。按一下開啟';
 });
-function thinkingOption(
-  model: string,
-  apiKeyId: number | null | undefined,
-  baseUrl: string | null | undefined
-): { thinking: true } | Record<string, never> {
-  return thinkingOn.value && isGemma4Model(model) && isSelfHostedTarget(apiKeyId, baseUrl) ? { thinking: true } : {};
+/**
+ * 送出時帶使用者的偏好；後端會再判斷該模型能不能思考、要送什麼參數（不支援的模型忽略），
+ * 所以「換模型再跑」等用別的模型的動作也不用在前端另外判斷。
+ */
+function thinkingOption(): { thinking: true } | Record<string, never> {
+  return thinkingOn.value ? { thinking: true } : {};
 }
 
 const webSearchPendingConvs = ref<Record<number, boolean>>({});
@@ -597,6 +588,20 @@ watch([selectedKeyId, selectedModel, customBaseUrl], () => {
     estimateStale.value = true;
   }
 });
+
+// D-059：換模型、金鑰、自架網址（或金鑰清單載入完成）時，重新查目前模型能不能思考
+watch(
+  [selectedModel, selectedKeyId, customBaseUrl, keys],
+  () => {
+    const { effectiveApiKeyId, trimmedCustomBaseUrl } = getRequestKeyContext();
+    void refreshThinkingSupport({
+      model: selectedModel.value,
+      apiKeyId: effectiveApiKeyId,
+      baseUrl: trimmedCustomBaseUrl,
+    });
+  },
+  { immediate: true }
+);
 
 function getRequestKeyContext() {
   // P-15：配合後端 P-06 防呆（已選金鑰時不得以不同網址覆蓋其端點），決定實際送出的 api_key_id 與 base_url：
@@ -1033,6 +1038,8 @@ async function onConfirmPdfRun(estimate: EstimateResponse) {
         onMeta: (metaData) => {
           receivedMeta = metaData;
           session.receivedMeta = metaData;
+          // D-057：訊息已寫入、後端已命名：新對話這時才出現在左側清單
+          void revealConversation(targetConvId);
           if (session.pdfProgress) {
             session.pdfProgress = {
               ...session.pdfProgress,
@@ -1390,6 +1397,8 @@ async function sendImageGeneration() {
   scrollToBottom();
 
   const outcome = await runImageGeneration(targetConvId, text);
+  // D-057：提示詞已寫入（後端已用提示詞命名）：新對話這時才出現在左側清單
+  if (outcome.ok || outcome.messagesWritten) void revealConversation(targetConvId);
   await reloadConversationMessages(targetConvId);
   if (!outcome.ok && !outcome.aborted && !outcome.messagesWritten) {
     // 檢查沒過（訊息沒有寫入）：顯示原因並把提示詞放回輸入框
@@ -1528,11 +1537,13 @@ async function sendMessage() {
         base_url: trimmedCustomBaseUrl || undefined,
         ...(confirmTiered ? { confirm_tiered_pricing: true } : {}),
         ...(searchOption ? { web_search: searchOption } : {}),
-        ...thinkingOption(sendModel, effectiveApiKeyId, trimmedCustomBaseUrl),
+        ...thinkingOption(),
       },
       {
         onMeta: (metaData) => {
           session.receivedMeta = metaData;
+          // D-057：訊息已寫入、後端已依第一則訊息命名：新對話這時才出現在左側清單
+          void revealConversation(targetConvId);
           if (searchOption) {
             // 搜尋成功、訊息已建立：搜尋關回去（每則訊息手動開啟），更新本月次數
             setWebSearchPending(targetConvId, false);
@@ -1820,7 +1831,7 @@ async function runAnswerAction(action: AnswerAction, confirmTiered = false) {
     base_url: baseUrl || undefined,
     ...(action.kind === 'edit' ? { text: action.text } : {}),
     ...(confirmTiered ? { confirm_tiered_pricing: true } : {}),
-    ...thinkingOption(model, apiKeyId, baseUrl),
+    ...thinkingOption(),
   };
   const session = startStreamSession(targetConvId, { modelName: model, isPdfRunning: false });
   if (activeConvId.value === targetConvId) {
@@ -1967,11 +1978,11 @@ onMounted(() => {
   >
     <!-- 左側現代化對話清單側邊欄 (含漢堡選單：置頂 / 修改標籤 / 刪除，並支援雙主題) -->
     <ConversationSidebar
-      :conversations="conversations"
+      :conversations="sidebarConversations"
       :active-conv-id="activeConvId"
       :streaming-conv-ids="streamingConvIds"
       @select="selectConversation"
-      @create="createNewConversation"
+      @create="startNewConversation"
       @rename="renameConversation"
       @toggle-pin="togglePinConversation"
       @delete="deleteConversation"
@@ -2480,15 +2491,15 @@ onMounted(() => {
               <button
                 v-if="showThinkingToggle"
                 type="button"
-                :class="['pdf-toggle-btn', { active: thinkingOn }]"
+                :class="['pdf-toggle-btn', { active: thinkingShownOn }]"
                 data-testid="thinking-toggle"
-                :aria-pressed="thinkingOn"
-                :disabled="isStreaming"
-                :title="thinkingOn ? '自架 Gemma 4 會先思考再回答（較慢），思考過程會顯示，開始回答後自動收起。按一下關閉' : '不要求 Gemma 4 思考（LM Studio 若自己開了思考，仍會顯示）。按一下開啟'"
+                :aria-pressed="thinkingShownOn"
+                :disabled="isStreaming || thinkingLocked"
+                :title="thinkingToggleTitle"
                 @click="toggleThinking"
               >
                 <Brain :size="15" />
-                <span>{{ thinkingOn ? '思考：開' : '思考：關' }}</span>
+                <span>{{ thinkingLocked ? '思考：固定開' : thinkingOn ? '思考：開' : '思考：關' }}</span>
               </button>
               <span class="input-hint"><kbd>Enter</kbd> 發送　<kbd>Shift</kbd> + <kbd>Enter</kbd> 換行</span>
             </div>

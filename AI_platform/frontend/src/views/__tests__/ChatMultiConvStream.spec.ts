@@ -2,6 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import ChatView from '../ChatView.vue';
 
+/** D-057：計算建立對話（POST /api/conversations）的次數 */
+function countCreateCalls(spy: { mock: { calls: any[][] } }) {
+  return spy.mock.calls.filter(
+    ([u, i]) => String(u) === '/api/conversations' && ((i?.method as string) || 'GET').toUpperCase() === 'POST'
+  ).length;
+}
+
 function jsonResponse(data: any, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -54,7 +61,7 @@ describe('ChatView.vue 多對話獨立串流與切換隔離', () => {
     ];
     const msgsById: Record<number, any[]> = { 1: [] };
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       const method = (init?.method || 'GET').toUpperCase();
 
@@ -136,6 +143,9 @@ describe('ChatView.vue 多對話獨立串流與切換隔離', () => {
     expect(wrapper.text()).not.toContain('對話一思考與回覆內容');
     // 左側對話 1 仍標記「生成中」
     expect(wrapper.find('.conv-streaming-pill').exists()).toBe(true);
+    // D-057：按「新增對話」不建立對話，左側清單也不多出項目（送出第一則訊息才建立）
+    expect(countCreateCalls(fetchSpy)).toBe(0);
+    expect(wrapper.findAll('.conv-item')).toHaveLength(1);
 
     ctrl1!.close();
   });
@@ -151,7 +161,7 @@ describe('ChatView.vue 多對話獨立串流與切換隔離', () => {
     ];
     const msgsById: Record<number, any[]> = { 1: [] };
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       const method = (init?.method || 'GET').toUpperCase();
 
@@ -259,10 +269,19 @@ describe('ChatView.vue 多對話獨立串流與切換隔離', () => {
     // 2. 按新增對話開啟對話 2，並在對話 1 未完成前立即送出對話 2 的提問
     await wrapper.find('.new-chat-btn').trigger('click');
     await flushPromises();
+    // D-057：還沒送出前不建立對話、不出現在左側清單
+    expect(countCreateCalls(fetchSpy)).toBe(0);
+    expect(wrapper.findAll('.conv-item')).toHaveLength(1);
     await wrapper.find('textarea').setValue('第二個對話提問');
     await wrapper.find('.send-btn').trigger('click');
     vi.advanceTimersByTime(60);
     await flushPromises();
+    // D-057 起送出前要先建立對話（多一次 POST），串流文字到達時 50ms 節流計時器才開始；再推進一次讓畫面更新
+    vi.advanceTimersByTime(60);
+    await flushPromises();
+    // 送出第一則訊息時才建立對話，收到 meta（訊息已寫入）後出現在左側清單
+    expect(countCreateCalls(fetchSpy)).toBe(1);
+    expect(wrapper.findAll('.conv-item')).toHaveLength(2);
 
     // 此時正在觀看對話 2：只能看到對話 2 的提問與串流
     expect(wrapper.find('.streaming').exists()).toBe(true);

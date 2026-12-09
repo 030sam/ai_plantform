@@ -13,7 +13,14 @@ def test_model_registry_contains_newest_models():
     # Gemma 系列
     mg = service.get_model_info("gemma-4-31b")
     assert mg["provider"] == "gemini"
-    assert mg["litellm_model"] == "gemini/gemma-4-31b"
+    # D-061：Gemini API 的實際模型代碼是 gemma-4-31b-it（畫面上的名稱維持 gemma-4-31b）
+    assert mg["litellm_model"] == "gemini/gemma-4-31b-it"
+    # get_model_info 只回傳執行期欄位；supports_vision 由 load_vision_flags 另外讀（D-042）
+    from app.services.model_registry import load_vision_flags
+
+    assert load_vision_flags()["gemma-4-31b"] is True
+    mg26 = service.get_model_info("gemma-4-26b")
+    assert mg26["litellm_model"] == "gemini/gemma-4-26b-a4b-it"
 
     # 3.8 / 3.6 / 3.5 系列
     m38 = service.get_model_info("gemini-3.8-flash")

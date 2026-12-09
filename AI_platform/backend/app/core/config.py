@@ -124,6 +124,14 @@ class Settings(BaseSettings):
     # 只用於介面顯示「免費方案每月 N 次」，實際額度以 Tavily 網站為準（2026-12-02 官網：每月 1,000 credits）
     WEB_SEARCH_FREE_MONTHLY_CREDITS: int = 1000
 
+    # D-059：所有模型的「思考」開關
+    # 雲端模型開啟思考時送給 LiteLLM 的 reasoning_effort（low／medium／high）；LiteLLM 會轉成各家參數
+    # （Gemini thinkingConfig、Claude thinking、OpenAI reasoning_effort）。越高越慢、思考 Token 越多（照輸出價計費）
+    THINKING_REASONING_EFFORT: str = "medium"
+    # 自架端點能力查詢（LM Studio /api/v1/models、Ollama /api/show、llama.cpp /props）的等待秒數與結果快取秒數
+    THINKING_PROBE_TIMEOUT_SECONDS: float = 2.0
+    THINKING_PROBE_CACHE_SECONDS: int = 120
+
     @property
     def image_gen_sizes(self) -> List[str]:
         return [s.strip().lower() for s in str(self.IMAGE_GEN_SIZES or "").split(",") if s.strip()]

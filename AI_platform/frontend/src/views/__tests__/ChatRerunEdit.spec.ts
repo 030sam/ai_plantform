@@ -153,7 +153,7 @@ describe('ChatView.vue 換模型再跑／重新生成／編輯（D-048）', () =
     await flushPromises();
     await flushPromises();
 
-    expect(actionCalls).toEqual([{ url: '/api/conversations/1/messages/12/rerun', body: { model: FLASH, api_key_id: 7 } }]);
+    expect(actionCalls).toEqual([{ url: '/api/conversations/1/messages/12/rerun', body: { model: FLASH, api_key_id: 7, thinking: true } }]);
     const group = wrapper.find('[data-testid="answer-group"]');
     expect(group.exists()).toBe(true);
     const names = group.findAll('[data-testid="role-name"]').map((n) => n.text());
@@ -178,7 +178,8 @@ describe('ChatView.vue 換模型再跑／重新生成／編輯（D-048）', () =
     await flushPromises();
     await flushPromises();
 
-    expect(actionCalls[0].body).toEqual({ model: 'gemma-4-31b', api_key_id: 7 });
+    // D-059：使用者的「思考」偏好（預設開）一律帶上，由後端判斷模型能不能思考
+    expect(actionCalls[0].body).toEqual({ model: 'gemma-4-31b', api_key_id: 7, thinking: true });
     const names = wrapper.findAll('[data-testid="answer-group"] [data-testid="role-name"]').map((n) => n.text());
     expect(names).toEqual([FLASH, 'gemma-4-31b']);
     expect(store.ai_platform_selected_model).toBe(FLASH);
@@ -213,7 +214,7 @@ describe('ChatView.vue 換模型再跑／重新生成／編輯（D-048）', () =
     await flushPromises();
 
     expect(actionCalls).toEqual([
-      { url: '/api/conversations/1/messages/12/regenerate', body: { model: 'gemma-4-31b', api_key_id: 7 } },
+      { url: '/api/conversations/1/messages/12/regenerate', body: { model: 'gemma-4-31b', api_key_id: 7, thinking: true } },
     ]);
     expect(wrapper.text()).toContain('新的回答');
     expect(wrapper.text()).not.toContain('舊的回答');
@@ -246,7 +247,7 @@ describe('ChatView.vue 換模型再跑／重新生成／編輯（D-048）', () =
 
     expect(actionCalls[0]).toEqual({
       url: '/api/conversations/1/messages/11/edit',
-      body: { model: FLASH, api_key_id: 7, text: '改過的問題一' },
+      body: { model: FLASH, api_key_id: 7, text: '改過的問題一', thinking: true },
     });
     expect(wrapper.find('[data-testid="edit-box"]').exists()).toBe(true);
     expect((wrapper.find('[data-testid="edit-textarea"]').element as HTMLTextAreaElement).value).toBe('改過的問題一');

@@ -61,6 +61,9 @@ def _validate_entry(name: str, entry: Any, path: Path) -> Dict[str, Any]:
     # D-042：supports_vision 為選填布林（視覺模型 OCR 用），不放進執行期欄位，由 load_vision_flags 另外讀取
     if entry.get("supports_vision") is not None and not isinstance(entry.get("supports_vision"), bool):
         raise ModelRegistryError(f"{where} 的 supports_vision 必須是 true 或 false")
+    # D-059：supports_thinking 為選填布林（手動覆寫模型能不能思考），不寫就交給 LiteLLM 內附資料判斷
+    if entry.get("supports_thinking") is not None and not isinstance(entry.get("supports_thinking"), bool):
+        raise ModelRegistryError(f"{where} 的 supports_thinking 必須是 true 或 false")
 
     return {
         "litellm_model": litellm_model.strip(),
@@ -116,3 +119,20 @@ def load_vision_flags(path: Optional[str | Path] = None) -> Dict[str, bool]:
     data = json.loads(file_path.read_text(encoding="utf-8"))
     models = data.get("models") or {}
     return {name: bool((models.get(name) or {}).get("supports_vision", False)) for name in registry}
+
+
+def load_thinking_flags(path: Optional[str | Path] = None) -> Dict[str, bool]:
+    """
+    D-059：讀取有寫 supports_thinking 的模型（沒寫的模型不會出現在結果裡，交給 LiteLLM 判斷）。
+    格式錯誤時與 load_model_registry 一樣拋出 ModelRegistryError。
+    """
+    file_path = Path(path) if path else default_registry_path()
+    registry = load_model_registry(file_path)  # 先完整驗證
+    data = json.loads(file_path.read_text(encoding="utf-8"))
+    models = data.get("models") or {}
+    result: Dict[str, bool] = {}
+    for name in registry:
+        value = (models.get(name) or {}).get("supports_thinking")
+        if isinstance(value, bool):
+            result[name] = value
+    return result

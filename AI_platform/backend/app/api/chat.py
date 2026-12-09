@@ -39,9 +39,8 @@ from app.services.reasoning import (
     ReasoningTagSplitter,
     build_reasoning_metadata,
     extract_reasoning_delta,
-    supports_gemma_thinking_toggle,
-    thinking_extra_body,
 )
+from app.services.thinking_support import resolve_thinking_support, thinking_request_kwargs
 from app.services.stream_finalizer import run_cleanup, run_finalizer, run_finalizer_in_finally
 from app.services import active_turns
 from app.core.config import settings
@@ -386,7 +385,7 @@ class ChatRequest(BaseModel):
     confirm_tiered_pricing: bool = False
     # D-050：網頁搜尋（預設關閉，每則訊息手動開啟）
     web_search: Optional[WebSearchOptions] = None
-    # D-052：自架 Gemma 4 開啟思考（請求多帶 chat_template_kwargs.enable_thinking=true；其他模型忽略）
+    # D-052／D-059：使用者開了「思考」。後端先判斷模型能不能思考（不發訊息測試），能的才依供應商送參數，不能的忽略
     thinking: bool = False
 
 
@@ -1205,11 +1204,15 @@ async def _start_chat_turn_inner(
         search_info = web_search_info(search_outcome, original_query, query_source)
         usage_messages = inject_search_results(normalized_messages, search_outcome)
     send_messages = _attach_images_to_last_user(usage_messages, image_parts) if image_parts else usage_messages
-    # 5.2 D-052：自架 Gemma 4 要思考時，請求多帶 chat_template_kwargs.enable_thinking=true
-    # （PO 2026-12-05 實測 LM Studio 這樣會回 reasoning_content；不改訊息內容、不存資料庫）
-    stream_extra: Dict[str, Any] = {}
-    if thinking and supports_gemma_thinking_toggle(model_name, effective_base_url):
-        stream_extra["extra_body"] = thinking_extra_body()
+    # 5.2 D-059（延伸 D-052）：先用已知的能力資訊判斷模型能不能思考（雲端查註冊表／LiteLLM，自架查伺服器的模型資訊端點，
+    # 不發聊天訊息），能的才依供應商送參數：雲端 reasoning_effort、自架 chat_template_kwargs 或 Ollama reasoning_effort。
+    # 模型固定會思考（無法關閉）時一律送開啟參數。不改訊息內容、不存資料庫；回傳的思考內容一樣走 reasoning 事件。
+    thinking_support = await resolve_thinking_support(
+        model_name,
+        effective_base_url,
+        api_key=decrypted_key if key_obj is not None else None,
+    )
+    stream_extra: Dict[str, Any] = thinking_request_kwargs(thinking_support, thinking)
 
     # 6. 所有檢查通過後才寫入訊息（/chat 建立新訊息；D-048 各動作各自處理）
     user_msg_id, asst_msg_id = await persist(key_obj)
