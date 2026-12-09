@@ -18,6 +18,57 @@
 
 ## 紀錄
 
+### D-058　一鍵安裝 setup.bat（空電腦裝好就能執行）
+- 日期：2026-12-07
+- 角色：【BE 小核】、【BE 小料】、【QA 小測】
+- 關聯：`docs/guides/windows-launcher-spec.md`、`docs/guides/mysql-setup-windows.md`、`docs/guides/ocr-setup-windows.md`；CLAUDE.md #10、#14、#19、#20、#26
+- 問題（PO 2026-12-07）：希望有一個 `setup.bat`，在一台空電腦上執行後就能跑起來，把可能遇到的問題都處理好，並用選單分成「1. 全安裝」「2. SQL 安裝」等選項。
+- 決定（AI 未執行任何安裝或測試，待 PO 執行）：
+  1. 根目錄新增 `setup.bat`：只負責選單、系統管理員權限（需要時用 UAC 重新開啟自己）、用 winget 安裝軟體、安裝後重新讀取 PATH；其他檢查與設定放在新的 `AI_platform/scripts/setup_tasks.py`（只用標準函式庫，建資料庫時用後端套件內的 PyMySQL）。每個呼叫的檔案與指令都先印出（#20），輸出同時寫入 `AI_platform/logs/setup-日期.log`，密碼不印、不記錄。
+  2. 選單（2026-12-08 依 PO 要求改成一個軟體一個選項）：1 全部安裝、2 Python、3 Node.js、4 MySQL（含建立資料庫與遷移）、5 Visual C++ 執行階段、6 Tesseract OCR、7 `.env` 與 Master Key、8 後端套件、9 前端套件、10 資料庫遷移、11 Embedding 模型、12 長路徑支援、C 健檢、R 修復（刪除重裝 `.venv` 與 `node_modules`）、H 常見問題、S／L 啟動。可直接帶參數執行（`setup.bat C`）。
+  3. MySQL：winget 的 `Oracle.MySQL` 只放程式檔，所以由腳本產生 `my.ini`（只綁 127.0.0.1、utf8mb4）、`--initialize-insecure` 初始化、註冊開機自動啟動的服務，接著請 PO 設定 root 密碼。既有 MySQL 只在 `.env` 的帳號登入不了時才詢問 root 密碼（不儲存）。`ai_platform` 帳號建在 `localhost` 與 `127.0.0.1` 兩個主機，密碼自動產生（英數 24 字）寫入 `.env`；`.env` 已有可用密碼時沿用、不改。不認得 `utf8mb4_0900_ai_ci` 時改用 `utf8mb4_unicode_ci`。
+  4. 後端與前端沿用 `launcher.py` 的雜湊檔（`.venv/.deps.hash`、`frontend/.npm.hash`），所以 `start.bat` 不會再重裝一次；`.venv` 也一樣用 `--system-site-packages` 建立。
+  5. 沿用既有腳本：`init_env.py`、`migrate_db.py`（遇到沒有 Alembic 紀錄的舊資料庫會先問要不要備份再標記基準）、`check_tesseract.py`、`check_embedding.py`、`launcher.py --download-embedding-model`。
+  6. #20 的例外：需要系統管理員權限時，Windows 只能另開一個提升權限的視窗；畫面會先說明。
+  7. （PO 2026-12-08 追加）`docs/guides/setup-windows.md` 依選單編號列出每一步可能遇到的問題（看到什麼 → 為什麼 → 怎麼做），含 Python、Node.js、MySQL、npm、pip、Tesseract、Embedding、遷移、啟動後的問題；選單新增 `H` 用記事本打開這份文件；步驟失敗時畫面會指出要看哪一節。後端安裝另外擋下 32 位元 Python。
+  8. （PO 2026-12-08「分開裝，且如果有安裝錯誤的，是因為沒有安裝其中一個的話，請直接請求安裝」）每個選項開始前先檢查前置軟體（例如前端要 Node.js、後端要 Visual C++、遷移要後端套件與資料庫），缺少時說明缺什麼並以 `choice` 詢問「現在安裝嗎」，按 Y 立刻安裝再繼續；需要系統管理員時以 UAC 在新視窗重跑同一個選項並帶 `/y` 自動回答是。後端套件載入缺 DLL 時 `setup_tasks.py backend` 回傳 31，setup.bat 詢問安裝 Visual C++ 後重試。啟動（S／L）前也會先檢查 python 指令、Node.js、Visual C++ 與資料庫。`setup_tasks.py need` 新增 `longpaths`、`backend`、`database`。
+  9. （PO 2026-12-08 回報選單文字被切斷、出現 `is not recognized`）原因：`setup.bat` 原本存成 UTF-8 並在開頭 `chcp 65001`，cmd.exe 讀 UTF-8 批次檔中的中文時會算錯讀取位置，把半行文字當成指令執行（換行本來就是 CRLF，不是換行問題）。修正：`setup.bat` 改存成 **Big5（cp950）＋ CRLF**；開頭只用 ASCII 指令記下原本的字碼頁並切到 950，結束時切回；從選單呼叫 `start.bat`（會切到 65001）回來後立刻 `chcp 950`。其他 .bat 都是純 ASCII，不受影響。之後修改 `setup.bat` 必須用 Big5 存檔（檔案開頭有英文註解提醒）。
+  10. （PO 2026-12-08 要求分成必要與進階）選單重新分組：**必要安裝**（少一樣就無法啟動）1 一次全裝、2 Python、3 Node.js、4 Visual C++、5 MySQL＋建資料庫（含遷移）、6 `.env`、7 後端套件、8 前端套件、9 資料庫遷移；**進階安裝**（選用，不裝也能使用）10 一次全裝、11 Tesseract OCR、12 Embedding 模型、13 長路徑支援；**其他** A 必要＋進階全裝、C、R、H、S／L。分類依據：缺少 Tesseract 只影響掃描檔本機 OCR、缺少 Embedding 只影響長文件問答（CLAUDE.md #26：缺少時只停用對應功能），長路徑只在路徑很深時才會讓 pip 失敗。上面第 2 點的編號以這一點為準。
+- 測試：後端 `tests/test_setup_tasks.py`（`.env` 讀寫、連線字串、密碼規則、版本判斷、以本機臨時 socket 測 MySQL 握手偵測；不安裝軟體、不連 MySQL）。手動驗收 S-01 ~ S-05 見 `docs/guides/setup-windows.md`。
+- 理由：`start.bat` 預設電腦已經有 Python、Node、MySQL 與專用帳號；新電腦要照三份文件手動做很多步驟，容易漏。
+- 替代方案：全部寫在批次檔（多程序、密碼輸入、MySQL 設定在批次檔很難寫得穩，不採用）；改用 Chocolatey（多裝一個工具，Windows 10／11 已內建 winget，不採用）；用 Docker 跑 MySQL（新電腦還要裝 Docker 與 WSL，不採用）。
+- PO 狀態：PO 提出，待 PO 執行測試確認
+
+### D-057　按「新增對話」不立刻建立對話，送出第一則訊息後才出現在清單
+- 日期：2026-12-07
+- 角色：【FE 小管】、【QA 小測】
+- 關聯：Q7（以第一則訊息命名）、D-028（多對話併發隔離）、D-055（對話模式）
+- 問題（PO 2026-12-07）：點「新增對話」時馬上在左側清單建立一個「新對話」項目；PO 希望等使用者輸入後才建立，並用系統產生的標題命名。
+- 決定（只改前端，後端不變；AI 未執行測試，待 PO 執行）：
+  1. 左側「新增對話」改呼叫 `startNewConversation()`：只回到空白畫面（不呼叫後端、清單不多項目）；之後重新載入清單（例如背景對話完成）也不會自動跳回舊對話。
+  2. 送出第一則訊息（一般對話、PDF 功能、生圖）時才 `POST /api/conversations` 建立對話；附圖或上傳 PDF 需要對話 id 時也會先建立，但都先**不顯示在左側清單**。
+  3. 收到串流 `meta`（訊息已寫入）或生圖寫入提示詞後，對話才出現在清單，並重新載入清單取得標題。標題沿用後端既有規則：一般對話取第一則訊息前 30 字（沒有文字時用 PDF／圖片檔名）、PDF 功能為「動作：檔名」、生圖為提示詞前 30 字。上方標題也同步顯示這個標題。
+  4. 刪除目前對話後，切到清單看得到的下一個對話。
+- 已知限制：附了圖片或 PDF 但沒送出就離開的對話仍存在資料庫（和以前一樣），這次頁面不顯示，重新整理後會以「新對話」出現在清單。
+- 測試：前端 `useConversations.spec.ts`（新增 3 個、修改 1 個）、`ChatMultiConvStream.spec.ts`（新增「按新增對話不建立對話、送出後才出現在清單」的檢查）。
+- 理由：沒有內容的空對話不該佔清單；建立時機延到真的有訊息，標題也能直接用系統產生的。
+- 替代方案：後端改成在第一則訊息時才建立對話（要改 `/chat`、`/pdf-run`、生圖與附件上傳的路由，範圍大，不採用）。
+- PO 狀態：PO 提出，待 PO 執行測試確認
+
+### D-056　start.bat 等系統就緒後才開啟瀏覽器
+- 日期：2026-12-07
+- 角色：【BE 小核】、【QA 小測】
+- 關聯：`docs/guides/windows-launcher-spec.md` 步驟 8、9；CLAUDE.md #20
+- 問題（PO 2026-12-07）：「>> 正在開啟預設瀏覽器」在啟動後固定 3 秒就執行，後端／前端常常還沒起來，瀏覽器先打開一個連不上的頁面。原本的寫法也不符合規格書「等到可連線；然後開啟預設瀏覽器」。
+- 決定（AI 未執行測試，待 PO 執行）：
+  1. `scripts/launcher.py` 開瀏覽器的執行緒改成每 1 秒輪詢一次，**後端 `http://127.0.0.1:8000/api/health` 回 2xx** 且 **前端 `http://127.0.0.1:5173` 有 HTTP 回應** 後，才印出「系統已就緒，正在開啟預設瀏覽器」並開啟。
+  2. 最多等 120 秒（`BROWSER_WAIT_TIMEOUT`）；逾時就不開瀏覽器，印出哪一個沒就緒並提示手動開啟網址。等待期間後端或前端程序結束也不開。
+  3. 輪詢不經過系統 Proxy（避免 127.0.0.1 被轉送）；在背景執行緒進行，`[BE]`／`[FE]` 輸出與 Ctrl+C 停止都不受影響；`--no-browser` 行為不變。
+- 測試：後端 `tests/test_launcher_browser_wait.py`（T-56-01 ~ T-56-04，假的輪詢結果與本機臨時 HTTP 伺服器，不啟動真實服務、不開瀏覽器）。
+- 理由：固定等待秒數在第一次啟動或電腦較慢時一定不夠；輪詢實際回應最準。
+- 替代方案：加長固定等待秒數（快的時候白等、慢的時候還是不夠，不採用）；逾時仍照開瀏覽器（使用者會看到連不上的頁面，不採用）。
+- PO 狀態：待 PO 執行測試確認
+
 ### D-055　2026-12-06 全系統掃描的 12 個問題修正
 - 日期：2026-12-06
 - 角色：【BE 小核】、【FE 小管】、【QA 小測】

@@ -138,6 +138,55 @@ def release_port(port: int) -> bool:
     return port_ok
 
 
+BACKEND_HEALTH_URL = "http://127.0.0.1:8000/api/health"
+FRONTEND_URL = "http://127.0.0.1:5173"
+BROWSER_WAIT_TIMEOUT = 120  # 秒：等待前後端就緒的上限
+BROWSER_POLL_INTERVAL = 1.0  # 秒：輪詢間隔
+
+
+def is_url_responding(url: str, require_ok: bool = False, timeout: float = 2.0) -> bool:
+    """
+    對本機網址送出 GET（D-056）。
+    - require_ok=True：必須回 2xx（後端 /api/health，依 windows-launcher-spec 步驟 8）
+    - require_ok=False：只要伺服器有回應 HTTP（不論狀態碼）就視為已啟動（前端 vite）
+    """
+    import urllib.request
+    import urllib.error
+    # 不經過系統 Proxy，避免 127.0.0.1 被轉送
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url, timeout=timeout):
+            return True
+    except urllib.error.HTTPError:
+        return not require_ok
+    except Exception:
+        return False
+
+
+def wait_until_ready(targets, timeout: float, procs=(), interval: float = BROWSER_POLL_INTERVAL) -> bool:
+    """
+    輪詢等待所有目標網址都能回應（D-056）。targets 為 (名稱, 網址, 是否必須 2xx) 的清單。
+    - 全部就緒：回傳 True
+    - 逾時，或任一子程序已結束：印出原因並回傳 False
+    """
+    deadline = time.monotonic() + timeout
+    pending = list(targets)
+    while pending:
+        if any(p.poll() is not None for p in procs):
+            print("\n>> 後端或前端程序已結束，不自動開啟瀏覽器。")
+            return False
+        pending = [t for t in pending if not is_url_responding(t[1], require_ok=t[2])]
+        if not pending:
+            return True
+        if time.monotonic() >= deadline:
+            names = "、".join(f"{name} ({url})" for name, url, _ in pending)
+            print(f"\n>> [注意] 等待 {int(timeout)} 秒後仍未就緒：{names}")
+            print(f"   不自動開啟瀏覽器，請確認上方 [BE] / [FE] 輸出，就緒後手動開啟 {FRONTEND_URL}")
+            return False
+        time.sleep(interval)
+    return True
+
+
 def read_env_llm_mode() -> str:
     """讀取 AI_platform/.env 中的 LLM_MODE（只讀這一個值，不輸出任何其他內容）"""
     env_file = BASE_DIR / ".env"
@@ -378,13 +427,24 @@ def main():
     t1.start()
     t2.start()
 
-    # 自動開啟瀏覽器
+    # 自動開啟瀏覽器：等後端與前端都能回應後才開啟（輪詢，逾時不開）
     if not args.no_browser:
         def open_browser():
-            time.sleep(3)
+            targets = [("後端", BACKEND_HEALTH_URL, True), ("前端", FRONTEND_URL, False)]
+            print(
+                f"\n>> 等待系統就緒後再開啟瀏覽器（最多 {BROWSER_WAIT_TIMEOUT} 秒）："
+                f"{BACKEND_HEALTH_URL}、{FRONTEND_URL}"
+            )
+            ready = wait_until_ready(
+                targets,
+                timeout=BROWSER_WAIT_TIMEOUT,
+                procs=[be_proc, fe_proc],
+            )
+            if not ready:
+                return
             import webbrowser
-            print("\n>> 正在開啟預設瀏覽器: http://127.0.0.1:5173")
-            webbrowser.open("http://127.0.0.1:5173")
+            print(f"\n>> 系統已就緒，正在開啟預設瀏覽器: {FRONTEND_URL}")
+            webbrowser.open(FRONTEND_URL)
         threading.Thread(target=open_browser, daemon=True).start()
 
     try:
