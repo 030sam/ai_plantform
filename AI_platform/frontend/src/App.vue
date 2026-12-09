@@ -6,7 +6,8 @@ import DashboardView from './views/DashboardView.vue';
 import KeysView from './views/KeysView.vue';
 import ModesView from './views/ModesView.vue';
 import GalleryView from './views/GalleryView.vue';
-import OnboardingModal from './components/OnboardingModal.vue';
+import GuidedTour from './components/tour/GuidedTour.vue';
+import { TOUR_STORAGE_KEY, TOUR_VERSION } from './components/tour/tourSteps';
 import { useTheme } from './composables/useTheme';
 import { RESTORE_TAB_KEY, restoredValue, writeRestoreValue } from './utils/pageRestore';
 
@@ -22,24 +23,39 @@ function initialTab(): AppTab {
 const currentTab = ref<AppTab>(initialTab());
 watch(currentTab, (tab) => writeRestoreValue(RESTORE_TAB_KEY, tab), { immediate: true });
 const showOnboarding = ref(false);
+// D-060：導覽會自動切換分頁；按「跳過」時回到開始導覽前的分頁
+const tabBeforeTour = ref<AppTab>('chat');
 
 // 目前只有首頁(對話室)支援淺色/深色；其他頁面維持原本的深色
 const { theme } = useTheme();
 const layoutTheme = computed(() => (currentTab.value === 'chat' ? theme.value : 'dark'));
 
-function handleNavigateTab(tab: 'chat' | 'dashboard' | 'keys' | 'modes') {
+function handleNavigateTab(tab: AppTab) {
   currentTab.value = tab;
+}
+
+function openTour() {
+  tabBeforeTour.value = currentTab.value;
+  showOnboarding.value = true;
+}
+
+function closeTour(reason: 'finish' | 'skip') {
+  showOnboarding.value = false;
+  if (reason === 'skip') currentTab.value = tabBeforeTour.value;
 }
 
 onMounted(() => {
   // 檢查是否初次進入 (若尚未完成則自動展開新手指引)
   try {
-    const completed = localStorage.getItem('ai_platform_onboarding_completed');
-    if (!completed) {
-      showOnboarding.value = true;
+    // D-060：存的不是目前導覽版本（沒看過，或只看過舊版新手指引）就自動開一次
+    const completed = localStorage.getItem(TOUR_STORAGE_KEY);
+    if (completed !== TOUR_VERSION) {
+      openTour();
     }
   } catch (err) {
+    // 讀不到紀錄（例如瀏覽器封鎖儲存空間）時當作第一次使用，一樣開啟導覽
     console.error('檢查新手指引紀錄失敗:', err);
+    openTour();
   }
 });
 </script>
@@ -96,8 +112,8 @@ onMounted(() => {
 
         <button
           class="guide-btn"
-          @click="showOnboarding = true"
-          title="開啟新手指引教學"
+          title="開啟新手導覽：逐一框出畫面上的功能並說明"
+          @click="openTour"
         >
           <Lightbulb :size="15" class="guide-icon" /> 新手指引
         </button>
@@ -113,10 +129,11 @@ onMounted(() => {
       <GalleryView v-else-if="currentTab === 'gallery'" />
     </main>
 
-    <!-- 新手引導互動視窗 (初次開啟或點擊指引觸發，可隨時跳過) -->
-    <OnboardingModal
+    <!-- D-060：畫面聚焦式新手導覽 (初次開啟或點擊「新手指引」觸發，可隨時跳過) -->
+    <GuidedTour
       :is-open="showOnboarding"
-      @close="showOnboarding = false"
+      :current-tab="currentTab"
+      @close="closeTour"
       @navigate-tab="handleNavigateTab"
     />
   </div>
