@@ -177,6 +177,38 @@ describe('useConversations', () => {
     expect(c.sidebarConversations.value.map((x: any) => x.id)).toEqual([11]);
   });
 
+  it('後端不列出沒有訊息的新對話時，這次建立的隱藏對話仍保留在本機、不顯示在左側（D-063）', async () => {
+    mockFetch({
+      'POST /api/conversations': () => jsonResponse({ id: 12, title: '新對話', mode_id: 3 }),
+      // 後端清單不含還沒有訊息的「新對話」
+      'GET /api/conversations': () => jsonResponse([{ id: 8, title: '舊' }]),
+      'GET /api/conversations/12/messages': () => jsonResponse([]),
+    });
+    const deps = makeDeps({ activeConvId: ref<number | null>(8) });
+    const c = useConversations(deps);
+    await c.createNewConversation();
+    await c.loadConversations();
+    await c.loadConversations();
+    expect(deps.activeConvId.value).toBe(12);
+    expect(c.conversations.value.map((x: any) => x.id)).toEqual([12, 8]);
+    expect(c.conversations.value[0].mode_id).toBe(3);
+    expect(c.sidebarConversations.value.map((x: any) => x.id)).toEqual([8]);
+    expect(c.activeConvTitle.value).toBe('新對話');
+  });
+
+  it('重新整理後，上次附了檔案但沒送出的空白對話不會出現在清單（D-063）', async () => {
+    // 模擬重新整理：還原的對話 id 指向後端不列出的空白對話，清單只有舊對話
+    mockFetch({
+      'GET /api/conversations': () => jsonResponse([{ id: 8, title: '舊' }]),
+      'GET /api/conversations/8/messages': () => jsonResponse([]),
+    });
+    const deps = makeDeps();
+    const c = useConversations(deps);
+    await c.loadConversations();
+    await vi.waitFor(() => expect(deps.activeConvId.value).toBe(8));
+    expect(c.sidebarConversations.value.map((x: any) => x.id)).toEqual([8]);
+  });
+
   it('刪除目前對話會清掉它的狀態並切到下一個', async () => {
     mockFetch({
       'DELETE /api/conversations/1': () => new Response(null, { status: 204 }),

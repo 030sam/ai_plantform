@@ -208,6 +208,7 @@
 | 「無法連線資料庫進行遷移檢查」 | MySQL 沒啟動或 `.env` 密碼不對 | 先執行選項 5 |
 | `Can't locate revision identified by '000X_...'` | 資料庫比目前的程式新（例如程式退回舊版） | 把程式更新到最新版；不要手動刪 `alembic_version` |
 | `Table '...' already exists`、`Duplicate column name` | 之前遷移做到一半 | 先備份（`AI_platform\scripts\backup_db.bat`），把完整訊息回報，不要自己刪資料表 |
+| 備份時出現錯誤 1227 或 `column_masking_policy` | MySQL 26 的 mysqldump 需要 ai_platform 帳號沒有的權限 | 照畫面提示輸入 MySQL root 密碼重試，或執行 `backup_db.bat --root`（D-063；密碼不會保存） |
 | 備份時「找不到 mysqldump 執行檔」 | MySQL 的 `bin` 不在 PATH 也不在預設位置 | 執行 `backup_db.bat --mysqldump-path "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysqldump.exe"` |
 
 ### 【進階安裝（選用）】
@@ -322,6 +323,8 @@
 - AI 不會執行 `setup.bat`；要不要安裝、下載，都由你自己決定（CLAUDE.md #14、#26）。
 
 ## 驗收（選做）
+
+PO 2026-12-10 回報：S-01 ~ S-05 與 S-07（換電腦搬移資料）已完成（D-063）；S-06 仍為選做。
 
 | ID | 項目 | 通過條件 |
 |---|---|---|

@@ -1,7 +1,7 @@
 import datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, exists, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 from app.core.database import get_db
@@ -14,9 +14,12 @@ from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/conversations", tags=["Conversations"])
 
+# 建立對話時的預設標題；第一則訊息送出後 chat／pdf-run／生圖會依內容改名
+DEFAULT_TITLE = "新對話"
+
 
 class ConversationCreate(BaseModel):
-    title: Optional[str] = "新對話"
+    title: Optional[str] = DEFAULT_TITLE
     mode_id: Optional[int] = None
 
 
@@ -52,7 +55,13 @@ class MessageResponse(BaseModel):
 
 @router.get("", response_model=List[ConversationResponse])
 async def list_conversations(db: AsyncSession = Depends(get_db)):
-    stmt = select(Conversation).order_by(
+    # D-063（D-057 後續）：附了圖片或 PDF 卻沒送出時，對話已建立但沒有任何訊息。
+    # 這種「標題仍是預設、一則訊息都沒有」的對話不列在清單（資料保留在資料庫，不刪除），
+    # 重新整理後就不會多出空的「新對話」。使用者改過名字的對話照常顯示。
+    has_message = exists().where(Message.conversation_id == Conversation.id)
+    stmt = select(Conversation).where(
+        or_(Conversation.title != DEFAULT_TITLE, has_message)
+    ).order_by(
         Conversation.is_pinned.desc(),
         Conversation.updated_at.desc(),
     )
@@ -80,7 +89,7 @@ async def _ensure_mode_exists(db: AsyncSession, mode_id: Optional[int]) -> None:
 async def create_conversation(req: ConversationCreate, db: AsyncSession = Depends(get_db)):
     await _ensure_mode_exists(db, req.mode_id)
     conv = Conversation(
-        title=req.title or "新對話",
+        title=req.title or DEFAULT_TITLE,
         mode_id=req.mode_id,
         is_pinned=False,
     )

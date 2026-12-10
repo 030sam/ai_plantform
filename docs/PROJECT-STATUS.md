@@ -1,6 +1,6 @@
 # PROJECT-STATUS — 專案總進度總覽（活文件）
 
-> **更新日期**：2026-12-10  
+> **更新日期**：2026-12-10（D-063 寫入待測試）  
 > **最新測試（2026-12-10，PO 執行）**：D-057、D-058 測試通過後的提交前全量：後端 **294 passed**；前端 **30 files / 177 tests passed**（前一基準：2026-12-09 D-059 後端 292、前端 172；2026-12-06 D-055 後端 260；2026-12-02 D-048 後端 205、前端 22 files / 130 tests）。  
 > **最新提交基準**：`1203c98`（master，2026-12-10）D-058 setup.bat＋自架 LLM 指南；`54894b4`（D-057 新增對話延後建立）；`ae908ae`（D-061、D-062）；再前：`a084724`（D-059 所有模型思考）、`2dd72f9`（D-060 聚焦式新手導覽）、`8f21661`（D-056 啟動器等就緒才開瀏覽器）、`8a5f309`（D-051 ~ D-055）、`b36f665`（D-049 生圖、D-050 網頁搜尋）、`c669e00`（D-048）、`5a54d39`（D-046、D-047）、`f639eb7`（D-043、D-044）、`bcedc4e`（第三階段第一批 D-038 ~ D-042）。  
 > **目前定位**：**Phase 1、Phase 2 與 HANDOFF 健檢修復（`P-01 ~ P-25`）已全部完成；Phase 3 第一批（模組 A 長文件問答、B 完整用量儀表板、C 掃描檔 OCR）已完成並提交 `bcedc4e`，P3-14 驗收完成（`docs/reports/acceptance-phase-3.md`，PO 2026-11-29 確認），V-A1 實測後相似度門檻預設改為 0.82（D-044），已一併提交 `f639eb7`（master）。2026-11-30 PO 核准第二批：D 圖片輸入、G 情境式快捷欄（模型建議）（D-045），E、F 延後；D、G 已完成並提交 `5a54d39`（D-046、D-047，PO 測試通過）。2026-12-02 PO 核准並完成 D-048（換模型重跑並排顯示、重新生成、編輯訊息；PO 測試通過，已提交 `c669e00`）。2026-12-02 PO 核准 E 生圖（只接自架生圖網址，D-049）與 F 網頁搜尋（Tavily，D-050），2026-12-05 PO 提交 `b36f665`（master）。2026-12-05 ~ 12-10 陸續完成 D-051 ~ D-062（快捷欄、思考過程、搜尋關鍵字整理、停止收尾、全系統掃描 12 項修正、啟動器等待、新增對話延後建立、setup.bat 一鍵安裝、所有模型思考、聚焦式新手導覽、各模型功能盤點、Claude 模型更新），全部 PO 測試通過。**
@@ -26,11 +26,12 @@
 | **修正：生成完仍回「對話還在產生回覆」** | D-054（2026-12-05 PO 回報） | 停止生成／重新整理頁面時收尾被取消、回覆卡在 streaming；改為收尾在獨立 task 跑完，並在送出 done 前先寫好最終狀態（`/chat`、重跑／重新生成／編輯、`/pdf-run`） | `[x]` **完成，已提交 `8a5f309`（2026-12-06）**；PO 測試通過（2026-12-10 全量：後端 294、前端 30 files / 177 tests）（`test_stream_finalize.py`） | `docs/DECISIONS.md` D-054 |
 | **修正：2026-12-06 全系統掃描 12 項** | D-055（2026-12-06 PO「可以直接幫我都修好嗎?」） | 停止後狀態與忙碌判斷改用記憶體登記、`/chat` 補忙碌檢查、對話模式選單（System Prompt 生效）、沒收到 done 的提示、PDF 中途錯誤送 done、停止時關閉上游、關鍵字長度上限、錯誤分類、Host 檢查、`sk-` 遮罩、思考標籤沒結束當答案、文件補記 | `[x]` **完成，已提交 `8a5f309`（2026-12-06）**；PO 測試通過（2026-12-10 全量：後端 294、前端 30 files / 177 tests）（`test_scan_fixes_d055.py`、`ChatScanFixes.spec.ts`） | `docs/DECISIONS.md` D-055 |
 | **對話體驗：新增對話延後建立** | D-057（2026-12-07 PO 提出） | 按「新增對話」只回到空白畫面；送出第一則訊息才建立對話，出現在左側清單時已用系統產生的標題 | `[x]` **完成，PO 測試通過**（2026-12-10：2 files / 14 tests passed，全量後端 294、前端 177）；已提交 `54894b4`（2026-12-10） | `docs/DECISIONS.md` D-057 |
-| **一鍵安裝 setup.bat** | D-058（2026-12-07 PO 提出） | 根目錄 `setup.bat` 選單分「必要安裝」（1 一次全裝；2 ~ 9：Python、Node.js、VC++、MySQL＋建資料庫、`.env`、後端、前端、遷移）與「進階安裝」（10 一次全裝；11 ~ 13：Tesseract、Embedding、長路徑），另有 A 全部、健檢、修復、常見問題、啟動；缺少前置軟體時直接詢問安裝；工作在 `scripts/setup_tasks.py` | `[x]` **完成，PO 測試通過**（2026-12-10：`test_setup_tasks.py` 17 passed，全量後端 294、前端 177）；已提交 `1203c98`（2026-12-10，含自架 LLM 指南）（手動驗收 S-01 ~ S-05 見 `docs/guides/setup-windows.md`，選做） | `docs/DECISIONS.md` D-058 |
+| **一鍵安裝 setup.bat** | D-058（2026-12-07 PO 提出） | 根目錄 `setup.bat` 選單分「必要安裝」（1 一次全裝；2 ~ 9：Python、Node.js、VC++、MySQL＋建資料庫、`.env`、後端、前端、遷移）與「進階安裝」（10 一次全裝；11 ~ 13：Tesseract、Embedding、長路徑），另有 A 全部、健檢、修復、常見問題、啟動；缺少前置軟體時直接詢問安裝；工作在 `scripts/setup_tasks.py` | `[x]` **完成，PO 測試通過**（2026-12-10：`test_setup_tasks.py` 17 passed，全量後端 294、前端 177）；已提交 `1203c98`（2026-12-10，含自架 LLM 指南）；手動驗收 S-01 ~ S-05 與搬移資料 PO 2026-12-10 回報已完成 | `docs/DECISIONS.md` D-058 |
 | **對話體驗：所有模型都能用思考** | D-059（2026-12-09 PO 提出） | 「思考：開／關」擴大到所有模型：先用已知能力資訊判斷（LiteLLM 內附資料、模型註冊表 `supports_thinking`、LM Studio `/api/v1/models`、Ollama `/api/show`、llama.cpp `/props`，不發訊息測試），能思考才顯示；雲端送 `reasoning_effort`（LiteLLM 轉各家參數），自架送 `chat_template_kwargs`／Ollama `reasoning_effort`；固定思考的模型顯示「固定開」；新 API `/api/thinking-models/check` | `[x]` **完成，PO 測試通過（2026-12-09），已提交 `a084724`**（新增後端 `test_thinking_support.py`、改寫前端 `ChatThinking.spec.ts`；實機確認見 V-59，選做） | `docs/DECISIONS.md` D-059 |
 | **新手指引改成畫面聚焦式導覽** | D-060（2026-12-09 PO 提出） | 右上角「新手指引」改為 17 步導覽：自動切分頁、框出功能元件並把其他畫面變暗、旁邊說明作用；找不到元件（如目前模型沒有思考按鈕）時置中說明；取代 `OnboardingModal.vue` | `[x]` **完成，PO 測試通過**（2026-12-09：2 files / 20 tests passed；新增前端 `GuidedTour.spec.ts`、改寫 `AppOnboarding.spec.ts`；舊的 `OnboardingModal.vue` 與其測試已刪除）；已提交 `2dd72f9`（2026-12-09） | `docs/DECISIONS.md` D-060 |
 | **盤點各模型能不能用所有功能** | D-061（2026-12-09 PO 提出） | 修正雲端 Gemma 4 模型代碼（`gemma-4-31b-it`、`gemma-4-26b-a4b-it`）並改為可看圖；自架模型勾選「支援看圖」後可做視覺模型 OCR；生圖面板寫明跟對話模型無關；移除已停用的 Claude 3.x；查證 Google 生圖 API 沒有免費額度（不做） | `[x]` **完成，PO 測試通過（2026-12-09～10），已提交 `ae908ae`**（`test_pdf_ocr.py` T-61-01、`test_model_registry.py`、`ChatImageGeneration.spec.ts`） | `docs/DECISIONS.md` D-061 |
 | **加入所有可用的 Claude 模型** | D-062（2026-12-10 PO 提出） | 模型清單、註冊表、模式選單加入 Fable／Mythos 5.2 ~ 5、Opus 5.5 ~ 4.6、Sonnet 5 與 4.6、Haiku 5.5 與 4.5（context 維持 200,000）；Fable 5.2／Mythos 5.2 需先填單價 | `[x]` **完成，PO 測試通過（2026-12-10：28 passed），已提交 `ae908ae`**（`test_model_registry.py`） | `docs/DECISIONS.md` D-062 |
+| **修正盤點出的剩餘問題** | D-063（2026-12-10 PO「你可以幫我都修一修嗎?」） | `backup_db.py` 錯誤 1227（不用 `--single-transaction`，權限不足時改問 root 密碼）；附圖／PDF 沒送出不再留下空白「新對話」；長文件問答回答下方列出引用頁碼；`ChatView.vue` 拆分（115 KB → 63 KB：`usePdfFlow`、`useAnswerActions`、`useTierConfirm`、`ChatView.css`，行為不變）；線上使用指南補新手導覽與 `start.bat` 模擬模式 | `[~]` **程式完成，待 PO 測試** | `docs/DECISIONS.md` D-063 |
 | **Phase 3 延後 / 範圍外** | 未核准 | 雲端 Embedding、續傳、分支對話等 | `[ ]` **未開始** | 見下方 §5 |
 
 ---
@@ -90,8 +91,7 @@
 - 結構化擷取、文件比較、表格／圖表解讀
 - 雲端 Embedding（目前長文件問答用本地 e5-small）
 - 對話自動摘要壓縮、Map-Reduce 中斷後斷點續傳、分支對話、使用者自存自訂功能
-- 長文件問答在回答下方另外列出引用頁碼（D-041 記為尚未做）
 
-已完成、不再列入：OCR（D-042）、長文件問答（D-041）、完整儀表板（D-040）、依 Key 分帳（P3-06）、圖片輸入（D-046）、情境式快捷欄（D-047）、重新生成與編輯（D-048）、生圖與圖片庫（D-049）、網頁搜尋（D-050）。
+已完成、不再列入：OCR（D-042）、長文件問答（D-041；引用頁碼 D-063）、完整儀表板（D-040）、依 Key 分帳（P3-06）、圖片輸入（D-046）、情境式快捷欄（D-047）、重新生成與編輯（D-048）、生圖與圖片庫（D-049）、網頁搜尋（D-050）。
 
-已知待修：`scripts/backup_db.py` 仍使用 `--single-transaction`，在 MySQL 26.10 以 `ai_platform` 帳號執行會出現錯誤 1227（setup.bat 的 E 匯出已改用 root，不受影響）。
+已修正：`scripts/backup_db.py` 錯誤 1227（D-063，待 PO 測試）。

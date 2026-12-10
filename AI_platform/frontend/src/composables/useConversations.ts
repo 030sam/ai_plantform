@@ -18,6 +18,7 @@ const DEFAULT_TITLE = '新對話';
  * D-057（PO 2026-12-07）：按「新增對話」只回到空白畫面，不建立對話、不出現在左側清單。
  * 送出第一則訊息（或附圖、上傳 PDF 需要對話 id）時才建立；建立後先隱藏，
  * 第一則訊息送出（後端已依內容命名）後才顯示在清單，標題用系統產生的標題。
+ * D-063：附圖／PDF 後沒送出就重新整理，後端清單本身就不列出這種沒有訊息的「新對話」。
  */
 export interface ConversationsDeps {
   activeConvId: Ref<number | null>;
@@ -75,7 +76,13 @@ export function useConversations(deps: ConversationsDeps) {
     try {
       const res = await fetch('/api/conversations');
       if (res.ok) {
-        conversations.value = await res.json();
+        const fetched: ConversationItem[] = await res.json();
+        // D-063：後端不列出「還沒有任何訊息的新對話」；這次頁面建立、還沒送出訊息的隱藏對話保留在本機清單
+        // （仍不顯示在左側），讓目前對話的標題、模式等資訊不因重新載入清單而遺失
+        const keptHidden = conversations.value.filter(
+          (c) => hiddenConvIds.value.has(c.id) && !fetched.some((f) => f.id === c.id)
+        );
+        conversations.value = keptHidden.length > 0 ? [...keptHidden, ...fetched] : fetched;
         // D-057：後端已依第一則訊息改名的隱藏對話，改為顯示（例如生圖、PDF 功能完成後重新載入清單）
         const renamed = conversations.value.filter(
           (c) => hiddenConvIds.value.has(c.id) && c.title !== DEFAULT_TITLE

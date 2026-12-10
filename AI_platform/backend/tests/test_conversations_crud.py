@@ -97,3 +97,28 @@ async def test_conversation_pin_rename_and_delete(db_session):
     await delete_conversation(c1.id, db_session)
     after_del = await list_conversations(db_session)
     assert [c.id for c in after_del] == [c2.id]
+
+
+@pytest.mark.asyncio
+async def test_empty_default_conversation_is_not_listed(db_session):
+    """D-063（D-057 後續）：附了圖片／PDF 但沒送出時建立的空白「新對話」不列在清單；
+    有訊息或改過名字的對話照常顯示，資料不刪除。"""
+    from app.models.messages import Message
+
+    named = await create_conversation(ConversationCreate(title="有名字的空對話"), db_session)
+    empty = await create_conversation(ConversationCreate(), db_session)
+    with_msg = await create_conversation(ConversationCreate(), db_session)
+    db_session.add(Message(conversation_id=with_msg.id, role="user", status="completed",
+                           content_blocks=[{"type": "text", "text": "你好"}]))
+    await db_session.commit()
+
+    listed_ids = {c.id for c in await list_conversations(db_session)}
+    assert named.id in listed_ids
+    assert with_msg.id in listed_ids
+    assert empty.id not in listed_ids
+    # 資料仍在資料庫（只是不列出）
+    assert await db_session.get(Conversation, empty.id) is not None
+
+    # 使用者手動改名後就會顯示
+    await update_conversation(empty.id, ConversationUpdate(title="手動命名"), db_session)
+    assert empty.id in {c.id for c in await list_conversations(db_session)}

@@ -18,6 +18,23 @@
 
 ## 紀錄
 
+### D-063　修正盤點出的剩餘問題：備份錯誤 1227、附檔沒送出的空白新對話、長文件問答引用頁碼、拆分 ChatView
+- 日期：2026-12-10
+- 角色：【BE 小核】、【BE 小料】、【FE 小管】、【FE 小介】、【QA 小測】
+- 關聯：D-058 第 12 點（MySQL 26 匯出權限）、D-057（新增對話延後建立）、D-041 第 8 點（引用頁碼尚未做）、D-037（P-12 拆分 ChatView）、D-060（新手導覽）；CLAUDE.md #11、#19、#20、#22
+- 問題（PO 2026-12-10）：2026-12-10 盤點的未解決問題「你可以幫我都修一修嗎?」；PO 同時回報 setup.bat 手動驗收 S-01 ~ S-05 與搬移資料都已做完。
+- 決定（AI 未執行測試、未呼叫真實 API，待 PO 執行）：
+  1. **備份錯誤 1227**（`scripts/backup_db.py`）：不再使用 `--single-transaction`（MySQL 26.10 需要 RELOAD／FLUSH_TABLES 權限），改用 mysqldump 預設的整庫鎖定讀取（ai_platform 在自己的資料庫有 LOCK TABLES 權限）；加上 `--no-tablespaces --set-gtid-purged=OFF --default-character-set=utf8mb4 --hex-blob`，以 `--result-file` 寫檔，並檢查結尾的「Dump completed」。遇到權限錯誤（1227、1142、1044 或 `column_masking_policy`）時，若在互動視窗執行，詢問一次 MySQL root 密碼後重試；密碼只寫進 `%TEMP%` 的暫存登入檔，用完即刪，不出現在指令列、畫面或 log（與 setup.bat 選單 E 相同做法）。新增 `--root`（直接用 root）與 `--no-root-fallback`。失敗時刪掉不完整的備份檔。
+  2. **附檔沒送出留下空白「新對話」**（D-057 的已知限制）：`GET /api/conversations` 不列出「標題仍是預設『新對話』且一則訊息都沒有」的對話（資料保留在資料庫，不刪除；改過名字的空對話照常顯示）。前端 `useConversations` 重新載入清單時，保留這次頁面建立、還沒送出訊息的隱藏對話在本機（仍不顯示在左側），目前對話的標題與模式不會因此遺失。附件檔案仍隨對話保存，刪除對話時一併刪除。
+  3. **長文件問答引用頁碼**（D-041 第 8 點）：回答下方新增「引用頁碼」列（例如「第 3–5、12 頁」），資料來自 assistant 訊息 `metadata.retrieval.passages` 已記錄的起訖頁碼（只有頁碼，不含原文，#22）；依頁碼排序，重疊或相連的範圍合併；產生中、沒有檢索資料的回答不顯示。純函式 `utils/retrievalCitations.ts`，顯示在 `MessageHistory.vue`。後端不變。
+  4. **拆分 ChatView.vue**（115 KB → 63 KB，畫面與行為不變）：PDF 工作區狀態、預估、`/pdf-run` 串流與輸入框夾帶 PDF 送出抽到 `composables/usePdfFlow.ts`；換模型再跑、重新生成、編輯訊息、後續用這份抽到 `composables/useAnswerActions.ts`；階梯價確認抽到 `composables/useTierConfirm.ts`；「連線中斷」訊息常數移到 `utils/streamInterrupted.ts`；樣式移到 `views/ChatView.css`（`<style scoped src>`，內容未改）。程式碼原樣搬移，原本直接讀寫 ChatView 變數的地方改經由 deps；範本（template）與 `data-testid` 未改，新手導覽的選擇器不受影響。
+  5. **使用指南**：線上 Claude Doc 補上聚焦式新手導覽（D-060）、`start.bat` 不帶參數固定是模擬模式（mock）、`setup.bat` 與 `backup_db.bat`、引用頁碼、空白新對話不再出現與備份錯誤排除；`docs/guides/user-guide.md` 同步。
+  6. **手動驗收**：PO 2026-12-10 回報 setup.bat 的 S-01 ~ S-05 與換電腦搬移資料（S-07）已完成，`setup-windows.md` 驗收表標示完成。
+- 測試：後端 `tests/test_backup_script.py` 新增 5 個（指令不含 `--single-transaction` 且有 MySQL 26 參數、權限錯誤改用 root 暫存登入檔且用完刪除、沒有 root 密碼時乾淨失敗不留檔、非權限錯誤不詢問、錯誤分類）；`tests/test_conversations_crud.py` 新增空白新對話不列出。前端新增 `utils/__tests__/retrievalCitations.spec.ts`、`components/__tests__/MessageHistoryCitations.spec.ts`；`composables/__tests__/useConversations.spec.ts` 新增 2 個。ChatView 拆分沿用既有 `views/__tests__/Chat*.spec.ts`（全部以畫面操作測試，未依賴內部變數）。
+- 理由：清掉 2026-12-10 盤點的程式問題；ChatView 拆分讓 PDF 流程與回答操作可以單獨閱讀與修改。
+- 替代方案：備份一律用 root（ai_platform 在 MySQL 8.4 新電腦上本來就能備份，不必每次輸入 root 密碼）；空白新對話在後端自動刪除（多個分頁同時開著時可能刪到別的分頁正在用的對話）。
+- PO 狀態：待 PO 執行測試
+
 ### D-062　加入 Anthropic 目前可用的所有 Claude 模型
 - 日期：2026-12-10
 - 角色：【BE 小核】、【FE 小管】、【QA 小測】
@@ -131,7 +148,7 @@
 - 測試：後端 `tests/test_setup_tasks.py`（`.env` 讀寫、連線字串、密碼規則、版本判斷、搬移資料的 `.env` 合併與暫存登入檔、以本機臨時 socket 測 MySQL 握手偵測；不安裝軟體、不連 MySQL）。手動驗收 S-01 ~ S-05 見 `docs/guides/setup-windows.md`。
 - 理由：`start.bat` 預設電腦已經有 Python、Node、MySQL 與專用帳號；新電腦要照三份文件手動做很多步驟，容易漏。
 - 替代方案：全部寫在批次檔（多程序、密碼輸入、MySQL 設定在批次檔很難寫得穩，不採用）；改用 Chocolatey（多裝一個工具，Windows 10／11 已內建 winget，不採用）；用 Docker 跑 MySQL（新電腦還要裝 Docker 與 WSL，不採用）。
-- PO 狀態：✅ PO 測試通過（2026-12-10：`test_setup_tasks.py` 17 passed；2026-12-10 PO 提交前全量測試：後端 294 passed、前端 30 files / 177 tests passed）；已提交 `1203c98`（master，2026-12-10）。手動驗收 S-01 ~ S-05 與第 12 點搬移資料實機操作為選做
+- PO 狀態：✅ PO 測試通過（2026-12-10：`test_setup_tasks.py` 17 passed；2026-12-10 PO 提交前全量測試：後端 294 passed、前端 30 files / 177 tests passed）；已提交 `1203c98`（master，2026-12-10）。手動驗收 S-01 ~ S-05 與第 12 點搬移資料實機操作：PO 2026-12-10 回報已完成（D-063）
 
 ### D-057　按「新增對話」不立刻建立對話，送出第一則訊息後才出現在清單
 - 日期：2026-12-07
@@ -426,7 +443,7 @@
   5. **問答流程**：`qa` 文件在 `doc_token_limit`（8,000）內維持原本 direct 全文；超過時（`retrieval_fallback`）改為檢索 top-K 段落，仍是**單次 direct 呼叫**（未新增 `retrieval_qa` pattern，沿用既有 direct 執行、斷線取消與 `usage_logs`），段落包在 `<retrieved_passages>`、每段標頭附頁碼，同名標籤先中和，問題只放指令區（#25）。相鄰段落合併、只接新內容避免重疊重複。
   6. **預估與 digest**：以實際送出的段落計算 Token；檢索簽章（模型＋段落編號＋分數）放進 `estimate_digest` 的 `extra`（#23），問題本來就在 params 內。`extra` 為空時 digest 與第二階段完全相同。預估回應新增 `retrieval`（段落數、每段頁碼／分數／Token、模型、總段數），**不含原文**。
   7. **錯誤**：最高相似度低於門檻 → 422 `RETRIEVAL_NO_MATCH`（不呼叫模型、不扣額度，AC-A2）；模型或套件未就緒 → 422 `EMBEDDING_NOT_READY`（訊息附下載指令，其他功能照常，AC-A5）。`/api/health` 新增 `embedding` 就緒狀態（不載入模型）。
-  8. **前端**：`qa` 卡片在長文件不再停用，顯示「段落檢索」與說明；預估卡顯示「將送出 N 段（第 x、y 頁）」；檢索錯誤顯示在問題輸入框旁。**尚未做**：回答下方另外列出引用頁碼（模型回答本身依提示詞附頁碼，assistant 訊息 metadata 已記錄檢索頁碼，可日後再加）。
+  8. **前端**：`qa` 卡片在長文件不再停用，顯示「段落檢索」與說明；預估卡顯示「將送出 N 段（第 x、y 頁）」；檢索錯誤顯示在問題輸入框旁。**尚未做**：回答下方另外列出引用頁碼（模型回答本身依提示詞附頁碼，assistant 訊息 metadata 已記錄檢索頁碼，可日後再加）。**D-063 已補上**回答下方的「引用頁碼」。
   9. **進度顯示**：建立索引期間沿用預估卡的「計算中」狀態，沒有另外的逐段進度（大型 PDF 第一次問答可能要等數十秒，之後重用索引）。
 - 測試：後端 `tests/test_pdf_retrieval_qa.py`（T-P3-01 ~ T-P3-08：段落切分與重疊、索引建立／重用／重建／損毀／刪除、排序與相鄰合併與簽章、找不到段落、標籤隔離、估算 API 不呼叫模型且不含原文、模型未就緒與健康檢查、執行時改用 `<retrieved_passages>` 與 digest 相容）；`conftest.py` 新增 autouse `use_fake_embedder`（測試一律用 FakeEmbedder，1024 維雜湊向量、門檻 0.15）；`test_pdf_quick_actions.py` T-P2-22 改為預期 `RETRIEVAL_NO_MATCH`。前端 `PdfQuickActions.spec.ts`、`PdfUploadAndEstimate.spec.ts` 新增長／短文件與檢索說明案例。
 - 理由：讓 50 頁以上的 PDF 也能問答，同時只把相關段落送給模型，省 Token、不必把全文送出；本地模型不需要額外的 API Key 或費用。

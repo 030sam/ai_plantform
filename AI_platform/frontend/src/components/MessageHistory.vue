@@ -6,6 +6,7 @@ import { attachmentContentUrl, formatMissingField, type StructuredErrorPayload }
 import { buildDisplayItems, answerLabels, isUsableAnswer, isPdfAnswer, hasFileBlock, isImageGenMessage } from '../utils/answerGroups';
 import { isSafeSourceUrl, type WebSearchSource } from '../api/webSearch';
 import ReasoningPanel from './ReasoningPanel.vue';
+import { retrievalPageRanges, formatPageRanges } from '../utils/retrievalCitations';
 
 export interface MessageContentBlock {
   type: string;
@@ -217,6 +218,12 @@ function hostOf(url: string): string {
   }
 }
 
+/** D-063（D-041 後續）：長文件問答送給模型的段落頁碼，例如「第 3–5、12 頁」 */
+function retrievalCitationText(msg: ChatMessage): string {
+  if (msg.role !== 'assistant' || msg.status === 'streaming') return '';
+  return formatPageRanges(retrievalPageRanges(msg.metadata?.retrieval));
+}
+
 /** D-049：生圖的使用者訊息標示尺寸 */
 function imageGenSize(msg: ChatMessage): string {
   const size = msg.metadata?.image_generation?.size;
@@ -402,6 +409,13 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
           </div>
         </div>
         <div v-else-if="getMessageText(msg)" class="message-body" v-html="renderMarkdown(getMessageText(msg))"></div>
+
+        <!-- D-063（D-041 後續）：長文件問答的引用頁碼（只有頁碼，不含原文，#22） -->
+        <div v-if="retrievalCitationText(msg)" class="pdf-citations" data-testid="message-citations">
+          <span class="pdf-citations-title">引用頁碼</span>
+          <span class="pdf-citations-pages" data-testid="message-citation-pages">{{ retrievalCitationText(msg) }}</span>
+          <span class="pdf-citations-note">（回答所依據的文件段落，可打開原檔核對）</span>
+        </div>
 
         <!-- D-050：網頁搜尋的來源（只有編號、標題、網址；新分頁開啟） -->
         <div v-if="msg.role === 'assistant' && webSearchSources(msg).length > 0" class="web-sources" data-testid="message-sources">
@@ -1019,6 +1033,33 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
 .edit-save:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* D-063：長文件問答引用頁碼 */
+.pdf-citations {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--t-border);
+  background: var(--t-surface-2);
+  font-size: 0.78rem;
+  color: var(--t-text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+}
+
+.pdf-citations-title {
+  font-weight: 600;
+}
+
+.pdf-citations-pages {
+  color: var(--t-text);
+}
+
+.pdf-citations-note {
+  color: var(--t-text-subtle);
 }
 
 /* D-050：網頁搜尋來源 */
