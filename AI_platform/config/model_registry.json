@@ -11,7 +11,11 @@
     "group": "分類說明，僅供閱讀",
     "note": "校正來源說明，僅供閱讀",
     "supports_vision": "可否看圖（第三階段視覺模型 OCR 用）；true 才會出現在 OCR 的模型選單。依供應商文件標記，不確定者為 false，可自行修改",
-    "supports_thinking": "選填（D-059）：手動指定能不能用「思考」開關。不寫就依 LiteLLM 內附資料判斷（目前所有模型都沒寫）；寫 true／false 會覆蓋 LiteLLM 的判斷"
+    "supports_thinking": "選填（D-059）：手動指定能不能用「思考」開關。不寫就依 LiteLLM 內附資料判斷（目前所有模型都沒寫）；寫 true／false 會覆蓋 LiteLLM 的判斷",
+    "input_price_per_m": "選填（D-064）：內建輸入單價（USD／每百萬 Token），必須和 output_price_per_m、price_source 一起寫。只填 PO 提供的官方價目；「模型單價管理」裡使用者填的單價優先，其次是這裡，最後才是 LiteLLM 內建價格表",
+    "output_price_per_m": "選填（D-064）：內建輸出單價（USD／每百萬 Token）",
+    "tier_threshold_tokens": "選填（D-064）：長上下文階梯門檻；要和 input_price_per_m_above、output_price_per_m_above 一起寫",
+    "price_source": "寫了內建單價就必填：單價來源說明"
   },
   "models": {
     "gemini-4-hydrogen": {
@@ -245,7 +249,10 @@
       "max_output_tokens": 128000,
       "default_thinking": null,
       "supports_vision": true,
-      "note": "D-062：Anthropic 目前可用模型（2026-12-10 查證）。原生 context 1M、輸出 128,000；context 比照 claude-sonnet-5-5 維持 200,000 以限制每次送出的歷史量與費用（D-034）。官方單價 US$8/US$40 每百萬 Token；LiteLLM 1.109.3 沒有這個模型的單價，付費金鑰請先到「模型單價管理」填入"
+      "note": "D-062：Anthropic 目前可用模型（2026-12-10 查證）。原生 context 1M、輸出 128,000；context 比照 claude-sonnet-5-5 維持 200,000 以限制每次送出的歷史量與費用（D-034）。官方單價 US$8/US$40 每百萬 Token；LiteLLM 1.109.3 沒有這個模型的單價，D-064 改為內建在本檔（使用者不必自填）",
+      "input_price_per_m": 8,
+      "output_price_per_m": 40,
+      "price_source": "Anthropic 官方價目表（PO 2026-12-10 提供，D-064）"
     },
     "claude-mythos-5-2": {
       "group": "Anthropic Claude 系列 (由新到舊)",
@@ -255,7 +262,10 @@
       "max_output_tokens": 128000,
       "default_thinking": null,
       "supports_vision": true,
-      "note": "D-062：Anthropic 目前可用模型（2026-12-10 查證）。原生 context 1M、輸出 128,000；context 比照 claude-sonnet-5-5 維持 200,000 以限制每次送出的歷史量與費用（D-034）。官方單價 US$8/US$40 每百萬 Token；LiteLLM 1.109.3 沒有這個模型的單價，付費金鑰請先到「模型單價管理」填入；限通過 Anthropic 驗證的組織使用"
+      "note": "D-062：Anthropic 目前可用模型（2026-12-10 查證）。原生 context 1M、輸出 128,000；context 比照 claude-sonnet-5-5 維持 200,000 以限制每次送出的歷史量與費用（D-034）。官方單價 US$8/US$40 每百萬 Token；LiteLLM 1.109.3 沒有這個模型的單價，D-064 改為內建在本檔（使用者不必自填）；限通過 Anthropic 驗證的組織使用",
+      "input_price_per_m": 8,
+      "output_price_per_m": 40,
+      "price_source": "Anthropic 官方價目表（PO 2026-12-10 提供，D-064）"
     },
     "claude-fable-5-1": {
       "group": "Anthropic Claude 系列 (由新到舊)",

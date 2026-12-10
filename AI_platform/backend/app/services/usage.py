@@ -63,8 +63,9 @@ async def resolve_model_pricing(db: AsyncSession, model: str) -> Optional[Dict[s
     查詢模型單價（每百萬 Tokens 之 USD 價格），嚴禁寫死常數或由 AI 編造單價 (P1-26 / Q20)。
     查詢順序：
     1. model_pricing 資料表（使用者填入；可選填階梯價）
-    2. LiteLLM 內建價格表（僅讀本機記憶體字典，不進行連網抓取；PO 2026-11-28 決定維持備援）
-    3. 皆查無時回傳 None
+    2. 模型註冊表內建單價（D-064；只填 PO 提供的官方價目，例如 LiteLLM 沒有的 claude-fable-5-2）
+    3. LiteLLM 內建價格表（僅讀本機記憶體字典，不進行連網抓取；PO 2026-11-28 決定維持備援）
+    4. 皆查無時回傳 None
     回傳的 "tiers" 為長上下文階梯價清單（依門檻由小到大）；單次請求輸入 Token 超過門檻時，
     該次請求的輸入與輸出全部改用該階單價計算（D-034）。
     """
@@ -91,7 +92,23 @@ async def resolve_model_pricing(db: AsyncSession, model: str) -> Optional[Dict[s
             "source_note": row.source_note,
         }
 
-    # 2. 次查 LiteLLM 內建字典（測試環境啟用 LITELLM_LOCAL_MODEL_COST_MAP=True 時不連外網）
+    # 2. 再查模型註冊表內建單價（D-064）；讀取失敗時略過，交給 LiteLLM
+    try:
+        from app.services.model_registry import load_price_overrides
+
+        override = load_price_overrides().get(model)
+    except Exception:
+        override = None
+    if override is not None:
+        return {
+            "input_price_per_m": override["input_price_per_m"],
+            "output_price_per_m": override["output_price_per_m"],
+            "tiers": [dict(t) for t in override["tiers"]],
+            "source": "registry",
+            "source_note": override["source_note"],
+        }
+
+    # 3. 次查 LiteLLM 內建字典（測試環境啟用 LITELLM_LOCAL_MODEL_COST_MAP=True 時不連外網）
     if os.environ.get("LLM_MODE") != "mock" or os.environ.get("LITELLM_LOCAL_MODEL_COST_MAP") == "True":
         try:
             import litellm

@@ -18,6 +18,22 @@
 
 ## 紀錄
 
+### D-064　Fable 5.2／Mythos 5.2 單價內建（模型註冊表可寫官方單價）
+- 日期：2026-12-10
+- 角色：【BE 小核】、【QA 小測】
+- 關聯：D-062 第 3 點（Fable 5.2／Mythos 5.2 LiteLLM 沒有單價）、D-019（未知單價防呆）、D-034（階梯價）、P1-26／Q20（單價不可由 AI 編造）
+- 問題（PO 2026-12-10）：「Fable 5.2 和 Mythos 5.2 的單價要你自己填」，並貼上 Anthropic 官方價目表（Fable 5.2、Mythos 5.2 輸入 US$8、輸出 US$40 每百萬 Token；Opus 5.5 $4／$20；Sonnet 5.5 $2／$10；Haiku 5.5 10 萬 Token 以下 $0.10／$0.50、以上 $0.50／$2.50）；「其餘 API 單價先這樣，有資料就填，沒有就沒關係」。
+- 對照：價目表上的 Opus 5.5、Sonnet 5.5、Haiku 5.5（含 10 萬 Token 階梯價）與 LiteLLM 1.109.3 內附單價相同，不需修改；只有 Fable 5.2／Mythos 5.2 缺。快取讀寫單價系統目前不計算，不填。
+- 決定（AI 未執行測試、未呼叫真實 API，待 PO 執行）：
+  1. `config/model_registry.json` 新增選填欄位 `input_price_per_m`、`output_price_per_m`（USD／每百萬 Token）、選填階梯 `tier_threshold_tokens`＋`input_price_per_m_above`＋`output_price_per_m_above`，寫了單價就必填 `price_source`。欄位填錯（只填一半、負數、沒寫來源）時後端啟動就報錯（`ModelRegistryError`）。這些欄位不進入執行期模型資訊，由 `model_registry.load_price_overrides()` 另外讀取。
+  2. `claude-fable-5-2`、`claude-mythos-5-2` 寫入 8／40，來源「Anthropic 官方價目表（PO 2026-12-10 提供，D-064）」。
+  3. `usage.resolve_model_pricing` 查詢順序改為：「模型單價管理」使用者填的單價 → 註冊表內建單價（來源 `registry`）→ LiteLLM 內建價格表 → 查無（`PRICE_UNKNOWN`）。使用者自填仍然優先，日後可以自行覆蓋。
+  4. 內建單價只放 PO 提供的官方價目，AI 不自行填其他模型。
+- 測試：後端 `tests/test_tiered_pricing.py` 新增 T-64-01 ~ T-64-05（Fable／Mythos 5.2 內建 8／40 且優先於 LiteLLM、使用者自填優先、沒寫內建單價的模型照舊查 LiteLLM 或查無、欄位驗證、階梯價格式）。
+- 理由：PO 要求不必自己填；放在註冊表和上限、看圖等資料一起維護，不寫死在程式裡。
+- 替代方案：用資料庫遷移在 `model_pricing` 預先寫入一列（會被當成「使用者設定」，且使用者刪除後就沒有備援，不採用）。
+- PO 狀態：PO 提出；待 PO 執行測試與提交
+
 ### D-063　修正盤點出的剩餘問題：備份錯誤 1227、附檔沒送出的空白新對話、長文件問答引用頁碼、拆分 ChatView
 - 日期：2026-12-10
 - 角色：【BE 小核】、【BE 小料】、【FE 小管】、【FE 小介】、【QA 小測】
@@ -44,7 +60,7 @@
 - 決定（AI 未執行測試、未呼叫真實 API，待 PO 執行）：
   1. `config/model_registry.json`、前端模型清單 `utils/modelCatalog.ts`（右下角模型選擇器與「換模型再跑」共用）、模式管理的預設模型選單 `ModesView.vue` 加入上面 15 個模型（Sonnet 5.5 原本就有），依新到舊排列；`supports_vision: true`。
   2. context 一律比照 `claude-sonnet-5-5` 維持 200,000（原生多為 1M），限制每次送出的歷史量與費用（D-034 的做法）；之後要放寬可改註冊表的 `context_window`。
-  3. 單價：除了 Fable 5.2／Mythos 5.2，LiteLLM 內附資料都有單價（含 Haiku 5.5 超過 10 萬 Token 的階梯價），付費金鑰可直接用；**Fable 5.2／Mythos 5.2 LiteLLM 沒有資料**，付費金鑰送出時會出現未知單價的提示（D-019），請先到「模型單價管理」填入 US$8／US$40 每百萬 Token。
+  3. 單價：除了 Fable 5.2／Mythos 5.2，LiteLLM 內附資料都有單價（含 Haiku 5.5 超過 10 萬 Token 的階梯價），付費金鑰可直接用；**Fable 5.2／Mythos 5.2 LiteLLM 沒有資料**，付費金鑰送出時會出現未知單價的提示（D-019），請先到「模型單價管理」填入 US$8／US$40 每百萬 Token。（2026-12-10 補記：D-064 已把這兩個模型的單價內建，不必再填。）
   4. Mythos 系列只開放給通過 Anthropic 驗證的組織，清單照列並在說明寫明；沒有資格的金鑰呼叫會被 Anthropic 拒絕，錯誤照常顯示。
   5. 思考開關沿用 D-059 的判斷（LiteLLM 內附資料）：Opus 5.5、Sonnet 5.5 固定開；Fable 5.2／Mythos 5.2 LiteLLM 沒有資料，依支援參數判斷成可切換，但這兩個模型本身一定會思考，關閉時也一樣會思考。LiteLLM 會把思考請求轉成 Anthropic 的 adaptive thinking（Haiku 4.5 轉成 budget_tokens），AI 在本機 LiteLLM 1.109.3 確認過轉換結果。
 - 測試：後端 `tests/test_model_registry.py` 新增檢查（15 個模型的供應商、LiteLLM 名稱、看圖、輸出上限）。

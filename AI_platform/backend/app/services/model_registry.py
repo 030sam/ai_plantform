@@ -38,6 +38,40 @@ def _positive_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
+def _non_negative_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+
+
+# D-064：內建單價（選填，每百萬 Token 的 USD 價格）。只能填 PO 提供的官方價目，AI 不可自行編造（P1-26 / Q20）。
+_PRICE_FIELDS = ("input_price_per_m", "output_price_per_m")
+_PRICE_TIER_FIELDS = ("tier_threshold_tokens", "input_price_per_m_above", "output_price_per_m_above")
+
+
+def _validate_price_fields(entry: Dict[str, Any], where: str) -> None:
+    has_base = [entry.get(f) is not None for f in _PRICE_FIELDS]
+    if any(has_base) and not all(has_base):
+        raise ModelRegistryError(f"{where} 的 input_price_per_m 與 output_price_per_m 必須一起填")
+    for field in _PRICE_FIELDS:
+        if entry.get(field) is not None and not _non_negative_number(entry.get(field)):
+            raise ModelRegistryError(f"{where} 的 {field} 必須是不小於 0 的數字")
+
+    has_tier = [entry.get(f) is not None for f in _PRICE_TIER_FIELDS]
+    if any(has_tier):
+        if not all(has_tier):
+            raise ModelRegistryError(f"{where} 的階梯價三個欄位（{'、'.join(_PRICE_TIER_FIELDS)}）必須一起填")
+        if not all(has_base):
+            raise ModelRegistryError(f"{where} 填了階梯價就必須同時填基本單價")
+        if not _positive_int(entry.get("tier_threshold_tokens")):
+            raise ModelRegistryError(f"{where} 的 tier_threshold_tokens 必須是正整數")
+        for field in ("input_price_per_m_above", "output_price_per_m_above"):
+            if not _non_negative_number(entry.get(field)):
+                raise ModelRegistryError(f"{where} 的 {field} 必須是不小於 0 的數字")
+
+    source = entry.get("price_source")
+    if all(has_base) and (not isinstance(source, str) or not source.strip()):
+        raise ModelRegistryError(f"{where} 填了內建單價就必須寫 price_source（單價來源）")
+
+
 def _validate_entry(name: str, entry: Any, path: Path) -> Dict[str, Any]:
     where = f"{path} 的模型「{name}」"
     if not isinstance(entry, dict):
@@ -64,6 +98,7 @@ def _validate_entry(name: str, entry: Any, path: Path) -> Dict[str, Any]:
     # D-059：supports_thinking 為選填布林（手動覆寫模型能不能思考），不寫就交給 LiteLLM 內附資料判斷
     if entry.get("supports_thinking") is not None and not isinstance(entry.get("supports_thinking"), bool):
         raise ModelRegistryError(f"{where} 的 supports_thinking 必須是 true 或 false")
+    _validate_price_fields(entry, where)
 
     return {
         "litellm_model": litellm_model.strip(),
@@ -135,4 +170,35 @@ def load_thinking_flags(path: Optional[str | Path] = None) -> Dict[str, bool]:
         value = (models.get(name) or {}).get("supports_thinking")
         if isinstance(value, bool):
             result[name] = value
+    return result
+
+
+def load_price_overrides(path: Optional[str | Path] = None) -> Dict[str, Dict[str, Any]]:
+    """
+    D-064：讀取有寫內建單價的模型（沒寫的模型不會出現在結果裡，交給 LiteLLM 內建價格表）。
+    回傳 {顯示名稱: {input_price_per_m, output_price_per_m, tiers, source_note}}，tiers 格式與 usage.resolve_model_pricing 相同。
+    格式錯誤時與 load_model_registry 一樣拋出 ModelRegistryError。
+    """
+    file_path = Path(path) if path else default_registry_path()
+    registry = load_model_registry(file_path)  # 先完整驗證（含單價欄位）
+    data = json.loads(file_path.read_text(encoding="utf-8"))
+    models = data.get("models") or {}
+    result: Dict[str, Dict[str, Any]] = {}
+    for name in registry:
+        entry = models.get(name) or {}
+        if entry.get("input_price_per_m") is None:
+            continue
+        tiers = []
+        if entry.get("tier_threshold_tokens") is not None:
+            tiers.append({
+                "threshold_tokens": int(entry["tier_threshold_tokens"]),
+                "input_price_per_m": float(entry["input_price_per_m_above"]),
+                "output_price_per_m": float(entry["output_price_per_m_above"]),
+            })
+        result[name] = {
+            "input_price_per_m": float(entry["input_price_per_m"]),
+            "output_price_per_m": float(entry["output_price_per_m"]),
+            "tiers": tiers,
+            "source_note": str(entry["price_source"]).strip(),
+        }
     return result

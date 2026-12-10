@@ -249,3 +249,133 @@ def test_registry_context_windows_not_above_litellm_reference():
     assert MODEL_REGISTRY["gemini-robotics-er-2-preview"]["context_window"] == 131_072
     assert MODEL_REGISTRY["gemini-2.5-pro"]["max_output_tokens"] == 65_536
     assert MODEL_REGISTRY["claude-sonnet-5-5"]["max_output_tokens"] == 128_000
+
+
+# ---------------------------------------------------------------------------
+# D-064：模型註冊表內建單價（Fable 5.2／Mythos 5.2 由 PO 提供官方價目，LiteLLM 1.109.3 沒有）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_registry_builtin_price_for_fable_mythos_5_2_t64_01(tier_session, monkeypatch):
+    """T-64-01：沒有自填單價時，Fable 5.2／Mythos 5.2 用註冊表內建 8/40，且優先於 LiteLLM。"""
+    import litellm
+
+    session, _ = tier_session
+    # 就算 LiteLLM 日後加了不同的價格，註冊表內建值仍優先
+    monkeypatch.setattr(
+        litellm,
+        "model_cost",
+        {"anthropic/claude-fable-5-2": {"input_cost_per_token": 9.9e-06, "output_cost_per_token": 9.9e-05}},
+    )
+    for name in ("claude-fable-5-2", "claude-mythos-5-2"):
+        p = await resolve_model_pricing(session, name)
+        assert p is not None, name
+        assert p["source"] == "registry"
+        assert p["input_price_per_m"] == pytest.approx(8.0)
+        assert p["output_price_per_m"] == pytest.approx(40.0)
+        assert p["tiers"] == []
+        assert "Anthropic" in (p["source_note"] or "")
+
+
+@pytest.mark.asyncio
+async def test_user_price_still_wins_over_registry_price_t64_02(tier_session, monkeypatch):
+    """T-64-02：使用者在「模型單價管理」填的單價優先於註冊表內建單價。"""
+    import litellm
+
+    session, _ = tier_session
+    monkeypatch.setattr(litellm, "model_cost", {})
+    session.add(ModelPricing(
+        provider="anthropic",
+        model="claude-fable-5-2",
+        input_price_per_m=7.0,
+        output_price_per_m=35.0,
+        source_note="使用者自填",
+    ))
+    await session.commit()
+    p = await resolve_model_pricing(session, "claude-fable-5-2")
+    assert p["source"] == "user"
+    assert p["input_price_per_m"] == pytest.approx(7.0)
+    assert p["output_price_per_m"] == pytest.approx(35.0)
+
+
+@pytest.mark.asyncio
+async def test_models_without_registry_price_still_use_litellm_t64_03(tier_session, monkeypatch):
+    """T-64-03：註冊表沒寫單價的模型照舊查 LiteLLM；兩邊都沒有就是 None（PRICE_UNKNOWN）。"""
+    import litellm
+    from app.services.model_registry import load_price_overrides
+
+    overrides = load_price_overrides()
+    assert {"claude-fable-5-2", "claude-mythos-5-2"} <= set(overrides)
+    assert "claude-sonnet-5-5" not in overrides
+
+    session, _ = tier_session
+    monkeypatch.setattr(
+        litellm,
+        "model_cost",
+        {"anthropic/claude-sonnet-5-5": {"input_cost_per_token": 2e-06, "output_cost_per_token": 1e-05}},
+    )
+    p = await resolve_model_pricing(session, "claude-sonnet-5-5")
+    assert p is not None and p["source"] == "litellm"
+    assert p["input_price_per_m"] == pytest.approx(2.0)
+
+    monkeypatch.setattr(litellm, "model_cost", {})
+    assert await resolve_model_pricing(session, "claude-sonnet-5-5") is None
+
+
+def _write_registry(tmp_path, extra):
+    import json
+
+    entry = {
+        "litellm_model": "anthropic/test-model",
+        "provider": "anthropic",
+        "context_window": 1000,
+        "max_output_tokens": 100,
+        "default_thinking": None,
+    }
+    entry.update(extra)
+    path = tmp_path / "model_registry.json"
+    path.write_text(json.dumps({"schema_version": 1, "models": {"test-model": entry}}), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"input_price_per_m": 1, "price_source": "x"},  # 只填輸入
+        {"input_price_per_m": 1, "output_price_per_m": 2},  # 沒寫來源
+        {"input_price_per_m": -1, "output_price_per_m": 2, "price_source": "x"},  # 負數
+        {"input_price_per_m": True, "output_price_per_m": 2, "price_source": "x"},  # 布林
+        {"input_price_per_m": 1, "output_price_per_m": 2, "price_source": "x", "tier_threshold_tokens": 500},  # 階梯不完整
+        {"tier_threshold_tokens": 500, "input_price_per_m_above": 2, "output_price_per_m_above": 4},  # 只有階梯
+    ],
+)
+def test_registry_price_fields_validated_t64_04(tmp_path, extra):
+    """T-64-04：內建單價欄位填錯時啟動就報錯，不會靜默用錯價格。"""
+    from app.services.model_registry import ModelRegistryError, load_model_registry
+
+    with pytest.raises(ModelRegistryError):
+        load_model_registry(_write_registry(tmp_path, extra))
+
+
+def test_registry_price_tier_parsed_t64_05(tmp_path):
+    """T-64-05：內建階梯價會轉成與 resolve_model_pricing 相同的 tiers 格式，且不進入執行期欄位。"""
+    from app.services.model_registry import load_model_registry, load_price_overrides
+
+    path = _write_registry(tmp_path, {
+        "input_price_per_m": 0.1,
+        "output_price_per_m": 0.5,
+        "tier_threshold_tokens": 100_000,
+        "input_price_per_m_above": 0.5,
+        "output_price_per_m_above": 2.5,
+        "price_source": "測試",
+    })
+    assert "input_price_per_m" not in load_model_registry(path)["test-model"]
+    assert load_price_overrides(path) == {
+        "test-model": {
+            "input_price_per_m": 0.1,
+            "output_price_per_m": 0.5,
+            "tiers": [{"threshold_tokens": 100_000, "input_price_per_m": 0.5, "output_price_per_m": 2.5}],
+            "source_note": "測試",
+        }
+    }
