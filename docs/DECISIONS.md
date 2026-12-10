@@ -33,7 +33,7 @@
 - 測試：後端 `tests/test_backup_script.py` 新增 5 個（指令不含 `--single-transaction` 且有 MySQL 26 參數、權限錯誤改用 root 暫存登入檔且用完刪除、沒有 root 密碼時乾淨失敗不留檔、非權限錯誤不詢問、錯誤分類）；`tests/test_conversations_crud.py` 新增空白新對話不列出。前端新增 `utils/__tests__/retrievalCitations.spec.ts`、`components/__tests__/MessageHistoryCitations.spec.ts`；`composables/__tests__/useConversations.spec.ts` 新增 2 個。ChatView 拆分沿用既有 `views/__tests__/Chat*.spec.ts`（全部以畫面操作測試，未依賴內部變數）。
 - 理由：清掉 2026-12-10 盤點的程式問題；ChatView 拆分讓 PDF 流程與回答操作可以單獨閱讀與修改。
 - 替代方案：備份一律用 root（ai_platform 在 MySQL 8.4 新電腦上本來就能備份，不必每次輸入 root 密碼）；空白新對話在後端自動刪除（多個分頁同時開著時可能刪到別的分頁正在用的對話）。
-- PO 狀態：待 PO 執行測試
+- PO 狀態：已提交 `52dc878`（master，2026-12-10）；測試結果待 PO 回報
 
 ### D-062　加入 Anthropic 目前可用的所有 Claude 模型
 - 日期：2026-12-10
