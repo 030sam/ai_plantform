@@ -1,6 +1,8 @@
 # HANDOFF — 專案交接文件
 
-> **🟡 2026-12-09 更新註記（D-059，待 PO 測試）**：「思考：開／關」擴大到所有模型。能不能思考由 `services/thinking_support.py` 用已知能力資訊判斷（不發訊息測試）：雲端看 LiteLLM 內附資料與 `model_registry.json` 的選填 `supports_thinking`；自架讀 LM Studio `/api/v1/models`、Ollama `/api/show`、llama.cpp `/props`，查不到時 Gemma 4 名稱規則備援。新 API `GET /api/thinking-models/check`；新設定 `THINKING_REASONING_EFFORT`（預設 medium）、`THINKING_PROBE_TIMEOUT_SECONDS`、`THINKING_PROBE_CACHE_SECONDS`。細節見 `docs/DECISIONS.md` D-059。
+> **✅ 2026-12-10 更新註記（D-051 ~ D-062 全部完成）**：D-051 ~ D-055 已提交 `8a5f309`；D-056 `8f21661`；D-060 `2dd72f9`；D-059 `a084724`；D-061、D-062 `ae908ae`；D-057 `54894b4`；D-058 setup.bat 一鍵安裝＋自架 LLM 指南 `1203c98`。PO 2026-12-10 提交前全量測試：後端 294 passed、前端 30 files / 177 tests passed。已知待修：`scripts/backup_db.py` 仍用 `--single-transaction`（MySQL 26.10 以 ai_platform 帳號會出現錯誤 1227）。各項細節見 `docs/DECISIONS.md`。
+>
+> **✅ 2026-12-09 更新註記（D-059，PO 測試通過，已提交 `a084724`）**：「思考：開／關」擴大到所有模型。能不能思考由 `services/thinking_support.py` 用已知能力資訊判斷（不發訊息測試）：雲端看 LiteLLM 內附資料與 `model_registry.json` 的選填 `supports_thinking`；自架讀 LM Studio `/api/v1/models`、Ollama `/api/show`、llama.cpp `/props`，查不到時 Gemma 4 名稱規則備援。新 API `GET /api/thinking-models/check`；新設定 `THINKING_REASONING_EFFORT`（預設 medium）、`THINKING_PROBE_TIMEOUT_SECONDS`、`THINKING_PROBE_CACHE_SECONDS`。細節見 `docs/DECISIONS.md` D-059。
 >
 > **✅ 2026-12-05 更新註記（第三階段第二批與對話體驗）**：第二批 D 圖片輸入（D-046）、G 情境式快捷欄（D-047）已提交 `5a54d39`；換模型重跑／重新生成／編輯訊息（D-048）已提交 `c669e00`；E 圖片生成＋圖片庫（D-049，只接自架 OpenAI 相容生圖伺服器）與 F 網頁搜尋（D-050，Tavily，每則訊息手動開啟）已由 PO 提交 **`b36f665`**（master）。真實環境實測（V-D1、V-G1、V-E1、V-F1）由 PO 決定是否執行。各模組細節見 `docs/DECISIONS.md` 與 `docs/14-phase3-tasks.md` §5。
 >
@@ -132,6 +134,10 @@ AI_AGENT_PlANT/
 | 11/29 | PO 完成真實模式手動驗證，全部通過；D-031 ~ D-035 已提交並推送 |
 | 11/29 | D-036（`MODEL_REGISTRY` 外移）、D-037（`ChatView.vue` 拆分）完成並提交 `b767968` |
 | 11/29 | 第三階段第一批：D-038 範圍核准、D-039 技術選擇、D-040 完整用量儀表板、D-041 長文件問答、D-042 掃描檔 OCR；PO 全量測試通過並提交 `bcedc4e`；撰寫 P3-14 驗收報告 |
+| 11/30 ~ 12/05 | 第三階段第二批：D 圖片輸入、G 情境式快捷欄（`5a54d39`）；D-048 重跑／重新生成／編輯（`c669e00`）；E 生圖＋圖片庫、F 網頁搜尋（`b36f665`） |
+| 12/05 ~ 12/06 | D-051 ~ D-055：快捷欄、顯示思考過程、搜尋關鍵字整理、停止收尾修正、全系統掃描 12 項修正（`8a5f309`） |
+| 12/07 ~ 12/09 | D-056 啟動器等就緒才開瀏覽器（`8f21661`）；D-060 聚焦式新手導覽（`2dd72f9`）；D-059 所有模型思考（`a084724`） |
+| 12/10 | D-061 各模型功能盤點、D-062 Claude 模型更新（`ae908ae`）；D-057 新增對話延後建立（`54894b4`）；D-058 setup.bat＋自架 LLM 指南（`1203c98`）；全量後端 294、前端 177 passed |
 
 ### 4.1 狀態總覽
 
@@ -140,6 +146,7 @@ AI_AGENT_PlANT/
 - ✅ P1-31 LiteLLM 升級：完成（D-032，2026-11-29 真實模式驗證通過）
 - ✅ 第三階段第一批（A 長文件問答、B 完整用量儀表板、C 掃描檔 OCR）：完成並提交 `bcedc4e`；P3-14 驗收完成（PO 2026-11-29 確認）
 - ✅ 第三階段第二批：D 圖片輸入、G 情境式快捷欄（`5a54d39`）；D-048 重跑／重新生成／編輯（`c669e00`）；E 生圖＋圖片庫、F 網頁搜尋（`b36f665`）
+- ✅ D-051 ~ D-062（對話體驗、掃描修正、啟動器、新手導覽、所有模型思考、setup.bat、模型更新）：全部 PO 測試通過並提交（最後 `1203c98`，2026-12-10）
 
 ---
 

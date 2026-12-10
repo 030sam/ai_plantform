@@ -34,7 +34,7 @@
 - 實機確認（PO 選做）：用 Claude 付費金鑰選 Claude Haiku 5.5（最便宜）問一句話。
 - 理由：照 PO 要求；只改設定檔與清單，呼叫流程不變。
 - 替代方案：context 用原生 1M（單次費用可能很高，不採用，PO 可再要求）；不列 Mythos（PO 要「所有」，照列並標示限制）。
-- PO 狀態：PO 提出；PO 執行測試通過（2026-12-10：`test_model_registry.py`＋`test_model_registry_config.py` 28 passed），待提交
+- PO 狀態：PO 提出；PO 執行測試通過（2026-12-10：`test_model_registry.py`＋`test_model_registry_config.py` 28 passed），已提交 `ae908ae`（master，2026-12-10，與 D-061 一起）
 
 ### D-061　盤點所有功能在各模型能不能用：修正雲端 Gemma 4 模型代碼、自架模型可做視覺 OCR、Google 生圖查證
 - 日期：2026-12-09
@@ -63,7 +63,7 @@
 - 實機確認（PO 選做）：用 Gemini 免費金鑰選「Gemma 4 31B」問一句話應正常回答；附一張圖也能回答。LM Studio 模型勾選「這個模型支援看圖」後，掃描 PDF 的「視覺模型」OCR 可以預估與執行。
 - 理由：照 PO 要求讓功能不綁特定模型；不能支援的（生圖、思考）在畫面上寫清楚。
 - 替代方案：把畫面上的模型名稱也改成 `gemma-4-31b-it`（會讓舊訊息、單價、限流設定對不起來，不採用）；接 Google 付費生圖（PO 已關計費，不採用）。
-- PO 狀態：PO 提出；PO 執行測試通過（2026-12-09：後端 32 passed、`ChatImageGeneration.spec.ts` 4 passed；移除 Claude 3.x 後 2026-12-10 `test_model_registry.py` 一併通過），待提交
+- PO 狀態：PO 提出；PO 執行測試通過（2026-12-09：後端 32 passed、`ChatImageGeneration.spec.ts` 4 passed；移除 Claude 3.x 後 2026-12-10 `test_model_registry.py` 一併通過），已提交 `ae908ae`（master，2026-12-10，與 D-062 一起）
 
 ### D-060　新手指引改成畫面聚焦式導覽
 - 日期：2026-12-09
@@ -82,11 +82,11 @@
      - 不論第一次進入哪個分頁（包含重新整理還原到其他分頁）都會自動開啟；只有「走完按開始使用」或「使用者確認跳過」才寫入完成紀錄，中途關掉或重新整理頁面，下次開啟仍會再出現。
      - 讀不到 `localStorage`（瀏覽器封鎖儲存空間）時當作第一次使用，一樣開啟。紀錄存在各瀏覽器自己的 `localStorage`，所以換瀏覽器或清除網站資料後也會再出現。
      - 點導覽以外的地方不會關閉。按「跳過」或 Esc 不會立刻離開，先出現「確定要跳過新手導覽嗎？」並列「繼續導覽」「確定跳過」（鍵盤：Esc＝繼續、Enter＝確定），按「確定跳過」才結束。
-- 舊檔處理：`OnboardingModal.vue` 與 `components/__tests__/OnboardingModal.spec.ts` 已不使用，請 PO 用 `git rm` 刪除（AI 無法在 PO 電腦刪檔）。
+- 舊檔處理：`OnboardingModal.vue` 與 `components/__tests__/OnboardingModal.spec.ts` 已不使用，PO 已刪除（已不在 git 中）。
 - 測試：新增前端 `components/__tests__/GuidedTour.spec.ts`（聚焦框位置、找不到元件時置中與提示、切分頁、鍵盤攔截、跳過要先確認、點外面不關閉、跳過／完成寫入版本、關閉後不再攔截）；改寫 `src/__tests__/AppOnboarding.spec.ts`（自動開啟條件含舊版 `true` 與讀不到儲存空間、沒走完就重新整理仍會再出現、按鈕重開、跳過回原分頁、走完留在對話室）。
 - 理由：直接在畫面上指出功能位置比文字描述好懂；用既有選擇器不需要動其他元件，也避免和同時進行的思考模式修改衝突。
 - 替代方案：引入 driver.js／shepherd.js 等導覽套件（多一個相依套件，且要配合 Vue 分頁切換與深淺色主題，自己寫的元件約 300 行程式加樣式即可，不採用）；在各元件加 `data-tour` 標記（要改多個大檔，與其他進行中的修改衝突，不採用）。
-- PO 狀態：✅ PO 測試通過（2026-12-09：`GuidedTour.spec.ts`、`AppOnboarding.spec.ts` 2 個檔案 20 tests passed）
+- PO 狀態：✅ PO 測試通過（2026-12-09：`GuidedTour.spec.ts`、`AppOnboarding.spec.ts` 2 個檔案 20 tests passed）；程式已提交 `2dd72f9`（master，2026-12-09），文件隨 `ae908ae` 提交
 
 ### D-059　所有模型都能用「思考」開關（先判斷能不能思考，不發訊息測試）
 - 日期：2026-12-09
@@ -108,7 +108,7 @@
 - 替代方案：每個模型送一則短訊息試（PO 明確不要）；全部讓使用者手動勾選（像 D-046 看圖，雲端模型 LiteLLM 已有資料，不需要）；把開關改成一直顯示、不支援時忽略（使用者會以為有效，不採用）。
 - 未涵蓋：vLLM 等沒有模型資訊端點的自架伺服器、經自訂網址呼叫的雲端 OpenAI 相容服務（例如 DeepSeek 官方網址）目前查不到 → 不顯示開關；需要時可再加「自架模型手動勾選支援思考」。
 - 測試修正（2026-12-09）：PO 第一次全量測試有 7 個失敗，已修正：換模型再跑／重新生成／編輯的請求現在帶 `thinking: true`（更新 `ChatRerunEdit.spec.ts` 預期）；`thinking_always_on` 改用 `supports_factory` 並直接查內附字典（PO 電腦上 `get_model_info` 讀不到）；`test_model_registry.py` 改用 `load_vision_flags` 檢查看圖（D-061 的測試寫法錯誤）；`ChatMultiConvStream.spec.ts` 在 D-057 多一次建立對話請求後多推進一次節流計時器。
-- PO 狀態：PO 提出；2026-12-09 PO 測試通過（全量：後端 292＋修正後重跑 16 passed、前端 172＋修正後重跑 2 files / 8 tests passed），待提交
+- PO 狀態：PO 提出；2026-12-09 PO 測試通過（全量：後端 292＋修正後重跑 16 passed、前端 172＋修正後重跑 2 files / 8 tests passed），已提交 `a084724`（master，2026-12-09）
 
 ### D-058　一鍵安裝 setup.bat（空電腦裝好就能執行）
 - 日期：2026-12-07
@@ -131,7 +131,7 @@
 - 測試：後端 `tests/test_setup_tasks.py`（`.env` 讀寫、連線字串、密碼規則、版本判斷、搬移資料的 `.env` 合併與暫存登入檔、以本機臨時 socket 測 MySQL 握手偵測；不安裝軟體、不連 MySQL）。手動驗收 S-01 ~ S-05 見 `docs/guides/setup-windows.md`。
 - 理由：`start.bat` 預設電腦已經有 Python、Node、MySQL 與專用帳號；新電腦要照三份文件手動做很多步驟，容易漏。
 - 替代方案：全部寫在批次檔（多程序、密碼輸入、MySQL 設定在批次檔很難寫得穩，不採用）；改用 Chocolatey（多裝一個工具，Windows 10／11 已內建 winget，不採用）；用 Docker 跑 MySQL（新電腦還要裝 Docker 與 WSL，不採用）。
-- PO 狀態：PO 提出，待 PO 執行測試確認
+- PO 狀態：✅ PO 測試通過（2026-12-10：`test_setup_tasks.py` 17 passed；2026-12-10 PO 提交前全量測試：後端 294 passed、前端 30 files / 177 tests passed）；已提交 `1203c98`（master，2026-12-10）。手動驗收 S-01 ~ S-05 與第 12 點搬移資料實機操作為選做
 
 ### D-057　按「新增對話」不立刻建立對話，送出第一則訊息後才出現在清單
 - 日期：2026-12-07
@@ -147,7 +147,7 @@
 - 測試：前端 `useConversations.spec.ts`（新增 3 個、修改 1 個）、`ChatMultiConvStream.spec.ts`（新增「按新增對話不建立對話、送出後才出現在清單」的檢查）。
 - 理由：沒有內容的空對話不該佔清單；建立時機延到真的有訊息，標題也能直接用系統產生的。
 - 替代方案：後端改成在第一則訊息時才建立對話（要改 `/chat`、`/pdf-run`、生圖與附件上傳的路由，範圍大，不採用）。
-- PO 狀態：PO 提出，待 PO 執行測試確認
+- PO 狀態：✅ PO 測試通過（2026-12-10：`useConversations.spec.ts`、`ChatMultiConvStream.spec.ts` 2 files / 14 tests passed；2026-12-10 PO 提交前全量測試：後端 294 passed、前端 30 files / 177 tests passed）；已提交 `54894b4`（master，2026-12-10）
 
 ### D-056　start.bat 等系統就緒後才開啟瀏覽器
 - 日期：2026-12-07
@@ -161,7 +161,7 @@
 - 測試：後端 `tests/test_launcher_browser_wait.py`（T-56-01 ~ T-56-04，假的輪詢結果與本機臨時 HTTP 伺服器，不啟動真實服務、不開瀏覽器）。
 - 理由：固定等待秒數在第一次啟動或電腦較慢時一定不夠；輪詢實際回應最準。
 - 替代方案：加長固定等待秒數（快的時候白等、慢的時候還是不夠，不採用）；逾時仍照開瀏覽器（使用者會看到連不上的頁面，不採用）。
-- PO 狀態：待 PO 執行測試確認
+- PO 狀態：✅ 已提交 `8f21661`（master，2026-12-09）；2026-12-10 PO 提交前全量測試：後端 294 passed、前端 30 files / 177 tests passed（含 `test_launcher_browser_wait.py`）
 
 ### D-055　2026-12-06 全系統掃描的 12 個問題修正
 - 日期：2026-12-06
@@ -183,7 +183,7 @@
 - 測試：後端 `tests/test_scan_fixes_d055.py`（T-55-01 ~ T-55-11）；`test_message_actions.py`、`test_image_generation.py` 的忙碌檢查改用記憶體登記；`conftest.py` 每個測試前後清空登記，並允許測試用的 Host。前端 `src/views/__tests__/ChatScanFixes.spec.ts`（模式選單、沒收到 done、停止後再載入）。
 - 理由：照掃描報告與 PO 指示全部修正。
 - 替代方案：忙碌判斷繼續用資料庫但等收尾（停止後仍有時間差，且串流沒開始時會永遠擋住）；模式改成每則訊息送 `mode_id`（現在後端已支援對話層級的設定，較簡單）。
-- PO 狀態：待 PO 執行測試確認
+- PO 狀態：✅ 已提交 `8a5f309`（master，2026-12-06，D-051 ~ D-055 一起）；PO 測試通過（2026-12-06 後端 260 passed；2026-12-10 PO 提交前全量測試：後端 294 passed、前端 30 files / 177 tests passed）
 
 ### D-054　修正：生成完（或按停止）後，重新生成／編輯仍回「這個對話還在產生回覆」
 - 日期：2026-12-05
@@ -203,7 +203,7 @@
 - 測試：後端新增 `tests/test_stream_finalize.py`（T-F-01 用 ASGI 2.3 模擬瀏覽器中止，確認回覆寫成 aborted、上游被關閉、之後重新生成不再回 409；T-F-02 送出 done 當下已是 completed；T-F-03 送出 error 當下已是 failed）。
 - 理由：問題出在收尾被取消，任何「再檢查一次就放行」的做法都只是掩蓋；把收尾移出被取消的範圍才是根本解。
 - 替代方案：重跑前忽略「看起來太久」的 streaming 回覆（猜時間，長回答會誤判，不採用）；改用 sse-starlette（換套件、牽動前端事件格式，不採用）。
-- PO 狀態：✅ 問題由 PO 回報（2026-12-05）；待 PO 測試
+- PO 狀態：✅ 問題由 PO 回報（2026-12-05）；已提交 `8a5f309`（master，2026-12-06，D-051 ~ D-055 一起）；PO 測試通過（2026-12-06 後端 260 passed；2026-12-10 PO 提交前全量測試：後端 294 passed、前端 30 files / 177 tests passed）
 
 ### D-053　網頁搜尋前先讓模型整理搜尋關鍵字
 - 日期：2026-12-05
@@ -223,7 +223,7 @@
 - 實機確認（PO 選做）：見 `docs/guides/manual-verification.md` V-F1 第 6 步。
 - 理由：照 PO 需求。直接拿使用者原文搜尋時，「它幾點開始？」這類接續問題或「今天」會搜不到想要的結果；用同一個模型整理不用另外設定金鑰。
 - 替代方案：固定用本機 Gemma 整理（要另外設定、沒開 LM Studio 時不能用，不採用）；整理失敗時改用原文字繼續搜尋（同一把金鑰通常回答也會失敗，白白用掉 Tavily 額度，不採用）；整理結果先給使用者確認再搜尋（多一步操作，之後若需要可加）。
-- PO 狀態：✅ 需求由 PO 提出（2026-12-05）；待 PO 測試
+- PO 狀態：✅ 需求由 PO 提出（2026-12-05）；已提交 `8a5f309`（master，2026-12-06，D-051 ~ D-055 一起）；PO 測試通過（2026-12-06 後端 260 passed；2026-12-10 PO 提交前全量測試：後端 294 passed、前端 30 files / 177 tests passed）
 
 ### D-052　顯示模型思考過程（Gemma 4 思考模式）
 - 日期：2026-12-05
@@ -241,7 +241,7 @@
 - 實機確認（PO 選做）：LM Studio 載入 gemma-4-E2B-it，自架 API 選該模型、「思考：開」，問一個需要推理的問題，應先看到「思考中…」與思考文字，開始回答後自動收起。若思考文字混在答案裡或完全沒有思考：到 LM Studio 該模型設定的 Reasoning Parsing 開啟並填開始 `<|channel>thought`、結束 `<channel|>`（或確認 Think 開關）。
 - 理由：照 PO 需求；只用既有 `metadata` 欄位，不改資料表；思考不送回模型符合 Gemma 官方建議。
 - 替代方案：在 system 開頭放文字 `<|think|>`（PO 的 LM Studio 實測無效，已改掉）；不存思考內容（重新整理後就看不到，不採用）。
-- PO 狀態：✅ 需求由 PO 提出（2026-12-05）；待 PO 測試與實機確認
+- PO 狀態：✅ 需求由 PO 提出（2026-12-05）；已提交 `8a5f309`（master，2026-12-06，D-051 ~ D-055 一起）；PO 測試通過（2026-12-06 後端 260 passed；2026-12-10 PO 提交前全量測試：後端 294 passed、前端 30 files / 177 tests passed）；之後由 D-059 擴大到所有模型
 
 ### D-051　快捷欄固定放在回答下方＋每則回答顯示生成耗時
 - 日期：2026-12-05
@@ -256,7 +256,7 @@
 - 測試：後端 `tests/test_generation_timing.py`（T-T-01、T-T-02）；前端 `src/views/__tests__/ChatQuickBarTiming.spec.ts`（T-T-03）。
 - 理由：照 PO 需求。
 - 替代方案：生成中即時跳秒（之後若需要可在串流氣泡加上）；本次只顯示完成後的耗時。
-- PO 狀態：待 PO 執行測試確認
+- PO 狀態：✅ 已提交 `8a5f309`（master，2026-12-06，D-051 ~ D-055 一起）；PO 測試通過（2026-12-06 後端 260 passed；2026-12-10 PO 提交前全量測試：後端 294 passed、前端 30 files / 177 tests passed）
 
 ### D-050　網頁搜尋：Tavily，每則訊息手動開啟（第三階段模組 F，P3-31 ~ P3-35）
 - 日期：2026-12-02
