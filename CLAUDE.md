@@ -21,6 +21,7 @@
 | `docs/notes/phase2-overview.md` | 第二階段交接背景與彙整紀錄（由原 `phase2/README.md` 歸檔） | 歷史參照 |
 | `docs/guides/mysql-setup-windows.md` | MySQL 專用資料庫與帳號的引導設定 | 給使用者照著做 |
 | `docs/guides/windows-launcher-spec.md` | `start.bat` 一鍵啟動規格 | 實作規格 |
+| `docs/guides/setup-windows.md` | `setup.bat` 一鍵安裝（新電腦安裝 Python／Node／MySQL 等，D-058） | 給使用者照著做 |
 | `docs/guides/manual-verification.md` | 使用者選做的手動驗證清單 | 選做 |
 | `docs/guides/ocr-setup-windows.md` | Tesseract OCR 安裝與設定（第三階段模組 C，D-042） | 給使用者照著做 |
 | `docs/guides/limits-reference-update.md` | 額度參考檔的結構、顯示規則與更新流程 | 實作規格 |
