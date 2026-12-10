@@ -129,6 +129,9 @@ describe('ChatView.vue 生圖（D-049）', () => {
     expect(support).toContain('images/generations');
     expect(support).toContain('LM Studio');
     expect(support).toContain('Gemini');
+    // D-061：寫明生圖跟對話模型無關，Google 生圖沒有免費額度
+    expect(support).toContain('跟右下角選的對話模型無關');
+    expect(support).toContain('沒有免費額度');
 
     await wrapper.find('textarea').setValue('一隻貓');
     expect(wrapper.find('.send-btn').attributes('disabled')).toBeDefined();

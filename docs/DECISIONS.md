@@ -18,6 +18,24 @@
 
 ## 紀錄
 
+### D-062　加入 Anthropic 目前可用的所有 Claude 模型
+- 日期：2026-12-10
+- 角色：【BE 小核】、【FE 小管】、【QA 小測】
+- 關聯：D-061（移除已停用的 Claude 3.x）、D-034（Claude context 維持 200,000）、D-059（思考開關）、D-019（未知單價防呆）
+- 問題（PO 2026-12-10）：「你可以幫我把新的所有 claude 的 api 都給加上去嗎?」
+- 查證（2026-12-10）：Anthropic 模型停用頁列出目前可用的模型 `claude-fable-5-2`、`claude-mythos-5-2`、`claude-fable-5-1`、`claude-mythos-5-1`、`claude-fable-5`、`claude-mythos-5`、`claude-opus-5-5`、`claude-opus-5`、`claude-opus-4-8`、`claude-opus-4-7`、`claude-opus-4-6`、`claude-sonnet-5-5`、`claude-sonnet-5`、`claude-sonnet-4-6`、`claude-haiku-5-5`、`claude-haiku-4-5`；上限與單價對照 LiteLLM 1.109.3 內附資料與 Anthropic 官方價格（全部可看圖；輸出上限 128,000，Haiku 4.5 為 64,000）。
+- 決定（AI 未執行測試、未呼叫真實 API，待 PO 執行）：
+  1. `config/model_registry.json`、前端模型清單 `utils/modelCatalog.ts`（右下角模型選擇器與「換模型再跑」共用）、模式管理的預設模型選單 `ModesView.vue` 加入上面 15 個模型（Sonnet 5.5 原本就有），依新到舊排列；`supports_vision: true`。
+  2. context 一律比照 `claude-sonnet-5-5` 維持 200,000（原生多為 1M），限制每次送出的歷史量與費用（D-034 的做法）；之後要放寬可改註冊表的 `context_window`。
+  3. 單價：除了 Fable 5.2／Mythos 5.2，LiteLLM 內附資料都有單價（含 Haiku 5.5 超過 10 萬 Token 的階梯價），付費金鑰可直接用；**Fable 5.2／Mythos 5.2 LiteLLM 沒有資料**，付費金鑰送出時會出現未知單價的提示（D-019），請先到「模型單價管理」填入 US$8／US$40 每百萬 Token。
+  4. Mythos 系列只開放給通過 Anthropic 驗證的組織，清單照列並在說明寫明；沒有資格的金鑰呼叫會被 Anthropic 拒絕，錯誤照常顯示。
+  5. 思考開關沿用 D-059 的判斷（LiteLLM 內附資料）：Opus 5.5、Sonnet 5.5 固定開；Fable 5.2／Mythos 5.2 LiteLLM 沒有資料，依支援參數判斷成可切換，但這兩個模型本身一定會思考，關閉時也一樣會思考。LiteLLM 會把思考請求轉成 Anthropic 的 adaptive thinking（Haiku 4.5 轉成 budget_tokens），AI 在本機 LiteLLM 1.109.3 確認過轉換結果。
+- 測試：後端 `tests/test_model_registry.py` 新增檢查（15 個模型的供應商、LiteLLM 名稱、看圖、輸出上限）。
+- 實機確認（PO 選做）：用 Claude 付費金鑰選 Claude Haiku 5.5（最便宜）問一句話。
+- 理由：照 PO 要求；只改設定檔與清單，呼叫流程不變。
+- 替代方案：context 用原生 1M（單次費用可能很高，不採用，PO 可再要求）；不列 Mythos（PO 要「所有」，照列並標示限制）。
+- PO 狀態：PO 提出；PO 執行測試通過（2026-12-10：`test_model_registry.py`＋`test_model_registry_config.py` 28 passed），待提交
+
 ### D-061　盤點所有功能在各模型能不能用：修正雲端 Gemma 4 模型代碼、自架模型可做視覺 OCR、Google 生圖查證
 - 日期：2026-12-09
 - 角色：【PM 小專】、【BE 小核】、【FE 小管】、【QA 小測】
@@ -40,12 +58,12 @@
   2. **自架模型不能做視覺模型 OCR**：`/ocr/estimate`、`/ocr` 原本只查註冊表與 LiteLLM，自架端點（例如 LM Studio `google/gemma-4-e2b`）一律被判成不能看圖。改成和聊天附圖一樣：自架端點依「這個模型支援看圖」勾選（`storage/settings/vision_models.json`，D-046），沒勾選時錯誤訊息提示先在輸入框附圖並勾選；雲端模型照舊。
   3. **生圖面板說明**：多一行「生圖只用上面填的生圖網址，跟右下角選的對話模型無關」，不能用的說明補上「Google 生圖 API 沒有免費額度」。
 - Google 生圖查證（2026-12-09）：Gemini API 官方價目表（aistudio.google.com/docs/pricing）所有生圖模型（Nano Banana 3、Nano Banana 2.1、Gemini 3.1 Flash Image、3.1 Flash Lite Image、3 Pro Image、2.5 Flash Image）免費層都標「Not available」，最便宜約每張 US$0.0336；Imagen 系列已於 2026-06-24 停用、改用 Gemini 生圖模型；Google 論壇（2026-08）也回覆 API 金鑰的免費層不能生圖（AI Studio 網頁可以試用，但那不是 API）。PO 已關閉 Cloud Billing（D-033），所以**不做 Google 生圖**，維持 D-049 只接自架生圖網址。
-- 其他觀察（未改，供 PO 決定）：模型清單裡的 Claude 3.x（3.7 Sonnet、3.5 Sonnet、3.5 Haiku、3 Opus）可能已被 Anthropic 停用，選了會失敗；要不要從清單移除或換成新版由 PO 決定。
-- 測試：後端 `tests/test_pdf_ocr.py` 新增 T-61-01（自架模型未勾選 422、勾選後可預估、不計費）；`test_model_registry.py` 改檢查新代碼與看圖；`test_image_input.py`、`test_message_actions.py`、`test_pdf_ocr.py` 原本拿 `gemma-4-31b` 當「不能看圖的模型」，改用 `gemini-decision-1`。前端 `ChatImageGeneration.spec.ts` 多檢查兩行說明。
+- **移除已停用的 Claude 3.x**（PO 2026-12-09「幫我拿掉吧」）：Anthropic 模型停用頁（platform.claude.com/docs/en/about-claude/model-deprecations，2026-12-09 查證）列出 `claude-3-7-sonnet-20250219`（2026-02-19 停用）、`claude-3-5-sonnet-20241022`（2025-10-28）、`claude-3-5-haiku-20241022`（2026-02-19）、`claude-3-opus-20240229`（2026-01-05）都已停用。從 `model_registry.json`、前端模型清單 `utils/modelCatalog.ts`、模式管理的預設模型選單 `ModesView.vue` 移除，Claude 只留 Claude Sonnet 5.5；限流儀表板沒有用過的 Claude 金鑰原本預設顯示 `claude-3-5-sonnet`，改成 `claude-sonnet-5-5`（`api/dashboard.py`）。舊對話與用量紀錄裡的模型名稱不受影響（只是不能再選）。
+- 測試：後端 `tests/test_pdf_ocr.py` 新增 T-61-01（自架模型未勾選 422、勾選後可預估、不計費）；`test_model_registry.py` 改檢查新代碼與看圖，Claude 改檢查 Sonnet 5.5、確認 Claude 3.7 已不在註冊表；`test_image_input.py`、`test_message_actions.py`、`test_pdf_ocr.py` 原本拿 `gemma-4-31b` 當「不能看圖的模型」，改用 `gemini-decision-1`。前端 `ChatImageGeneration.spec.ts` 多檢查兩行說明。
 - 實機確認（PO 選做）：用 Gemini 免費金鑰選「Gemma 4 31B」問一句話應正常回答；附一張圖也能回答。LM Studio 模型勾選「這個模型支援看圖」後，掃描 PDF 的「視覺模型」OCR 可以預估與執行。
 - 理由：照 PO 要求讓功能不綁特定模型；不能支援的（生圖、思考）在畫面上寫清楚。
 - 替代方案：把畫面上的模型名稱也改成 `gemma-4-31b-it`（會讓舊訊息、單價、限流設定對不起來，不採用）；接 Google 付費生圖（PO 已關計費，不採用）。
-- PO 狀態：PO 提出，待 PO 執行測試確認
+- PO 狀態：PO 提出；PO 執行測試通過（2026-12-09：後端 32 passed、`ChatImageGeneration.spec.ts` 4 passed；移除 Claude 3.x 後 2026-12-10 `test_model_registry.py` 一併通過），待提交
 
 ### D-060　新手指引改成畫面聚焦式導覽
 - 日期：2026-12-09

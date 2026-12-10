@@ -774,11 +774,11 @@ async def test_vision_ocr_estimate_digest_and_run_tp3_27(tmp_path, monkeypatch, 
                 relpath = await _relpath(env.session_maker, att_id)
 
                 # 不支援看圖的模型、沒有選模型
-                r = await client.post(f"/api/attachments/{att_id}/ocr/estimate", json=_vision_body(env.key_id, model="gemma-4-31b"))
+                r = await client.post(f"/api/attachments/{att_id}/ocr/estimate", json=_vision_body(env.key_id, model="gemini-decision-1"))
                 assert r.status_code == 422
                 err = r.json()["detail"]["error"]
                 assert err["code"] == "OCR_MODEL_NO_VISION"
-                assert err["details"] == {"model": "gemma-4-31b"}
+                assert err["details"] == {"model": "gemini-decision-1"}
                 r = await client.post(
                     f"/api/attachments/{att_id}/ocr/estimate", json={"engine": "vision", "api_key_id": env.key_id}
                 )
@@ -969,3 +969,39 @@ async def test_vision_ocr_abort_and_error_keep_paid_pages_tp3_28(tmp_path, monke
                     logs = (await db.execute(select(UsageLog).order_by(UsageLog.id.asc()))).scalars().all()
                 assert [log.status for log in logs] == ["success", "aborted", "success", "failed"]
                 assert logs[-1].http_status == 429
+
+
+# ---------------------------------------------------------------------------
+# T-61-01（D-061）：自架模型（LM Studio 等）做視覺模型 OCR 時，依「這個模型支援看圖」勾選判斷
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_vision_ocr_self_hosted_uses_user_vision_flag_t61_01(tmp_path, monkeypatch):
+    local_url = "http://127.0.0.1:1235/v1"
+    local_model = "google/gemma-4-e2b"
+    body = {"engine": "vision", "model": local_model, "base_url": local_url}
+    async with _api_env(tmp_path, monkeypatch) as env:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            up = await _upload(client, env.conv_id, _make_scanned_pdf())
+            att_id = up["id"]
+
+            # 還沒勾選：不能做視覺模型 OCR，訊息提示到附圖區勾選
+            r = await client.post(f"/api/attachments/{att_id}/ocr/estimate", json=body)
+            assert r.status_code == 422
+            err = r.json()["detail"]["error"]
+            assert err["code"] == "OCR_MODEL_NO_VISION"
+            assert "這個模型支援看圖" in err["message"]
+
+            # 勾選後（與聊天附圖共用同一個設定）：可以預估，走自架 API、不計費
+            r = await client.put(
+                "/api/vision-models",
+                json={"model": local_model, "base_url": local_url, "supports_vision": True},
+            )
+            assert r.status_code == 200, r.text
+            est = await client.post(f"/api/attachments/{att_id}/ocr/estimate", json=body)
+            assert est.status_code == 200, est.text
+            vision = est.json()["vision"]
+            assert vision["model"] == local_model
+            assert vision["provider"] == "openai"
+            assert vision["api_key_alias"] == "自架 API"
+            assert vision["cost"]["usd_high"] == 0.0
+            assert est.json()["estimate_digest"]

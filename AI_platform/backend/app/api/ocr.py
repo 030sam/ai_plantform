@@ -53,6 +53,7 @@ from app.services.pdf import PDFError, PDFParserBusyError, extract_pdf
 from app.services.quota import check_projected_quota
 from app.services.storage import StorageService
 from app.services.usage import resolve_model_pricing
+from app.services.vision import is_custom_endpoint, resolve_vision_support
 
 logger = logging.getLogger("app.api.ocr")
 
@@ -161,10 +162,17 @@ async def _build_ocr_estimate(db: AsyncSession, att: Attachment, sidecar: Dict[s
 
     info = LLMService().get_model_info(req.model, base_url=effective_base_url)
     provider = str(info.get("provider") or "unknown")
-    if not model_supports_vision(req.model, info.get("litellm_model")):
+    # D-061：自架端點（LM Studio 等）跟聊天附圖一樣，依使用者勾選的「這個模型支援看圖」（D-046）；
+    # 原本只查註冊表與 LiteLLM，自架模型一律被判成不能看圖，視覺模型 OCR 完全不能用。
+    if is_custom_endpoint(effective_base_url):
+        vision_ok = bool((await resolve_vision_support(req.model, effective_base_url)).get("supports_vision"))
+        no_vision_hint = "自架模型請先在輸入框附一張圖片，勾選「這個模型支援看圖」後再試"
+    else:
+        vision_ok = model_supports_vision(req.model, info.get("litellm_model"))
+        no_vision_hint = "請改選可看圖的模型，或在 config/model_registry.json 修改設定"
+    if not vision_ok:
         raise OcrModelNoVisionError(
-            f"模型 {req.model} 未標記為可看圖（supports_vision），無法做視覺模型 OCR；"
-            "請改選可看圖的模型，或在 config/model_registry.json 修改設定",
+            f"模型 {req.model} 未標記為可看圖（supports_vision），無法做視覺模型 OCR；{no_vision_hint}",
             details={"model": req.model},
         )
 

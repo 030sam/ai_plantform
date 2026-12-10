@@ -36,7 +36,7 @@ from app.services.answer_groups import filter_context_rows
 from app.services.llm import LLMService
 
 FLASH = "gemini-3.5-flash-lite"  # model_registry.json：supports_vision=true
-OTHER = "gemma-4-31b"  # model_registry.json：supports_vision=false
+OTHER = "gemini-decision-1"  # model_registry.json：supports_vision=false（D-061：Gemma 4 改為可看圖）
 
 
 async def _setup(tmp_path: Path, monkeypatch):

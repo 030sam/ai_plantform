@@ -33,9 +33,25 @@ def test_model_registry_contains_newest_models():
     assert mag["provider"] == "gemini"
     assert mag["litellm_model"] == "gemini/antigravity"
 
-    # Claude 3.7
-    mc = service.get_model_info("claude-3-7-sonnet")
+    # Claude（D-061：Claude 3.x 已被 Anthropic 停用，從註冊表移除）
+    mc = service.get_model_info("claude-sonnet-5-5")
     assert mc["provider"] == "anthropic"
+    assert mc["litellm_model"] == "anthropic/claude-sonnet-5-5"
+    assert "claude-3-7-sonnet" not in MODEL_REGISTRY
+    # D-062：加入 Anthropic 目前可用的所有 Claude 模型
+    vision_flags = load_vision_flags()
+    for cid in (
+        "claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1",
+        "claude-fable-5", "claude-mythos-5", "claude-opus-5-5", "claude-opus-5",
+        "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-5",
+        "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5",
+    ):
+        info = service.get_model_info(cid)
+        assert info["provider"] == "anthropic", cid
+        assert info["litellm_model"] == f"anthropic/{cid}", cid
+        assert vision_flags[cid] is True, cid
+        assert info["max_output_tokens"] <= info["context_window"], cid
+    assert service.get_model_info("claude-haiku-4-5")["max_output_tokens"] == 64000
 
 
 def test_model_registry_dynamic_prefix_fallback():

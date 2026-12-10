@@ -80,7 +80,7 @@ async def get_dashboard_limits(
             chosen_active = (
                 active_model
                 if (active_model and "claude" in active_model.lower())
-                else (last_used_model or "claude-3-5-sonnet")
+                else (last_used_model or "claude-sonnet-5-5")
             )
             supported_models = [chosen_active]
             if last_used_model and last_used_model not in supported_models:

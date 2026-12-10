@@ -212,11 +212,22 @@ onMounted(loadModes);
               <option value="gemini-robotics-er-2-preview">Gemini Robotics ER 2 [🎁 免費: 5 RPM / 20 RPD]</option>
             </optgroup>
             <optgroup label="Anthropic Claude (由新到舊 - 全系列皆為付費限定)">
-              <option value="claude-3-7-sonnet">Claude 3.7 Sonnet [💳 付費限定]</option>
-              <option value="claude-3-5-sonnet">Claude 3.5 Sonnet [💳 付費限定]</option>
-              <option value="claude-3-5-haiku">Claude 3.5 Haiku [💳 付費限定]</option>
-              <option value="claude-3-opus">Claude 3 Opus [💳 付費限定]</option>
+              <option value="claude-fable-5-2">Claude Fable 5.2 [💳 付費限定]</option>
+              <option value="claude-mythos-5-2">Claude Mythos 5.2 [💳 付費限定]</option>
+              <option value="claude-fable-5-1">Claude Fable 5.1 [💳 付費限定]</option>
+              <option value="claude-mythos-5-1">Claude Mythos 5.1 [💳 付費限定]</option>
+              <option value="claude-fable-5">Claude Fable 5 [💳 付費限定]</option>
+              <option value="claude-mythos-5">Claude Mythos 5 [💳 付費限定]</option>
+              <option value="claude-opus-5-5">Claude Opus 5.5 [💳 付費限定]</option>
+              <option value="claude-opus-5">Claude Opus 5 [💳 付費限定]</option>
+              <option value="claude-opus-4-8">Claude Opus 4.8 [💳 付費限定]</option>
+              <option value="claude-opus-4-7">Claude Opus 4.7 [💳 付費限定]</option>
+              <option value="claude-opus-4-6">Claude Opus 4.6 [💳 付費限定]</option>
               <option value="claude-sonnet-5-5">Claude Sonnet 5.5 [💳 付費限定]</option>
+              <option value="claude-sonnet-5">Claude Sonnet 5 [💳 付費限定]</option>
+              <option value="claude-sonnet-4-6">Claude Sonnet 4.6 [💳 付費限定]</option>
+              <option value="claude-haiku-5-5">Claude Haiku 5.5 [💳 付費限定]</option>
+              <option value="claude-haiku-4-5">Claude Haiku 4.5 [💳 付費限定]</option>
             </optgroup>
           </select>
         </div>

@@ -67,7 +67,10 @@ function onSize(evt: Event) {
       <li class="ok">
         可以用：自架的 OpenAI 相容生圖伺服器（<code>/v1/images/generations</code>，例如 stable-diffusion.cpp 的 sd-server、LocalAI）
       </li>
-      <li class="no">不能用：LM Studio（gemma-4-E2B-it 只能看圖）、Gemini、Claude（雲端生圖要開計費，目前沒有接）</li>
+      <li class="no">不能用：LM Studio（gemma-4-E2B-it 只能看圖）、Gemini、Claude（Google 生圖 API 沒有免費額度，要開計費，目前沒有接）</li>
+      <li class="info" data-testid="image-gen-any-model">
+        生圖只用上面填的生圖網址，跟右下角選的對話模型無關；不論對話用 Gemini、Claude 或自架模型都可以生圖。
+      </li>
     </ul>
 
     <div class="image-gen-note" data-testid="image-gen-note">
@@ -140,6 +143,10 @@ function onSize(evt: Event) {
 
 .image-gen-support li.no {
   color: var(--t-text-subtle);
+}
+
+.image-gen-support li.info {
+  color: var(--t-text-muted);
 }
 
 .image-gen-support code {

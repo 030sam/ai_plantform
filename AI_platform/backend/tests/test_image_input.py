@@ -36,7 +36,7 @@ from app.normalizer.message_normalizer import MessageNormalizer
 from app.services.llm import LLMService
 
 VISION_MODEL = "gemini-3.5-flash-lite"  # model_registry.json：supports_vision=true
-NO_VISION_MODEL = "gemma-4-31b"  # model_registry.json：supports_vision=false
+NO_VISION_MODEL = "gemini-decision-1"  # model_registry.json：supports_vision=false（D-061：Gemma 4 改為可看圖）
 LOCAL_URL = "http://127.0.0.1:1234/v1"
 LOCAL_MODEL = "google/gemma-4-e2b"
 
