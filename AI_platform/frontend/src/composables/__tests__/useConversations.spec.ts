@@ -97,7 +97,7 @@ describe('useConversations', () => {
     expect(c.messagesByConv.value[7].map((m: any) => m.id)).toEqual([2]);
   });
 
-  it('新增對話會切過去、放到清單最前面並重設畫面', async () => {
+  it('建立對話會切過去並重設畫面，但送出第一則訊息前不顯示在左側清單（D-057）', async () => {
     mockFetch({
       'POST /api/conversations': () => jsonResponse({ id: 10, title: '新對話' }),
       'GET /api/conversations': () => jsonResponse([{ id: 8, title: '舊' }]),
@@ -108,8 +108,73 @@ describe('useConversations', () => {
     await c.createNewConversation();
     expect(deps.activeConvId.value).toBe(10);
     expect(c.conversations.value[0].id).toBe(10);
+    expect(c.sidebarConversations.value.map((x: any) => x.id)).toEqual([8]);
     expect(deps.resetConversationUi).toHaveBeenCalled();
     expect(deps.clearGlobalError).toHaveBeenCalled();
+  });
+
+  it('按「新增對話」只回到空白畫面，不呼叫後端、之後載入清單也不自動跳回舊對話（D-057）', async () => {
+    const fetchSpy = mockFetch({
+      'GET /api/conversations': () => jsonResponse([{ id: 8, title: '舊' }]),
+      'GET /api/conversations/8/messages': () => jsonResponse([]),
+    });
+    const deps = makeDeps();
+    const c = useConversations(deps);
+    await c.loadConversations();
+    await vi.waitFor(() => expect(deps.activeConvId.value).toBe(8));
+    fetchSpy.mockClear();
+
+    c.startNewConversation();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(deps.activeConvId.value).toBeNull();
+    expect(c.activeConvTitle.value).toBe('新對話');
+    expect(deps.resetConversationUi).toHaveBeenCalled();
+    expect(c.sidebarConversations.value.map((x: any) => x.id)).toEqual([8]);
+
+    // 例如背景對話完成時重新載入清單：仍停在空白畫面
+    await c.loadConversations();
+    expect(deps.activeConvId.value).toBeNull();
+  });
+
+  it('第一則訊息送出後顯示在左側清單，標題用後端產生的標題（D-057）', async () => {
+    let list: any[] = [{ id: 8, title: '舊' }];
+    mockFetch({
+      'POST /api/conversations': () => {
+        list = [{ id: 10, title: '新對話' }, ...list];
+        return jsonResponse({ id: 10, title: '新對話' });
+      },
+      'GET /api/conversations': () => jsonResponse(list),
+      'GET /api/conversations/10/messages': () => jsonResponse([]),
+    });
+    const deps = makeDeps({ activeConvId: ref<number | null>(8) });
+    const c = useConversations(deps);
+    await c.createNewConversation();
+    expect(c.sidebarConversations.value.some((x: any) => x.id === 10)).toBe(false);
+
+    // 後端在寫入第一則訊息時依內容命名
+    list = [{ id: 10, title: '幫我規劃東京三天行程' }, { id: 8, title: '舊' }];
+    await c.revealConversation(10);
+    expect(c.sidebarConversations.value.map((x: any) => x.id)).toEqual([10, 8]);
+    expect(c.sidebarConversations.value[0].title).toBe('幫我規劃東京三天行程');
+    expect(c.activeConvTitle.value).toBe('幫我規劃東京三天行程');
+  });
+
+  it('隱藏中的對話被後端改名後（例如生圖、PDF 功能），重新載入清單就會顯示（D-057）', async () => {
+    let list: any[] = [];
+    mockFetch({
+      'POST /api/conversations': () => {
+        list = [{ id: 11, title: '新對話' }];
+        return jsonResponse({ id: 11, title: '新對話' });
+      },
+      'GET /api/conversations': () => jsonResponse(list),
+      'GET /api/conversations/11/messages': () => jsonResponse([]),
+    });
+    const c = useConversations(makeDeps());
+    await c.createNewConversation();
+    expect(c.sidebarConversations.value).toHaveLength(0);
+    list = [{ id: 11, title: '一隻在月球上的貓' }];
+    await c.loadConversations();
+    expect(c.sidebarConversations.value.map((x: any) => x.id)).toEqual([11]);
   });
 
   it('刪除目前對話會清掉它的狀態並切到下一個', async () => {

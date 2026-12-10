@@ -7,10 +7,17 @@ import { RESTORE_CONV_KEY, restoredValue, writeRestoreValue } from '../utils/pag
 /** D-055：對話另外帶著它使用的對話模式（null：不使用模式） */
 type ConversationItem = SidebarConversationItem & { mode_id?: number | null };
 
+/** 後端建立對話時的預設標題；送出第一則訊息時後端會依內容改名（chat／pdf-run／生圖） */
+const DEFAULT_TITLE = '新對話';
+
 /**
  * 對話清單與每個對話的訊息（P-12 第 3 次，自 ChatView.vue 抽出；行為不變）。
  * 負責載入清單、新增、改名、置頂、刪除、切換，以及從後端重新載入某個對話的訊息。
  * activeConvId 由 ChatView 建立並傳入，因為串流 session 與橫幅 composable 也依賴它。
+ *
+ * D-057（PO 2026-12-07）：按「新增對話」只回到空白畫面，不建立對話、不出現在左側清單。
+ * 送出第一則訊息（或附圖、上傳 PDF 需要對話 id）時才建立；建立後先隱藏，
+ * 第一則訊息送出（後端已依內容命名）後才顯示在清單，標題用系統產生的標題。
  */
 export interface ConversationsDeps {
   activeConvId: Ref<number | null>;
@@ -31,7 +38,17 @@ export interface ConversationsDeps {
 export function useConversations(deps: ConversationsDeps) {
   const { activeConvId } = deps;
   const conversations = ref<ConversationItem[]>([]);
-  const activeConvTitle = ref('新對話');
+  const activeConvTitle = ref(DEFAULT_TITLE);
+  // D-057：已建立但還沒送出第一則訊息的對話（不顯示在左側清單）
+  const hiddenConvIds = ref<Set<number>>(new Set());
+  /** 左側清單要顯示的對話（去掉還沒送出第一則訊息的對話） */
+  const sidebarConversations = computed(() =>
+    hiddenConvIds.value.size === 0
+      ? conversations.value
+      : conversations.value.filter((c) => !hiddenConvIds.value.has(c.id))
+  );
+  // 只有頁面載入後第一次載入清單時自動選對話；之後（例如按了「新增對話」、停在空白畫面）不自動跳走
+  let autoSelectOnLoad = true;
   const messagesByConv = ref<Record<number, ChatMessage[]>>({});
   const fetchSeqByConv: Record<number, number> = {};
 
@@ -59,7 +76,23 @@ export function useConversations(deps: ConversationsDeps) {
       const res = await fetch('/api/conversations');
       if (res.ok) {
         conversations.value = await res.json();
-        if (conversations.value.length > 0 && !activeConvId.value) {
+        // D-057：後端已依第一則訊息改名的隱藏對話，改為顯示（例如生圖、PDF 功能完成後重新載入清單）
+        const renamed = conversations.value.filter(
+          (c) => hiddenConvIds.value.has(c.id) && c.title !== DEFAULT_TITLE
+        );
+        if (renamed.length > 0) {
+          const next = new Set(hiddenConvIds.value);
+          renamed.forEach((c) => next.delete(c.id));
+          hiddenConvIds.value = next;
+        }
+        // 目前對話的標題跟著後端更新（第一則訊息送出後顯示系統產生的標題）
+        if (activeConvId.value !== null) {
+          const active = conversations.value.find((c) => c.id === activeConvId.value);
+          if (active) activeConvTitle.value = active.title;
+        }
+        const shouldAutoSelect = autoSelectOnLoad;
+        autoSelectOnLoad = false;
+        if (shouldAutoSelect && conversations.value.length > 0 && !activeConvId.value) {
           const restoreId = pendingRestoreId;
           pendingRestoreId = null;
           const target = restoreId !== null && conversations.value.some(c => c.id === restoreId)
@@ -110,19 +143,38 @@ export function useConversations(deps: ConversationsDeps) {
     }
   }
 
+  /**
+   * D-057：左側「新增對話」按鈕。只回到空白畫面（不呼叫後端、不加到清單），
+   * 等使用者送出第一則訊息時才由 createNewConversation 建立對話。
+   */
+  function startNewConversation() {
+    autoSelectOnLoad = false;
+    pendingRestoreId = null;
+    activeConvId.value = null;
+    activeConvTitle.value = DEFAULT_TITLE;
+    deps.clearGlobalError();
+    deps.resetConversationUi();
+  }
+
+  /**
+   * 在後端建立對話並切過去（送出第一則訊息、附圖、上傳 PDF 等需要對話 id 時才呼叫）。
+   * D-057：新對話先不顯示在左側清單，第一則訊息送出後（revealConversation 或後端已改名）才顯示。
+   */
   async function createNewConversation() {
     try {
+      autoSelectOnLoad = false;
       const modeId = deps.getNewConversationModeId?.() ?? null;
       const res = await fetch('/api/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: '新對話', ...(modeId !== null ? { mode_id: modeId } : {}) }),
+        body: JSON.stringify({ title: DEFAULT_TITLE, ...(modeId !== null ? { mode_id: modeId } : {}) }),
       });
       if (res.ok) {
         const newConv: ConversationItem = await res.json();
+        hiddenConvIds.value = new Set(hiddenConvIds.value).add(newConv.id);
         messagesByConv.value = { ...messagesByConv.value, [newConv.id]: [] };
         activeConvId.value = newConv.id;
-        activeConvTitle.value = newConv.title || '新對話';
+        activeConvTitle.value = newConv.title || DEFAULT_TITLE;
         deps.clearGlobalError();
         deps.resetConversationUi();
         conversations.value = [
@@ -138,6 +190,18 @@ export function useConversations(deps: ConversationsDeps) {
     } catch (err) {
       console.error('建立對話失敗:', err);
     }
+  }
+
+  /**
+   * D-057：第一則訊息已寫入（串流收到 meta）時呼叫：讓對話出現在左側清單，
+   * 並重新載入清單取得後端依訊息內容產生的標題。不是隱藏中的對話則不做事。
+   */
+  async function revealConversation(id: number) {
+    if (!hiddenConvIds.value.has(id)) return;
+    const next = new Set(hiddenConvIds.value);
+    next.delete(id);
+    hiddenConvIds.value = next;
+    await loadConversations();
   }
 
   async function renameConversation(id: number, newTitle: string) {
@@ -217,15 +281,21 @@ export function useConversations(deps: ConversationsDeps) {
       });
       if (res.ok || res.status === 204) {
         deps.onConversationDeleted(id);
+        if (hiddenConvIds.value.has(id)) {
+          const next = new Set(hiddenConvIds.value);
+          next.delete(id);
+          hiddenConvIds.value = next;
+        }
         const { [id]: _m, ...restMsgs } = messagesByConv.value;
         messagesByConv.value = restMsgs;
         conversations.value = conversations.value.filter(c => c.id !== id);
         if (activeConvId.value === id) {
-          if (conversations.value.length > 0) {
-            await selectConversation(conversations.value[0].id);
+          // D-057：切到左側清單看得到的下一個對話（不切到還沒送出訊息的隱藏對話）
+          if (sidebarConversations.value.length > 0) {
+            await selectConversation(sidebarConversations.value[0].id);
           } else {
             activeConvId.value = null;
-            activeConvTitle.value = '新對話';
+            activeConvTitle.value = DEFAULT_TITLE;
           }
         }
       }
@@ -252,13 +322,16 @@ export function useConversations(deps: ConversationsDeps) {
 
   return {
     conversations,
+    sidebarConversations,
     activeConvTitle,
     messagesByConv,
     messages,
     appendConvMessage,
     loadConversations,
     reloadConversationMessages,
+    startNewConversation,
     createNewConversation,
+    revealConversation,
     renameConversation,
     togglePinConversation,
     setConversationMode,
