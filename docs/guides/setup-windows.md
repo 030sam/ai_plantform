@@ -315,6 +315,16 @@
 3. 新電腦匯入：`"C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe" -u ai_platform -p --default-character-set=utf8mb4 ai_platform -e "source D:/ai_platform_move.sql"`，再選 `9`。
 4. 把舊電腦的 `AI_platform\storage\` 整個複製過來。
 
+**只帶程式碼、不帶任何資料（pack.bat，D-066）**
+
+新電腦從頭開始、不需要舊對話與舊 Key 時，在專案根目錄雙擊 `pack.bat`：
+
+- 只打包有進 Git 版控的檔案（用目前工作區的內容）和 `.git` 版本紀錄；zip 放在專案資料夾的上一層，檔名像 `AI_AGENT_PlANT_code_20261212_140021.zip`，不會覆蓋舊檔。
+- 一律不打包：`.env` 等金鑰與密碼檔、資料庫備份、`storage`（上傳檔與圖片）、`models`、`logs`、`.venv`、`node_modules`。就算這類檔案被誤加入版控也會擋下並列出來。
+- 沒進版控的檔案（例如自己放的截圖、報告）不打包，畫面會列出來；要帶走就先 `git commit`，或另外複製。
+- 可加參數：`pack.bat --out-dir E:\`（輸出到隨身碟，不能放在專案資料夾內）、`pack.bat --dry-run`（只列出數量）。
+- 新電腦：解壓縮後執行 `setup.bat` 選 `1`，會產生新的 `.env` 與 Master Key、建立空的資料庫；API Key 到「金鑰管理」重新輸入；長文件問答選 `12` 下載 Embedding 模型。
+
 ## 安全說明
 
 - 密碼一律用不顯示的方式輸入，不印在畫面、不寫進 log（`AI_platform\logs\setup-日期.log`）。
