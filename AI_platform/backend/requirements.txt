@@ -10,7 +10,8 @@ uvicorn[standard]>=0.32.0,<0.35.0
 pydantic>=2.12.0,<2.13.0
 pydantic-settings>=2.14.1,<3.0.0
 sse-starlette>=2.1.0,<2.3.0
-python-multipart>=0.0.12,<0.1.0
+# D-068: >=0.0.22 (CVE-2024-53981 DoS, CVE-2026-24486 path traversal)
+python-multipart>=0.0.22,<0.1.0
 
 # PDF parsing (Phase 2, D-021: PyMuPDF is AGPL-3.0 / commercial; local single-user use only)
 pymupdf>=1.24.0,<2.0.0
@@ -27,11 +28,14 @@ litellm==1.109.3
 # - torch from PyPI on Windows is the CPU build (no CUDA needed).
 sentence-transformers==5.1.2
 transformers>=4.41.0,<5.0.0
-torch>=2.2.0,<3.0.0
+# D-068: >=2.6.0 (CVE-2025-32434 torch.load RCE)
+torch>=2.6.0,<3.0.0
 
 # Image input (Phase 3 batch 2 module D, D-046): decode / verify / downscale uploaded images.
 # Already installed as a dependency of sentence-transformers; listed here so it stays explicit.
-pillow>=11.0.0,<13.0.0
+# D-068: >=12.1.1 (CVE-2026-25990 out-of-bounds write); the venv uses --system-site-packages,
+# so a low minimum would keep an old vulnerable system copy instead of upgrading it.
+pillow>=12.1.1,<13.0.0
 
 # Database and ORM
 sqlalchemy>=2.0.35,<2.1.0

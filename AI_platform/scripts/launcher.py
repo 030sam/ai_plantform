@@ -330,8 +330,17 @@ def main():
     old_pkg_hash = FE_LOCK_HASH_FILE.read_text().strip() if FE_LOCK_HASH_FILE.exists() else ""
 
     if args.reset_deps or current_pkg_hash != old_pkg_hash or not (BASE_DIR / "frontend" / "node_modules").exists():
-        print(">> 指令：npm.cmd install (於 frontend 目錄)")
-        ret = subprocess.call(["npm.cmd", "install"], cwd=str(BASE_DIR / "frontend"))
+        # D-068：有 package-lock.json 時用 npm ci（完全照鎖定版本安裝、不改寫鎖定檔），
+        # 避免 npm install 自動換成範圍內較新的套件版本（供應鏈風險）；失敗才退回 npm install（與 setup.bat 相同）
+        ret = 1
+        if (BASE_DIR / "frontend" / "package-lock.json").exists():
+            print(">> 指令：npm.cmd ci (於 frontend 目錄)")
+            ret = subprocess.call(["npm.cmd", "ci"], cwd=str(BASE_DIR / "frontend"))
+            if ret != 0:
+                print("   [WARN] npm ci 失敗，改用 npm install 再試一次。")
+        if ret != 0:
+            print(">> 指令：npm.cmd install (於 frontend 目錄)")
+            ret = subprocess.call(["npm.cmd", "install"], cwd=str(BASE_DIR / "frontend"))
         if ret != 0:
             print("[FAIL] 前端依賴安裝失敗。")
             return ret

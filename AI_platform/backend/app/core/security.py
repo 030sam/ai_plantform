@@ -9,6 +9,10 @@ D-067：API 回應與請求的安全防護（全部是純 ASGI 中介層，不�
    沒有 Origin 的請求（命令列工具、測試）照常通過，但標示為跨站（Sec-Fetch-Site: cross-site）的一律拒絕。
 2. SecurityHeadersMiddleware：每個回應加上基本安全標頭（不讓瀏覽器猜檔案類型、不能被別的網站嵌入、
    不帶 Referer），/api/ 回應預設不快取（金鑰清單、對話內容不留在瀏覽器快取）。
+   D-068：讀取（GET）也會有副作用。例如 GET /api/thinking-models/check 會讓後端去連使用者指定的網址、
+   還可能帶上自架金鑰；其他網站用 <img src> 或 fetch(no-cors) 就能觸發（瀏覽器不讓它讀回應，但請求已經執行）。
+   所以 /api/ 底下（健康檢查除外）只要瀏覽器標示 Sec-Fetch-Site: cross-site、或帶了不是本機介面的 Origin，
+   不論讀寫一律擋。網址列直接輸入、本機介面自己送的請求（same-origin／none）不受影響。
 3. validation_exception_handler：FastAPI 預設的 422 會把送來的原始值放在 "input" 欄位回傳，
    例如新增金鑰時漏填別名，回應就會帶出整包請求（含明文 API Key，違反 #6）。改成只回欄位位置與原因。
 """
@@ -89,6 +93,31 @@ def is_cross_site_write(method: str, headers: Headers) -> bool:
     return (headers.get("sec-fetch-site") or "").strip().lower() == "cross-site"
 
 
+# D-068：跨站讀取也要擋的範圍（/api/ 底下）；健康檢查沒有副作用、不含資料，維持任何來源都能讀
+API_PREFIX = "/api/"
+CROSS_SITE_READ_EXEMPT_PATHS = frozenset({"/api/health"})
+
+
+def is_cross_site_request(method: str, path: str, headers: Headers) -> bool:
+    """
+    D-068：這個請求要不要以跨站請求擋掉。
+    - 寫入（POST／PUT／PATCH／DELETE）：沿用 D-067 的 is_cross_site_write
+    - 讀取（GET／HEAD 等）：只看 /api/ 底下（健康檢查除外）；瀏覽器標示 Sec-Fetch-Site: cross-site，
+      或帶了 Origin 但不是本機介面時擋掉。沒有這兩個標頭的請求（命令列、啟動器、測試）照常。
+    """
+    if is_cross_site_write(method, headers):
+        return True
+    clean_path = str(path or "")
+    if not clean_path.startswith(API_PREFIX) or clean_path.rstrip("/") in CROSS_SITE_READ_EXEMPT_PATHS:
+        return False
+    if (headers.get("sec-fetch-site") or "").strip().lower() == "cross-site":
+        return True
+    origin = headers.get("origin")
+    if origin is not None:
+        return not is_allowed_origin(origin, settings.cors_origins_list, settings.trusted_hosts_list)
+    return False
+
+
 def cross_site_blocked_body() -> Dict[str, Any]:
     return {
         "detail": {
@@ -103,7 +132,10 @@ def cross_site_blocked_body() -> Dict[str, Any]:
 
 
 class OriginGuardMiddleware:
-    """擋掉跨站的寫入請求（POST／PUT／PATCH／DELETE）。設定在每個請求時讀取，測試可直接改 settings。"""
+    """
+    擋掉跨站的寫入請求（POST／PUT／PATCH／DELETE，D-067），以及 /api/ 底下的跨站讀取（D-068）。
+    設定在每個請求時讀取，測試可直接改 settings。
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -113,7 +145,8 @@ class OriginGuardMiddleware:
             await self.app(scope, receive, send)
             return
         method = str(scope.get("method") or "GET")
-        if is_cross_site_write(method, Headers(scope=scope)):
+        path = str(scope.get("path") or "")
+        if is_cross_site_request(method, path, Headers(scope=scope)):
             response = JSONResponse(status_code=403, content=cross_site_blocked_body())
             await response(scope, receive, send)
             return
@@ -166,7 +199,9 @@ __all__ = [
     "OriginGuardMiddleware",
     "SECURITY_HEADERS",
     "SecurityHeadersMiddleware",
+    "CROSS_SITE_READ_EXEMPT_PATHS",
     "is_allowed_origin",
+    "is_cross_site_request",
     "is_cross_site_write",
     "sanitize_validation_errors",
     "validation_exception_handler",
