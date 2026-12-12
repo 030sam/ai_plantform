@@ -377,8 +377,8 @@ class WebSearchOptions(BaseModel):
 class ChatRequest(BaseModel):
     content_blocks: List[ContentBlock] = Field(..., min_length=1)
     api_key_id: Optional[int] = None
-    model: str
-    base_url: Optional[str] = None
+    model: str = Field(..., max_length=255)  # D-067：限制長度，避免超長字串撞到資料庫欄位上限變成 500
+    base_url: Optional[str] = Field(None, max_length=2048)
     mode_id: Optional[int] = None
     scenario: Optional[str] = "normal"  # 測試用：normal | 429 | mid_error
     # D-034：使用者已在介面按下「同意」接受長上下文階梯價
@@ -897,7 +897,8 @@ async def chat_stream(
     model_name = req_body.model
 
     # D-065：文字全是空白、又沒有附圖片或檔案時不送（原本會建一則空白訊息並呼叫模型、扣額度）
-    if not user_text.strip() and not any(
+    # 開了搜尋時交給下面的搜尋檢查，回更明確的 WEB_SEARCH_EMPTY_QUERY（同樣不建訊息、不呼叫模型）
+    if req_body.web_search is None and not user_text.strip() and not any(
         isinstance(b, (ImageContentBlock, FileContentBlock)) for b in req_body.content_blocks
     ):
         _chat_error(422, "EMPTY_MESSAGE", "訊息不能是空的", model_name)

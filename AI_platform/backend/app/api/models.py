@@ -3,7 +3,7 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.crypto import CryptoService, get_crypto_service
@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api/models", tags=["Models"])
 
 
 class DiscoverModelsRequest(BaseModel):
-    base_url: str
+    base_url: str = Field(..., max_length=2048)  # D-067：限制長度，避免超長字串撞到資料庫欄位上限變成 500
     api_key_id: Optional[int] = None
 
 

@@ -55,9 +55,9 @@ MAX_EDIT_TEXT_LENGTH = 100_000
 
 class AnswerRunRequest(BaseModel):
     """重跑／重新生成共用。重新生成一律用原本那份回答的模型，model 可省略。"""
-    model: Optional[str] = None
+    model: Optional[str] = Field(None, max_length=255)  # D-067：限制長度，避免超長字串撞到資料庫欄位上限變成 500
     api_key_id: Optional[int] = None
-    base_url: Optional[str] = None
+    base_url: Optional[str] = Field(None, max_length=2048)
     scenario: Optional[str] = "normal"  # 測試用：normal | 429 | mid_error
     confirm_tiered_pricing: bool = False
     # D-050：原本的問題有搜尋時會自動再搜尋；這裡只用來指定 Tavily 金鑰（或明確要求這次搜尋）
@@ -68,9 +68,9 @@ class AnswerRunRequest(BaseModel):
 
 class EditRequest(BaseModel):
     text: str = Field(..., max_length=MAX_EDIT_TEXT_LENGTH)
-    model: str
+    model: str = Field(..., max_length=255)  # D-067：限制長度，避免超長字串撞到資料庫欄位上限變成 500
     api_key_id: Optional[int] = None
-    base_url: Optional[str] = None
+    base_url: Optional[str] = Field(None, max_length=2048)
     mode_id: Optional[int] = None
     scenario: Optional[str] = "normal"
     confirm_tiered_pricing: bool = False

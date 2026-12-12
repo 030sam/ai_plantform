@@ -37,7 +37,7 @@ class VisionCheckResponse(BaseModel):
 class VisionFlagRequest(BaseModel):
     model: str = Field(..., min_length=1, max_length=MAX_MODEL_NAME_LENGTH)
     api_key_id: Optional[int] = None
-    base_url: Optional[str] = None
+    base_url: Optional[str] = Field(None, max_length=2048)  # D-067：限制長度，避免超長字串撞到資料庫欄位上限變成 500
     supports_vision: bool
 
 
@@ -65,7 +65,7 @@ async def _effective_base_url(db: AsyncSession, api_key_id: Optional[int], base_
 async def check_vision(
     model: str = Query(..., min_length=1, max_length=MAX_MODEL_NAME_LENGTH),
     api_key_id: Optional[int] = Query(None),
-    base_url: Optional[str] = Query(None),
+    base_url: Optional[str] = Query(None, max_length=2048),
     db: AsyncSession = Depends(get_db),
 ):
     model_name = model.strip()

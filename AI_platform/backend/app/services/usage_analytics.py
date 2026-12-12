@@ -453,9 +453,13 @@ CSV_HEADER = [
 ]
 
 
+# D-067：除了 = + - @，Tab／換行開頭（OWASP 建議）與全形 ＝ ＋ － ＠（中文輸入法下 Excel 也可能當成公式）一併處理
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠")
+
+
 def _csv_safe(value: Any) -> Any:
-    """防止試算表公式注入：以 = + - @ 開頭的文字前面加單引號。"""
-    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@"):
+    """防止試算表公式注入：以 = + - @（含全形）或 Tab／換行開頭的文字前面加單引號。"""
+    if isinstance(value, str) and value[:1] in _CSV_FORMULA_PREFIXES:
         return "'" + value
     return value
 

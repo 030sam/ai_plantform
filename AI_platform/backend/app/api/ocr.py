@@ -64,7 +64,7 @@ class OcrEstimateRequest(BaseModel):
     engine: str = Field("tesseract", max_length=16)
     api_key_id: Optional[int] = None
     model: Optional[str] = Field(None, max_length=128)
-    base_url: Optional[str] = None
+    base_url: Optional[str] = Field(None, max_length=2048)  # D-067：限制長度，避免超長字串撞到資料庫欄位上限變成 500
 
 
 class OcrRunRequest(OcrEstimateRequest):

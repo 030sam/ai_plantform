@@ -45,7 +45,7 @@ def _error(http_status: int, code: str, message: str) -> None:
 async def check_thinking(
     model: str = Query(..., min_length=1, max_length=MAX_MODEL_NAME_LENGTH),
     api_key_id: Optional[int] = Query(None),
-    base_url: Optional[str] = Query(None),
+    base_url: Optional[str] = Query(None, max_length=2048),
     db: AsyncSession = Depends(get_db),
 ):
     model_name = model.strip()

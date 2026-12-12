@@ -1,0 +1,173 @@
+"""
+D-067：API 回應與請求的安全防護（全部是純 ASGI 中介層，不會影響 SSE 串流與中止）
+
+1. OriginGuardMiddleware：擋「其他網站」在使用者瀏覽器裡偷送的寫入請求（跨站請求偽造，CSRF）。
+   後端只綁 127.0.0.1，但使用者開著的任何網頁都能用 fetch(..., {mode: "no-cors"}) 對
+   http://127.0.0.1:8000 或 http://127.0.0.1:5173/api 送 POST：瀏覽器雖然不讓對方讀回應，請求本身仍會執行。
+   不帶 Content-Type 的請求本文會被 FastAPI 當成 JSON 解析，所以對方可以用使用者的付費金鑰送 /chat、
+   上傳檔案、改設定。瀏覽器送寫入請求一定會帶 Origin 標頭，這裡只接受本機介面的來源；
+   沒有 Origin 的請求（命令列工具、測試）照常通過，但標示為跨站（Sec-Fetch-Site: cross-site）的一律拒絕。
+2. SecurityHeadersMiddleware：每個回應加上基本安全標頭（不讓瀏覽器猜檔案類型、不能被別的網站嵌入、
+   不帶 Referer），/api/ 回應預設不快取（金鑰清單、對話內容不留在瀏覽器快取）。
+3. validation_exception_handler：FastAPI 預設的 422 會把送來的原始值放在 "input" 欄位回傳，
+   例如新增金鑰時漏填別名，回應就會帶出整包請求（含明文 API Key，違反 #6）。改成只回欄位位置與原因。
+"""
+
+from typing import Any, Dict, Iterable, List, Optional
+from urllib.parse import urlparse
+
+from fastapi import Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.core.config import settings
+
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
+
+CROSS_SITE_BLOCKED_MESSAGE = "已拒絕來自其他網站的操作請求（只接受本機介面送出的操作）"
+
+# 每個回應都加的標頭（回應自己已設定的不覆寫）
+SECURITY_HEADERS: Dict[str, str] = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    # 前端經 Vite proxy 走同一個來源；其他網站不能用 <img>／<script> 嵌入這裡的回應（例如偷看附圖尺寸）
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
+# 422 回應只保留這些欄位；input（使用者送來的原始值）與 url 一律拿掉
+_VALIDATION_ERROR_KEYS = ("type", "loc", "msg", "ctx")
+
+
+def _normalize_origin(value: str) -> str:
+    return value.strip().rstrip("/").lower()
+
+
+def is_allowed_origin(
+    origin: Optional[str],
+    allowed_origins: Iterable[str],
+    trusted_hosts: Iterable[str],
+) -> bool:
+    """
+    Origin 是否為本機介面。
+    - 沒有 Origin：視為非瀏覽器請求（另由 Sec-Fetch-Site 判斷）→ True
+    - "null"（沙箱 iframe、file://）→ False
+    - 在 CORS_ORIGINS 清單內，或 http(s) 且主機名稱在 TRUSTED_HOSTS（127.0.0.1／localhost，任何埠）→ True
+    """
+    if origin is None:
+        return True
+    raw = origin.strip()
+    if not raw or raw.lower() == "null":
+        return False
+    norm = _normalize_origin(raw)
+    if norm in {_normalize_origin(o) for o in allowed_origins if o and o != "*"}:
+        return True
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    trusted = {h.strip().lower() for h in trusted_hosts if h and h.strip() and h.strip() != "*"}
+    return host in trusted
+
+
+def is_cross_site_write(method: str, headers: Headers) -> bool:
+    """這個請求是不是要擋掉的跨站寫入。"""
+    if method.upper() in SAFE_METHODS:
+        return False
+    origin = headers.get("origin")
+    if origin is not None:
+        return not is_allowed_origin(origin, settings.cors_origins_list, settings.trusted_hosts_list)
+    # 沒有 Origin：只有瀏覽器明確標示為跨站時才擋（命令列工具、測試不會帶這個標頭）
+    return (headers.get("sec-fetch-site") or "").strip().lower() == "cross-site"
+
+
+def cross_site_blocked_body() -> Dict[str, Any]:
+    return {
+        "detail": {
+            "error": {
+                "code": "CROSS_SITE_BLOCKED",
+                "http_status": 403,
+                "message": CROSS_SITE_BLOCKED_MESSAGE,
+                "details": {},
+            }
+        }
+    }
+
+
+class OriginGuardMiddleware:
+    """擋掉跨站的寫入請求（POST／PUT／PATCH／DELETE）。設定在每個請求時讀取，測試可直接改 settings。"""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        method = str(scope.get("method") or "GET")
+        if is_cross_site_write(method, Headers(scope=scope)):
+            response = JSONResponse(status_code=403, content=cross_site_blocked_body())
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+class SecurityHeadersMiddleware:
+    """所有 HTTP 回應加上安全標頭；/api/ 回應沒有指定 Cache-Control 時設為 no-store。"""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        is_api = str(scope.get("path") or "").startswith("/api/")
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in SECURITY_HEADERS.items():
+                    headers.setdefault(name, value)
+                if is_api:
+                    headers.setdefault("Cache-Control", "no-store")
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+def sanitize_validation_errors(errors: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """只留下 type／loc／msg／ctx，不回傳使用者送來的原始值（可能是明文金鑰）。"""
+    cleaned: List[Dict[str, Any]] = []
+    for err in errors:
+        if not isinstance(err, dict):
+            continue
+        cleaned.append({k: err[k] for k in _VALIDATION_ERROR_KEYS if k in err})
+    return cleaned
+
+
+async def validation_exception_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={"detail": jsonable_encoder(sanitize_validation_errors(exc.errors()))},
+    )
+
+
+__all__ = [
+    "CROSS_SITE_BLOCKED_MESSAGE",
+    "OriginGuardMiddleware",
+    "SECURITY_HEADERS",
+    "SecurityHeadersMiddleware",
+    "is_allowed_origin",
+    "is_cross_site_write",
+    "sanitize_validation_errors",
+    "validation_exception_handler",
+]

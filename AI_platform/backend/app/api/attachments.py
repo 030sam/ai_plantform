@@ -107,7 +107,7 @@ class AttachmentResponse(BaseModel):
 class EstimateRequest(BaseModel):
     api_key_id: Optional[int] = None
     model: str = Field(..., min_length=1, max_length=128)
-    base_url: Optional[str] = None
+    base_url: Optional[str] = Field(None, max_length=2048)  # D-067：限制長度，避免超長字串撞到資料庫欄位上限變成 500
     action_id: str = "summary"
     params: Optional[Dict[str, Any]] = None
     chunk_target_tokens: Optional[int] = Field(None, ge=50, le=32000)

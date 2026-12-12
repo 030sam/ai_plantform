@@ -2,11 +2,17 @@ import asyncio
 from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy import update
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
+from app.core.security import (
+    OriginGuardMiddleware,
+    SecurityHeadersMiddleware,
+    validation_exception_handler,
+)
 from app.models.messages import Message
 from app.api.keys import router as keys_router
 from app.api.conversations import router as convs_router
@@ -78,6 +84,12 @@ app = FastAPI(
 # D-055（掃描 L1）：只接受 Host 是本機名稱的請求（防 DNS rebinding）；清單在 TRUSTED_HOSTS
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_hosts_list)
 
+# D-067：擋其他網站在使用者瀏覽器裡偷送的寫入請求（CSRF）：寫入請求的 Origin 必須是本機介面
+app.add_middleware(OriginGuardMiddleware)
+
+# D-067：每個回應加安全標頭（nosniff、禁止被嵌入、不帶 Referer、/api/ 不快取）
+app.add_middleware(SecurityHeadersMiddleware)
+
 # 依硬性規範設定 CORS（僅允許本機前端來源）
 app.add_middleware(
     CORSMiddleware,
@@ -86,6 +98,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# D-067：422 驗證錯誤不回傳使用者送來的原始值（避免明文金鑰出現在錯誤回應，#6）
+app.add_exception_handler(RequestValidationError, validation_exception_handler)
 
 # 註冊路由
 app.include_router(keys_router)

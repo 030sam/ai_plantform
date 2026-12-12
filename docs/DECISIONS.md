@@ -18,6 +18,25 @@
 
 ## 紀錄
 
+### D-067　API 回應安全檢查：擋跨站請求、422 不回傳金鑰、安全標頭、CSV 與欄位長度
+- 日期：2026-12-12
+- 角色：【BE 小核】、【QA 小測】
+- 關聯：D-055（TrustedHost 防 DNS rebinding）、D-065；CLAUDE.md #6、#10、#14、#16
+- 問題（PO 2026-12-12）：「所有的 api 回應會不會有任何的相關程式漏洞，且你可以幫我修復嗎?」
+- 檢查範圍：`backend/app/api/` 全部端點、`main.py`、`core/`、回應會用到的 services（錯誤分類與遮罩、上傳驗證、附件下載、CSV 匯出、對外連線）。
+- 決定（AI 未執行測試、未呼叫真實 API，待 PO 執行）：
+  1. **【高】其他網站可以在使用者瀏覽器裡偷送寫入請求（CSRF）**：後端只綁 127.0.0.1，但使用者開著的任何網頁都能用 `fetch(..., {mode: "no-cors"})` 對 `127.0.0.1:8000` 或經 Vite proxy 的 `127.0.0.1:5173/api` 送 POST；瀏覽器不讓對方讀回應，但請求會執行。不帶 Content-Type 的請求本文會被 FastAPI 當 JSON 解析，所以對方可以用使用者的付費金鑰送 `/chat`、上傳檔案、新增／刪除設定。TrustedHost（D-055）擋不到，因為 Host 就是 127.0.0.1。新增 `core/security.py` 的 `OriginGuardMiddleware`：POST／PUT／PATCH／DELETE 帶的 Origin 必須在 `CORS_ORIGINS`，或主機名稱是 `TRUSTED_HOSTS`（127.0.0.1／localhost，任何埠），否則回 403 `CROSS_SITE_BLOCKED`；Origin 為 `null` 也擋；沒有 Origin 的請求（命令列、測試、啟動器）照常，但瀏覽器標示 `Sec-Fetch-Site: cross-site` 的擋。GET 不擋（CORS 本來就只開給本機介面）。
+  2. **【高】422 驗證錯誤會回傳明文金鑰（#6）**：FastAPI 預設的 422 會把送來的原始值放在 `input`；新增金鑰時漏填別名、供應商填錯，回應就帶出整包請求（含 `api_key`）。改用自訂的 422 處理：只回 `type`／`loc`／`msg`／`ctx`，不回 `input`。金鑰欄位另加 4096 字上限。
+  3. **【中】回應沒有安全標頭**：每個回應加 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cross-Origin-Resource-Policy: same-origin`（其他網站不能用 `<img>` 嵌入附圖來探測），`/api/` 回應沒指定時加 `Cache-Control: no-store`（金鑰清單、對話內容不留在瀏覽器快取）；圖片附件原本的 `private, max-age=3600` 不變。兩個中介層都是純 ASGI，不影響 SSE 串流與中止。
+  4. **【低】CSV 防公式注入補強**：原本擋 `= + - @` 開頭，再加 Tab／換行開頭（OWASP 建議）與全形 `＝ ＋ － ＠`。
+  5. **【低】超長欄位改回 422**：`/chat`、重跑／重新生成／編輯的模型名稱上限 255、各端點的 `base_url` 上限 2048（`/chat`、訊息操作、PDF 預估與執行、OCR、模型清單搜尋、看圖／思考查詢），原本超長會撞到資料庫欄位上限變成 500。
+- 檢查過、沒有問題（不改）：金鑰回應只有末 4 碼；聊天、生圖、PDF、快捷欄、搜尋的上游錯誤都經 `classify_chat_error`／`mask_upstream_message` 遮罩金鑰與網址並截斷；未預期錯誤只回固定訊息；附件路徑有穿越防護、上傳檢查副檔名／Content-Type／檔頭／像素；附件下載只限圖片且帶 nosniff；生圖只收 b64_json 不抓外部網址；對外連線不跟隨轉址；金鑰只送到它允許的網址（D-065）；Markdown 由 DOMPurify 過濾（D-065）；沒有字串組 SQL。
+- 測試：後端新增 `tests/test_api_security_d067.py`（T-67-01 ~ T-67-06）。
+- 附帶修正（PO 2026-12-12 全量測試 1 failed／356 passed）：D-065 的空白訊息檢查排在搜尋檢查前面，開搜尋又只送空白時回 `EMPTY_MESSAGE`，`test_web_search.py` T-F-05 預期 `WEB_SEARCH_EMPTY_QUERY`。改為開了搜尋時交給搜尋檢查（同樣不建訊息、不呼叫模型）。
+- 風險：如果改用其他網址開前端（不是 127.0.0.1／localhost），寫入請求會被擋，需把該來源加進 `.env` 的 `CORS_ORIGINS`。
+- 替代方案：CSRF token（單人本機、沒有登入，Origin 檢查已足夠，不採用）；Content-Security-Policy（會影響 `/docs` 的 Swagger 頁面，API 回應是 JSON 效益低，不採用）。
+- PO 狀態：PO 提出；2026-12-12 PO 測試通過（後端全量 356 passed＋附帶修正後 `test_web_search.py`、`test_scan_fixes_d065.py` 28 passed），待提交
+
 ### D-066　新增 pack.bat：只打包程式碼（不含金鑰與任何資料）
 - 日期：2026-12-12
 - 角色：【BE 小核】、【QA 小測】
