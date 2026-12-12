@@ -13,6 +13,10 @@ D-067：API 回應與請求的安全防護（全部是純 ASGI 中介層，不�
    還可能帶上自架金鑰；其他網站用 <img src> 或 fetch(no-cors) 就能觸發（瀏覽器不讓它讀回應，但請求已經執行）。
    所以 /api/ 底下（健康檢查除外）只要瀏覽器標示 Sec-Fetch-Site: cross-site、或帶了不是本機介面的 Origin，
    不論讀寫一律擋。網址列直接輸入、本機介面自己送的請求（same-origin／none）不受影響。
+   D-069：「本機其他網頁」也不信任。原本 Origin 只要是 127.0.0.1／localhost（任何埠）就放行，
+   但使用者電腦上還有其他本機網頁程式（例如 SillyTavern、Elma 等會載入外來角色卡的介面）；
+   它們只要有一個 XSS，就能用你的付費金鑰送 /chat、讀出全部對話。現在只接受 CORS_ORIGINS
+   （預設 5173 前端）與後端自己的埠（/docs），並把 Sec-Fetch-Site: same-site（同主機其他埠）也當成跨站。
 3. validation_exception_handler：FastAPI 預設的 422 會把送來的原始值放在 "input" 欄位回傳，
    例如新增金鑰時漏填別名，回應就會帶出整包請求（含明文 API Key，違反 #6）。改成只回欄位位置與原因。
 """
@@ -54,12 +58,15 @@ def is_allowed_origin(
     origin: Optional[str],
     allowed_origins: Iterable[str],
     trusted_hosts: Iterable[str],
+    backend_port: Optional[int] = None,
 ) -> bool:
     """
     Origin 是否為本機介面。
     - 沒有 Origin：視為非瀏覽器請求（另由 Sec-Fetch-Site 判斷）→ True
     - "null"（沙箱 iframe、file://）→ False
-    - 在 CORS_ORIGINS 清單內，或 http(s) 且主機名稱在 TRUSTED_HOSTS（127.0.0.1／localhost，任何埠）→ True
+    - 在 CORS_ORIGINS 清單內 → True
+    - http(s)、主機名稱在 TRUSTED_HOSTS，而且埠號就是後端自己的埠（預設 settings.PORT＝8000，給 /docs 用）→ True
+      D-069：原本任何埠都放行，本機其他網頁程式（例如 localhost:3000）也能操作，改為只認後端自己的埠。
     """
     if origin is None:
         return True
@@ -79,7 +86,22 @@ def is_allowed_origin(
     if not host:
         return False
     trusted = {h.strip().lower() for h in trusted_hosts if h and h.strip() and h.strip() != "*"}
-    return host in trusted
+    if host not in trusted:
+        return False
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return False
+    expected_port = int(backend_port if backend_port is not None else settings.PORT)
+    return port == expected_port
+
+
+# D-069：瀏覽器標示這兩種時都不是本機介面自己送的（same-site＝同主機名稱的其他埠，例如 localhost:3000）
+BLOCKED_FETCH_SITES = frozenset({"cross-site", "same-site"})
+
+
+def _fetch_site_blocked(headers: Headers) -> bool:
+    return (headers.get("sec-fetch-site") or "").strip().lower() in BLOCKED_FETCH_SITES
 
 
 def is_cross_site_write(method: str, headers: Headers) -> bool:
@@ -89,8 +111,8 @@ def is_cross_site_write(method: str, headers: Headers) -> bool:
     origin = headers.get("origin")
     if origin is not None:
         return not is_allowed_origin(origin, settings.cors_origins_list, settings.trusted_hosts_list)
-    # 沒有 Origin：只有瀏覽器明確標示為跨站時才擋（命令列工具、測試不會帶這個標頭）
-    return (headers.get("sec-fetch-site") or "").strip().lower() == "cross-site"
+    # 沒有 Origin：只有瀏覽器明確標示為跨站／同站其他埠時才擋（命令列工具、測試不會帶這個標頭）
+    return _fetch_site_blocked(headers)
 
 
 # D-068：跨站讀取也要擋的範圍（/api/ 底下）；健康檢查沒有副作用、不含資料，維持任何來源都能讀
@@ -102,7 +124,7 @@ def is_cross_site_request(method: str, path: str, headers: Headers) -> bool:
     """
     D-068：這個請求要不要以跨站請求擋掉。
     - 寫入（POST／PUT／PATCH／DELETE）：沿用 D-067 的 is_cross_site_write
-    - 讀取（GET／HEAD 等）：只看 /api/ 底下（健康檢查除外）；瀏覽器標示 Sec-Fetch-Site: cross-site，
+    - 讀取（GET／HEAD 等）：只看 /api/ 底下（健康檢查除外）；瀏覽器標示 Sec-Fetch-Site: cross-site（D-069 加 same-site），
       或帶了 Origin 但不是本機介面時擋掉。沒有這兩個標頭的請求（命令列、啟動器、測試）照常。
     """
     if is_cross_site_write(method, headers):
@@ -110,7 +132,7 @@ def is_cross_site_request(method: str, path: str, headers: Headers) -> bool:
     clean_path = str(path or "")
     if not clean_path.startswith(API_PREFIX) or clean_path.rstrip("/") in CROSS_SITE_READ_EXEMPT_PATHS:
         return False
-    if (headers.get("sec-fetch-site") or "").strip().lower() == "cross-site":
+    if _fetch_site_blocked(headers):
         return True
     origin = headers.get("origin")
     if origin is not None:
@@ -199,6 +221,7 @@ __all__ = [
     "OriginGuardMiddleware",
     "SECURITY_HEADERS",
     "SecurityHeadersMiddleware",
+    "BLOCKED_FETCH_SITES",
     "CROSS_SITE_READ_EXEMPT_PATHS",
     "is_allowed_origin",
     "is_cross_site_request",

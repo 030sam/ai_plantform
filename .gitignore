@@ -2,6 +2,9 @@
 .env
 .env.local
 .env.*.local
+# D-070：.env 的任何副本（setup.bat 匯入時產生的 .env.bak-日期、手動複製的 .env.old 等）都含 Master Key，一律不進版控
+.env.*
+!.env.example
 *.cnf
 
 # Python virtual environment & cache

@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     # 惡意網站把自己的網域解析到 127.0.0.1 時，瀏覽器送來的 Host 會是那個網域，後端直接回 400。
     TRUSTED_HOSTS: Union[str, List[str]] = ["127.0.0.1", "localhost"]
 
+    # D-070：/docs、/redoc（Swagger／ReDoc 頁面）與 /openapi.json 預設關閉。這兩頁會從 cdn.jsdelivr.net 載入外部程式，
+    # 而它們和 API 是同一個來源（127.0.0.1:8000），外部程式一旦被竄改就能操作整個 API。需要時在 .env 設 true。
+    API_DOCS_ENABLED: bool = False
+
     @property
     def trusted_hosts_list(self) -> List[str]:
         if isinstance(self.TRUSTED_HOSTS, str):

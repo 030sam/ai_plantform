@@ -79,6 +79,11 @@ app = FastAPI(
     version=settings.APP_VERSION,
     description="純本機 BYOK 多模型 AI 綜合平台後端",
     lifespan=lifespan,
+    # D-070：Swagger／ReDoc 頁面會載入 CDN 上的外部程式，預設關閉（.env 設 API_DOCS_ENABLED=true 才開）。
+    # /openapi.json 一起關：沒有其他地方用到，而且目前的 FastAPI 0.115＋pydantic 2.12 產生它時會出錯（PO 2026-12-12 測試發現）
+    docs_url="/docs" if settings.API_DOCS_ENABLED else None,
+    redoc_url="/redoc" if settings.API_DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if settings.API_DOCS_ENABLED else None,
 )
 
 # D-055（掃描 L1）：只接受 Host 是本機名稱的請求（防 DNS rebinding）；清單在 TRUSTED_HOSTS

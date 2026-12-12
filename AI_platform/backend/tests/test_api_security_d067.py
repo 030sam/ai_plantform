@@ -2,7 +2,7 @@
 D-067：API 回應安全檢查的修正（只用 Mock，不連外）
 
 T-67-01 其他網站送來的寫入請求（Origin 不是本機介面）回 403 CROSS_SITE_BLOCKED，請求不會執行；
-        本機介面（127.0.0.1／localhost 任何埠、CORS_ORIGINS）與沒有 Origin 的請求（命令列、測試）照常；
+        本機介面（CORS_ORIGINS、後端自己的埠；D-069 起不再接受本機其他埠）與沒有 Origin 的請求（命令列、測試）照常；
         讀取（GET）不擋；Origin 為 null、或沒有 Origin 但 Sec-Fetch-Site: cross-site 的寫入也擋
 T-67-02 跨站的檔案上傳（multipart）同樣被擋，不寫入附件
 T-67-03 422 驗證錯誤不回傳使用者送來的原始值：新增金鑰漏填別名、金鑰太長、改金鑰太短時，回應都不含明文金鑰
@@ -74,7 +74,9 @@ def test_is_allowed_origin_rules_t67_01a():
     assert is_allowed_origin(None, allowed, trusted) is True
     assert is_allowed_origin("http://127.0.0.1:5173", allowed, trusted) is True
     assert is_allowed_origin("http://LOCALHOST:5173/", allowed, trusted) is True
-    assert is_allowed_origin("http://localhost:3000", allowed, trusted) is True  # 本機其他埠
+    # D-069：本機其他埠（其他本機網頁程式）不再放行；後端自己的埠（/docs）仍可以
+    assert is_allowed_origin("http://localhost:3000", allowed, trusted) is False
+    assert is_allowed_origin("http://127.0.0.1:8000", allowed, trusted, backend_port=8000) is True
     assert is_allowed_origin("http://evil.example", allowed, trusted) is False
     assert is_allowed_origin("http://127.0.0.1.evil.example", allowed, trusted) is False
     assert is_allowed_origin("null", allowed, trusted) is False

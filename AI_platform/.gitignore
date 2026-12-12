@@ -2,6 +2,9 @@
 .env
 .env.local
 .env.*.local
+# D-070: any copy of .env (.env.bak-<date> from setup.bat import, .env.old ...) holds the master key
+.env.*
+!.env.example
 *.cnf
 
 # Python virtual environment & cache

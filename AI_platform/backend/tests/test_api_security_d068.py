@@ -144,9 +144,9 @@ async def test_cross_site_reads_blocked_except_health_t68_02(tmp_path, monkeypat
             assert r.status_code == 200
             r = await client.get("/api/health", headers={"Origin": EVIL})
             assert r.status_code == 200
-            # /docs 不在 /api/ 底下，不受影響
-            r = await client.get("/docs", headers=cross)
-            assert r.status_code == 200
+            # 不在 /api/ 底下的路徑不受影響：回一般的 404，不是 403（D-070 起 /docs、/openapi.json 預設關閉）
+            r = await client.get("/not-an-api-path", headers=cross)
+            assert r.status_code == 404
     finally:
         app.dependency_overrides.pop(get_db, None)
         await engine.dispose()

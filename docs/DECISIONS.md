@@ -18,6 +18,48 @@
 
 ## 紀錄
 
+### D-070　第四次安全檢查：.env 副本不進版控、API 說明頁預設關閉、Vite 開發伺服器擋跨站請求
+- 日期：2026-12-12
+- 角色：【BE 小核】、【FE 小前】、【DevOps 小維】、【QA 小測】
+- 關聯：D-058（setup.bat 換電腦匯入）、D-066（pack.bat）、D-068、D-069；CLAUDE.md #6、#10、git 規則（只推私有 repo，`.env` 不進版控）
+- 問題（PO 2026-12-12）：「可以再幫我找三個高危險漏洞嗎，且修復他」
+- 檢查範圍：git 實際追蹤的 330 個檔案（解析 `.git/index`）與兩個 `.gitignore`、`setup_tasks.py` 換電腦匯出／匯入、FastAPI `/docs`、Vite 6.4.6 開發伺服器內建端點（`node_modules/vite` 原始碼）、額度檢查是否涵蓋每個付費呼叫、金鑰更新、PDF／搜尋的提示隔離、sd-server 與 LM Studio 的綁定。
+- 結果：**真正高風險的只找到 1 個，另外 2 個是中風險**，沒有把低風險硬拉成高風險。
+- 決定（AI 未執行測試、未呼叫真實 API，待 PO 執行）：
+  1. **【高】`.env` 的備份檔沒被 `.gitignore` 擋，會被推上 GitHub**：`setup.bat` 換電腦匯入（選單 I）會把原本的 `.env` 備份成 `AI_platform\.env.bak-年月日-時分秒`，裡面有 `FERNET_MASTER_KEY`（所有 API Key 的解密鑰匙）與資料庫密碼。兩個 `.gitignore` 只擋 `.env`、`.env.local`、`.env.*.local`，擋不到 `.env.bak-…`；平常提交用的 `git add -A && git push` 就會把它推上 GitHub（私有 repo 也一樣離開這台電腦，而且留在歷史裡刪不掉）。手動複製的 `.env.old`、`.env.backup` 也一樣。目前 git 沒有追蹤任何這類檔案（已檢查 `.git/index`）。改法：兩個 `.gitignore` 加 `.env.*` 與 `!.env.example`。
+  2. **【中】`/docs`、`/redoc` 會從 CDN 載入外部程式，而且跟 API 同一個來源**：FastAPI 的 Swagger／ReDoc 頁面從 `cdn.jsdelivr.net` 載入 `swagger-ui-dist@5`、`redoc@2`（浮動版本、沒有完整性檢查）。頁面跑在 `127.0.0.1:8000`，是 D-069 信任的來源；CDN 或 npm 套件被竄改時，只要打開 `/docs`，對方的程式就能讀全部對話、用金鑰送訊息。本平台沒有地方用到這兩頁。改法：新增設定 `API_DOCS_ENABLED`（預設 false），關閉時不提供 `/docs`、`/redoc`、`/openapi.json`。
+     - 補記（PO 2026-12-12 測試 2 failed／28 passed）：原本保留 `/openapi.json`，測試一讀它就出現 `7 validation errors for OpenAPI`。這是**原本就存在**的問題（目前的 FastAPI 0.115＋pydantic 2.12 產生 API 說明時出錯，跟這次的修改無關，以前的測試只讀 `/docs` 的 HTML 所以沒發現）。因為沒有地方用到它，改成跟 `/docs` 一起預設關閉；T-68-02 改用一般的不存在路徑確認非 `/api/` 路徑不受影響。之後要開 API 說明頁，需要先升級 FastAPI（可與 D-068 提到的 Starlette 升級一起做）。
+  3. **【中】任何網站都能叫 Vite 開發伺服器在你的電腦上打開檔案**：Vite 內建 `/__open-in-editor?file=…`，會用你的編輯器（例如 PyCharm、VS Code）打開指定的檔案；只綁 127.0.0.1 擋不住使用者瀏覽器裡的其他網頁，一張 `<img>` 就能觸發。6.4.6 已擋 UNC 路徑與指令注入，所以不能執行程式，但可以一直彈出視窗、打開任意存在的檔案。改法：`vite.config.ts` 加外掛（`src/utils/devServerGuard.ts`）：瀏覽器標示 `Sec-Fetch-Site: cross-site／same-site` 的請求一律回 403，只有「點連結打開頁面」（navigate＋document）放行，且 `/__open-in-editor`、`/@fs/` 等開發路徑一律擋。
+- 檢查過、這次不改：
+  - 額度上限：`/chat`（含重跑、重新生成、編輯、搜尋關鍵字整理）、PDF、OCR、快捷欄、附件預估都會先檢查 `check_projected_quota`；生圖只接自架伺服器、不計費。
+  - 提示注入：PDF 與搜尋結果都有隔離標籤與跳脫（大小寫、空白變形也擋）；模型輸出不會觸發任何動作，連結要使用者自己點。
+  - 換電腦匯出資料夾預設在 `D:\ai_platform_move`（專案外），裡面的 `.env` 已有警告；sd-server 記錄顯示只聽 `127.0.0.1:7860`；自架 LLM 指南已提醒不要開區網分享。
+  - 版控目前有 `期末報告` docx 與畫面截圖，請自行確認截圖裡沒有完整金鑰或個人資料（AI 沒有逐張檢查）。
+- 測試：後端新增 `tests/test_api_security_d070.py`（T-70-01、T-70-01b、T-70-02、T-70-02a）；前端新增 `src/utils/__tests__/devServerGuard.spec.ts`；`tests/test_api_security_d068.py` T-68-02 原本用 `/docs` 確認非 `/api/` 路徑不受影響，改用不存在的路徑（回 404 而不是 403）。
+- 風險：要看 API 說明頁時在 `.env` 設 `API_DOCS_ENABLED=true` 並重啟後端。很舊、不送 `Sec-Fetch-Site` 的瀏覽器擋不到第 3 點。
+- 替代方案：第 2 點改成自己放 Swagger 檔案（要多帶一包前端檔案，不採用）；第 3 點用 Vite 設定關掉開啟編輯器（6.4.6 沒有這個選項，不採用）。
+- PO 狀態：PO 提出；2026-12-12 寫入，待 PO 測試
+
+### D-069　本機其他網頁程式不能操作或讀取這個平台（Origin 只認前端與後端自己的埠、Vite 關閉 CORS）
+- 日期：2026-12-12
+- 角色：【BE 小核】、【FE 小前】、【QA 小測】
+- 關聯：D-067（Origin 檢查）、D-068（跨站讀取）；CLAUDE.md #6、#10
+- 問題（PO 2026-12-12）：「可以再幫我多跑幾個高風險的漏洞嗎?且幫我修復」
+- 檢查範圍：D-067／D-068 的跨站防護還有哪些縫、Vite 開發伺服器（設定與 `node_modules/vite` 6.4.6 原始碼）、MySQL 綁定與帳號主機、日誌會不會寫進金鑰（LiteLLM Gemini 改用 `x-goog-api-key` 標頭，網址不含金鑰）、OCR 指令參數、圖片解碼、setup.bat 的 winget 安裝來源。
+- 決定（AI 未執行測試、未呼叫真實 API，待 PO 執行）：
+  1. **【高】本機其他網頁可以讀出全部對話、用付費金鑰送訊息**：
+     - Vite 6 的開發伺服器預設對「任何 `localhost`／`127.0.0.1` 埠（含 `*.localhost`）」的網頁加 `Access-Control-Allow-Origin`，而且 CORS 中介層排在 `/api` proxy 前面（`dep-Cohbwjf9.js` 第 39015、39025 行），所以 proxy 回來的 `/api` 回應也帶這個標頭，對方可以讀。
+     - 後端的 Origin 檢查（D-067）只要主機名稱是 127.0.0.1／localhost 就放行任何埠；D-068 只擋 `Sec-Fetch-Site: cross-site`，而 `localhost:3000 → localhost:5173` 在瀏覽器眼中是 `same-site`。
+     - 合起來：這台電腦上任何其他本機網頁程式（例如 SillyTavern、Elma 這類會載入外來角色卡的介面）只要出現一個 XSS，就能用 `fetch("http://localhost:5173/api/conversations/…/messages")` 讀出全部對話與 PDF 問答內容，也能送 `/chat` 花你的金鑰。
+     - 改法：(a) `vite.config.ts` 設 `server.cors: false`（前端與 `/api` 本來就同一個來源，不需要 CORS）；(b) `is_allowed_origin` 只接受 `CORS_ORIGINS`（預設 5173 前端）與後端自己的埠（`settings.PORT`，給 `/docs`），本機其他埠不再放行；(c) `Sec-Fetch-Site: same-site` 與 `cross-site` 一樣擋（`/api/health` 除外，讀寫都適用）。
+- 檢查過、這次不改：MySQL（setup 建的 `my.ini` 綁 127.0.0.1，帳號只建 `localhost`／`127.0.0.1`）；日誌（後端輸出寫進 `logs/start-*.log`，目前的上游錯誤都先遮罩，LiteLLM 1.109.3 的 Gemini 金鑰走標頭不在網址）；OCR 只用設定檔的語言與路徑；圖片先看尺寸再解碼；setup.bat 用 `winget -e --source winget`（官方來源、有雜湊檢查）。
+  - **【低】`/docs`（Swagger）頁面會從 cdn.jsdelivr.net 載入程式**，它跟 API 同一個來源；CDN 被入侵時可以操作 API。只在你打開 `/docs` 時才有影響，這次不改；需要的話可在真實模式關掉 `/docs`。
+  - **【低，不是安全問題】** `launcher.py` 判斷「本專案殘留程序」時，命令列含 `app.main:app` 就會強制結束；別的專案（例如也用 `uvicorn app.main:app` 的 Elma 後端）佔用 8000 時會被關掉。這次不改。
+- 測試：後端新增 `tests/test_api_security_d069.py`（T-69-01 ~ T-69-03）；`tests/test_api_security_d067.py` T-67-01a 原本斷言 `localhost:3000` 可以通過，依本決定改為不通過，並加上後端自己的埠可以通過。
+- 風險：若改用其他網址或埠開前端，要把該來源加進 `.env` 的 `CORS_ORIGINS`；後端改埠時 `.env` 的 `PORT` 要一起改（`/docs` 才會被當成本機介面）。
+- 替代方案：只關 Vite CORS（後端仍接受本機任何埠的寫入，不採用）；加登入或 CSRF token（單人本機，改動大，不採用）。
+- PO 狀態：PO 提出；2026-12-12 寫入，待 PO 測試
+
 ### D-068　第三次安全檢查：擋其他網站觸發的讀取、相依套件安全下限、啟動器改用 npm ci
 - 日期：2026-12-12
 - 角色：【BE 小核】、【QA 小測】、【DevOps 小維】
