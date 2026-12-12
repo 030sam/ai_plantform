@@ -135,13 +135,17 @@ export function useImageAttachments(deps: ImageAttachmentsDeps) {
     );
   }
 
-  /** 移除一張圖；已上傳但還沒送出的圖片順手從伺服器刪掉（失敗不影響畫面） */
+  /**
+   * 移除一張圖；已上傳但還沒送出的圖片順手從伺服器刪掉（失敗不影響畫面）。
+   * D-065：後端去重（deduplicated）時回傳的是這個對話裡「已經存在的同一張圖」，
+   * 它可能屬於之前已送出的訊息或生成的圖片，不能刪，否則舊訊息的圖片會跟著消失。
+   */
   function removeImage(localId: number, deleteOnServer = true) {
     const target = pendingImages.value.find((p) => p.localId === localId);
     if (!target) return;
     pendingImages.value = pendingImages.value.filter((p) => p.localId !== localId);
     revokeObjectUrl(target.previewUrl);
-    if (deleteOnServer && target.attachment) {
+    if (deleteOnServer && target.attachment && !target.attachment.deduplicated) {
       deleteAttachment(target.attachment.id).catch(() => undefined);
     }
   }

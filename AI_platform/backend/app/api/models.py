@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from app.core.config import settings
 from app.core.crypto import CryptoService, get_crypto_service
 from app.core.database import AsyncSessionLocal
-from app.services.keys_repository import KeysRepository
+from app.services.keys_repository import BaseUrlOverrideError, KeysRepository, resolve_effective_base_url
 
 router = APIRouter(prefix="/api/models", tags=["Models"])
 
@@ -79,6 +79,19 @@ def _merge_discovered_model(
         existing.source = item.source
 
 
+def _key_allowed_for_url(key_obj: Any, clean_url: str) -> bool:
+    """
+    D-065：這把金鑰可不可以送到這個自架網址（不丟例外）。
+    沿用 /chat 的 resolve_effective_base_url（P-06）：只有自架類型（custom／openai）且沒綁網址的金鑰，
+    或金鑰本身綁的網址與這次相同時才允許；雲端金鑰（gemini／anthropic）與 Tavily 一律不送。
+    """
+    try:
+        effective = resolve_effective_base_url(key_obj, clean_url)
+    except BaseUrlOverrideError:
+        return False
+    return bool(effective) and effective.strip().rstrip("/") == clean_url.strip().rstrip("/")
+
+
 @router.post("/discover", response_model=DiscoverModelsResponse)
 async def discover_custom_models(req: DiscoverModelsRequest):
     """
@@ -109,7 +122,10 @@ async def discover_custom_models(req: DiscoverModelsRequest):
                 repo = KeysRepository(db)
                 key_obj = await repo.get_by_id(req.api_key_id, include_deleted=False)
                 # D-050：Tavily 金鑰只用於搜尋，不能送到模型伺服器
-                if key_obj and key_obj.encrypted_key and (key_obj.provider or "").lower() != "tavily":
+                # D-065：金鑰只送到它允許的網址（規則同 /chat，P-06）。前端會帶「目前選的金鑰」，
+                # 那可能是 Gemini／Claude 雲端金鑰；原本會把它當 Bearer 送到使用者輸入的任何自架網址，造成金鑰外洩。
+                # 不允許時不帶金鑰（照常搜尋，伺服器需要驗證時會回 401 提示）。
+                if key_obj is not None and key_obj.encrypted_key and _key_allowed_for_url(key_obj, urls["clean_url"]):
                     decrypted = get_crypto_service().decrypt(key_obj.encrypted_key)
                     if decrypted:
                         headers["Authorization"] = f"Bearer {decrypted}"

@@ -896,6 +896,12 @@ async def chat_stream(
     user_text = "".join(user_text_parts)
     model_name = req_body.model
 
+    # D-065：文字全是空白、又沒有附圖片或檔案時不送（原本會建一則空白訊息並呼叫模型、扣額度）
+    if not user_text.strip() and not any(
+        isinstance(b, (ImageContentBlock, FileContentBlock)) for b in req_body.content_blocks
+    ):
+        _chat_error(422, "EMPTY_MESSAGE", "訊息不能是空的", model_name)
+
     # 3.0 D-046：本次訊息的圖片（張數、歸屬、模型能否看圖）先檢查，不通過不建訊息、不呼叫模型
     image_blocks = [b for b in req_body.content_blocks if isinstance(b, ImageContentBlock)]
     image_attachments: List[Attachment] = []
@@ -941,25 +947,34 @@ async def chat_stream(
         db.add(asst_msg)
 
         # 若對話為預設標題，以第一則前 30 字命名 (Q7 選項 A)
+        # D-065：先去掉前後空白再截斷（只有空白時不會變成空白標題）
         if conv.title == "新對話":
-            if user_text:
-                conv.title = user_text[:30].strip()
-            else:
+            new_title = user_text.strip()[:30].strip()
+            if not new_title:
                 first_file = next((b for b in req_body.content_blocks if isinstance(b, FileContentBlock)), None)
                 if first_file and first_file.filename:
-                    conv.title = first_file.filename[:30].strip()
+                    new_title = first_file.filename.strip()[:30].strip()
                 elif image_blocks and image_blocks[0].filename:
-                    conv.title = image_blocks[0].filename[:30].strip()
+                    new_title = image_blocks[0].filename.strip()[:30].strip()
+            if new_title:
+                conv.title = new_title
+        # D-065：有新訊息就更新對話時間（左側清單依這個排序、顯示「幾分鐘前」；原本只有第一則改名時才會更新）
+        conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
 
         await db.commit()
         await db.refresh(user_msg)
         await db.refresh(asst_msg)
 
         # D-046：圖片附件記錄屬於哪一則訊息（刪除對話時與其他附件一起刪除）
+        # D-065：去重拿到的舊圖片（已屬於之前的訊息或生成結果）保留原本的歸屬，不改寫
         if image_attachments:
+            changed = False
             for att in image_attachments:
-                att.message_id = user_msg.id
-            await db.commit()
+                if att.message_id is None:
+                    att.message_id = user_msg.id
+                    changed = True
+            if changed:
+                await db.commit()
         return user_msg.id, asst_msg.id
 
     return await start_chat_turn(

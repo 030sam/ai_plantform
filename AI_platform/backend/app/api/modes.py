@@ -3,27 +3,42 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.core.database import get_db
 from app.models.chat_modes import ChatMode
+from app.services.keys_repository import KeysRepository
 
 router = APIRouter(prefix="/api/modes", tags=["Chat Modes"])
 
 
+# D-065：欄位長度與資料表一致（name 64、mode_type 32、default_model 255），原本太長會寫入失敗（500）
 class ModeCreate(BaseModel):
-    name: str
-    mode_type: str = "custom"
+    name: str = Field(..., max_length=64)
+    mode_type: str = Field("custom", max_length=32)
     system_prompt: str = ""
     default_api_key_id: Optional[int] = None
-    default_model: Optional[str] = "gemini-3.5-flash-lite"
+    default_model: Optional[str] = Field("gemini-3.5-flash-lite", max_length=255)
 
 
 class ModeUpdate(BaseModel):
-    name: Optional[str] = None
-    mode_type: Optional[str] = None
+    name: Optional[str] = Field(None, max_length=64)
+    mode_type: Optional[str] = Field(None, max_length=32)
     system_prompt: Optional[str] = None
     default_api_key_id: Optional[int] = None
-    default_model: Optional[str] = None
+    default_model: Optional[str] = Field(None, max_length=255)
+
+
+def _clean_name(name: str) -> str:
+    cleaned = (name or "").strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="模式名稱不可為空白")
+    return cleaned
+
+
+async def _ensure_key_usable(db: AsyncSession, key_id: Optional[int]) -> None:
+    """D-065：預設金鑰必須存在且沒被刪除（原本會撞外鍵限制回 500，或綁到已刪除的金鑰）。"""
+    if key_id is not None and await KeysRepository(db).get_by_id(key_id, include_deleted=False) is None:
+        raise HTTPException(status_code=404, detail="找不到這把預設金鑰，可能已被刪除")
 
 
 class ModeResponse(BaseModel):
@@ -88,8 +103,10 @@ async def list_modes(db: AsyncSession = Depends(get_db)):
 
 @router.post("", response_model=ModeResponse, status_code=status.HTTP_201_CREATED)
 async def create_mode(req: ModeCreate, db: AsyncSession = Depends(get_db)):
+    name = _clean_name(req.name)
+    await _ensure_key_usable(db, req.default_api_key_id)
     mode = ChatMode(
-        name=req.name,
+        name=name,
         mode_type=req.mode_type,
         system_prompt=req.system_prompt,
         default_api_key_id=req.default_api_key_id,
@@ -115,12 +132,13 @@ async def update_mode(mode_id: int, req: ModeUpdate, db: AsyncSession = Depends(
     if not mode:
         raise HTTPException(status_code=404, detail="模式不存在")
     if req.name is not None:
-        mode.name = req.name
+        mode.name = _clean_name(req.name)
     if req.mode_type is not None:
         mode.mode_type = req.mode_type
     if req.system_prompt is not None:
         mode.system_prompt = req.system_prompt
     if req.default_api_key_id is not None:
+        await _ensure_key_usable(db, req.default_api_key_id)
         mode.default_api_key_id = req.default_api_key_id
     if req.default_model is not None:
         mode.default_model = req.default_model

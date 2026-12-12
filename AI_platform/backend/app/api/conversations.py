@@ -88,8 +88,10 @@ async def _ensure_mode_exists(db: AsyncSession, mode_id: Optional[int]) -> None:
 @router.post("", response_model=ConversationResponse, status_code=status.HTTP_201_CREATED)
 async def create_conversation(req: ConversationCreate, db: AsyncSession = Depends(get_db)):
     await _ensure_mode_exists(db, req.mode_id)
+    # D-065：標題去掉前後空白並截到資料庫欄位長度（128 字），原本太長會寫入失敗（500）
+    title = (req.title or "").strip()[:128] or DEFAULT_TITLE
     conv = Conversation(
-        title=req.title or DEFAULT_TITLE,
+        title=title,
         mode_id=req.mode_id,
         is_pinned=False,
     )

@@ -72,8 +72,9 @@ async def upsert_pricing(
     db: AsyncSession = Depends(get_db),
 ):
     clean_model = model.strip()
-    if not clean_model or len(clean_model) > 64:
-        raise HTTPException(status_code=400, detail="模型名稱長度須介於 1 到 64 字元")
+    # D-065：上限改為資料庫欄位長度 255（原本 64，自架模型較長的 ID 無法設定單價）
+    if not clean_model or len(clean_model) > 255:
+        raise HTTPException(status_code=400, detail="模型名稱長度須介於 1 到 255 字元")
 
     stmt = select(ModelPricing).where(ModelPricing.model == clean_model)
     res = await db.execute(stmt)

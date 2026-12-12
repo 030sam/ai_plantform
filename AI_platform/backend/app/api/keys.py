@@ -83,6 +83,14 @@ async def update_key(
     db: AsyncSession = Depends(get_db)
 ):
     repo = KeysRepository(db)
+    # D-065：改名時也要檢查別名是否和其他金鑰重複（原本會撞到資料庫唯一限制而回 500）
+    if req.alias is not None:
+        same_alias = await repo.get_by_alias(req.alias, include_deleted=False)
+        if same_alias is not None and same_alias.id != key_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"別名 '{req.alias}' 已存在，請使用不同名稱。"
+            )
     updated = await repo.update(
         key_id=key_id,
         alias=req.alias,

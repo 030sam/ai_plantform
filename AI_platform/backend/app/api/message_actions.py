@@ -234,6 +234,8 @@ async def rerun_answer(
             created_at=_now(),
         )
         db.add(asst)
+        # D-065：有新回答就更新對話時間（左側清單排序）
+        conv.updated_at = _now()
         await db.commit()
         await db.refresh(asst)
         return question_id, asst.id
@@ -310,6 +312,7 @@ async def regenerate_answer(
         old_meta[HIDDEN_KEY] = hidden_marker("regenerate", asst.id, _now().isoformat())
         if old is not None:
             old.metadata_ = old_meta
+        conv.updated_at = _now()  # D-065
         await db.commit()
         await db.refresh(asst)
         return question_id, asst.id
@@ -399,8 +402,11 @@ async def edit_user_message(
                 meta = dict(m.metadata_ or {})
                 meta[HIDDEN_KEY] = marker
                 m.metadata_ = meta
+        # D-065：只改原本屬於被編輯那則（或還沒歸屬）的圖片；去重拿到的其他訊息圖片保留原本歸屬
         for att in image_attachments:
-            att.message_id = user_msg.id
+            if att.message_id is None or att.message_id == target_id:
+                att.message_id = user_msg.id
+        conv.updated_at = _now()  # D-065
         await db.commit()
         await db.refresh(user_msg)
         await db.refresh(asst)
