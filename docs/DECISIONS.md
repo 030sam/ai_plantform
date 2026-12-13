@@ -42,13 +42,15 @@
   2. **限流卡片的模型清單寫死兩種情況**：`/api/dashboard/limits` 只分「Gemini」與「其他」，其他一律當 Claude：OpenAI／自架金鑰、Tavily 搜尋金鑰都會出現 `claude-sonnet-5-5` 卡片，目前模型是 Claude 時還會標在 Tavily 金鑰上。每把金鑰只列「目前模型＋最近一次模型」（Gemini 另外塞 2.5-flash／2.5-pro／2.0-flash 三個舊預設），同一把金鑰用過的其他模型看不到；「⭐ 目前對話模型」在沒選中時也會標在退而求其次的模型上。
   3. **版面**：金鑰篩選與模型篩選擠在標題右側、模型用一排按鈕，換行後兩者錯開；卡片頂部金鑰資訊與模型標籤左右並排、一起換行，模型標籤會跑到下一列最左邊，看起來像屬於別的金鑰。
   4. 用量分析分頁（`/api/dashboard/usage`）的統計與分組正確，不用改；只是資料本身被第 1 點記在同一把金鑰。
+  5. **（PO 2026-12-13 15:30 回報「儀表板顯示尚未配置任何可用 API Key，但可以正常發送」）有付費金鑰時 `/limits` 整個回 500**：付費用量統計用 `count(...) FILTER (WHERE ...)`，這是 PostgreSQL／SQLite 的語法，MySQL 不支援（錯誤 1064）。只要有一把付費金鑰有卡片，整個端點失敗，前端拿不到資料就顯示「尚未配置任何可用 API Key」。SQLite 測試庫支援這個語法，所以測試沒抓到。
 - 決定：
   1. **送出前檢查金鑰與模型供應商**（`ChatView.ensureKeyMatchesModel`）：沒有自架網址、目前是雲端金鑰（gemini／anthropic，且沒綁網址）時，模型供應商（`cloudProviderOf`，與換模型再跑相同）不同就自動換成第一把同供應商的金鑰再送；沒有就不送出，提示「請先到金鑰管理新增 ○○ 金鑰，或改選其他模型」。PDF 附件流程也先經過這個檢查。自架端點與自架金鑰不檢查。後端 `/chat` 暫不加擋（避免影響既有測試資料），只靠前端。
   2. **`/api/dashboard/limits` 改寫模型清單**：每把金鑰列出實際用過的所有模型（依最近使用排序，最多 12 個）＋使用者自訂限額的模型；目前模型只在符合條件時加入：前端傳 `active_key_id` 時只加在那把金鑰（且模型符合金鑰供應商），舊版前端沒傳時依模型供應商加在雲端金鑰。完全沒有紀錄的雲端金鑰顯示一張預設卡（Gemini `gemini-3.5-flash-lite`、Anthropic `claude-sonnet-5-5`）；不再塞 Gemini 舊預設模型。自架金鑰沒用過就沒有卡片。Tavily 金鑰不放進限流卡片（用量分析照樣統計）。
   3. **舊紀錄照實顯示並提醒**：卡片多回傳 `model_provider_mismatch`（模型不屬於這把金鑰的供應商，例如之前用 Gemini 金鑰送 Claude 的紀錄），畫面顯示黃色提醒。回應多一個 `keys`（金鑰清單），沒有卡片的金鑰也能在選單選到，選到時顯示「這把金鑰還沒有任何用量紀錄」。`is_current_active` 只在真的是目前模型時為 true。
   4. **儀表板版面**：篩選列移到標題下方獨立一列，「API Key」「模型」各有標籤左右並排，模型改成下拉選單；卡片頂部改成「金鑰」一列、「模型」一列（左側固定寬度標籤對齊），目前／最近使用標記放在模型旁邊。Google 免費層條款提示只在 Gemini 金鑰顯示。顏色維持原本寫法，亮暗主題由 D-076 統一處理。
+  5. **付費統計改用 MySQL 支援的語法**：`count(...) FILTER (WHERE ...)` 改成 `SUM(CASE WHEN ... THEN 1 ELSE 0 END)`，結果相同。
 - 影響：已經記錯金鑰的舊紀錄不會改寫（避免竄改用量），會在卡片上標示；mock 模式要試 Claude 模型時，示範資料庫要另外新增一把 Anthropic 假金鑰。
-- 測試：`backend/tests/test_dashboard_d075.py`（T-75-01 ~ 07，SQLite 記憶體資料庫，直接呼叫端點函式）；`frontend/src/views/__tests__/ChatKeyModelMatchD075.spec.ts`（T-75-F，4 個）；`DashboardView.spec.ts` 加 1 個；`ChatThinkingD072.spec.ts` 的金鑰清單補一把 Anthropic 金鑰（原本用 Gemini 金鑰送 Claude 模型，D-075 後會被擋）。
+- 測試：`backend/tests/test_dashboard_d075.py`（T-75-01 ~ 08，SQLite 記憶體資料庫，直接呼叫端點函式；T-75-08 把付費金鑰的每個查詢用 MySQL 語法編譯，確認沒有 FILTER）；`frontend/src/views/__tests__/ChatKeyModelMatchD075.spec.ts`（T-75-F，4 個）；`DashboardView.spec.ts` 加 1 個；`ChatThinkingD072.spec.ts` 的金鑰清單補一把 Anthropic 金鑰（原本用 Gemini 金鑰送 Claude 模型，D-075 後會被擋）。
 - PO 狀態：PO 2026-12-13 要求修正；寫入完成，**待 PO 測試**。
 
 ### D-074　模擬模式（start.bat）改用示範資料庫，不讀寫正式資料

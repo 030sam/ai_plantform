@@ -2,7 +2,7 @@ import datetime
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy import select, func, or_, update
+from sqlalchemy import select, func, or_, update, case, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.models.api_keys import APIKey
@@ -20,30 +20,72 @@ from app.services.usage_analytics import (
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 
 
+# D-075：只用來網頁搜尋的金鑰（Tavily）不是聊天模型，不放進限流卡片（用量分析分頁照樣統計）
+SEARCH_ONLY_PROVIDERS = {"tavily"}
+# D-075：雲端金鑰只能跑自己供應商的模型；自架金鑰（openai / custom）的模型名稱由伺服器決定，不檢查
+CLOUD_PROVIDERS = {"gemini", "anthropic"}
+# D-075：金鑰完全沒有紀錄、也沒有目前選的模型時，各供應商顯示一張預設卡（與對話頁預設模型一致，P-23）
+PROVIDER_DEFAULT_MODEL = {"gemini": "gemini-3.5-flash-lite", "anthropic": "claude-sonnet-5-5"}
+# 每把金鑰最多列出幾個用過的模型（依最近使用排序）
+MAX_USED_MODELS_PER_KEY = 12
+
+
+def model_provider_of(model: str) -> str:
+    """D-075：依模型註冊表／名稱判斷模型屬於哪個雲端供應商（gemini / anthropic / 其他）。"""
+    try:
+        from app.services.llm import LLMService
+
+        return str(LLMService().get_model_info(model).get("provider") or "unknown").lower()
+    except Exception:
+        return "unknown"
+
+
+def model_fits_key(model: str, key_provider: str) -> bool:
+    """D-075：模型能不能用這把金鑰。雲端金鑰要同供應商；自架金鑰不限。"""
+    if key_provider in CLOUD_PROVIDERS:
+        return model_provider_of(model) == key_provider
+    return True
+
+
 @router.get("/limits")
 async def get_dashboard_limits(
     active_model: Optional[str] = Query(None, description="使用者目前選擇或最近使用的模型"),
     include_deleted: bool = Query(False, description="是否包含已刪除的 Key"),
+    active_key_id: Optional[int] = Query(None, description="對話頁目前選的金鑰（D-075：目前模型只標在這把金鑰上）"),
     db: AsyncSession = Depends(get_db)
 ):
     stmt = select(APIKey)
     if not include_deleted:
         stmt = stmt.where(APIKey.deleted_at.is_(None))
     res = await db.execute(stmt)
-    keys = res.scalars().all()
+    keys = [
+        k for k in res.scalars().all()
+        if (k.provider or "").lower() not in SEARCH_ONLY_PROVIDERS
+    ]
 
     rate_service = RateLimiterService(db)
     ref_service = LimitReferenceService()
     ref_meta = ref_service.get_meta()
 
     cards = []
+    key_list = []
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     ten_min_ago = now_utc - datetime.timedelta(minutes=10)
+    # 直接呼叫函式（測試）時未傳的參數會是 Query 物件，一律當成沒傳
+    active_model = (active_model.strip() or None) if isinstance(active_model, str) else None
+    if isinstance(active_key_id, bool) or not isinstance(active_key_id, int):
+        active_key_id = None
 
     for key_obj in keys:
         provider = (key_obj.provider or "").lower()
         billing_mode = (key_obj.billing_mode or "free").lower()
         p_facts = ref_service.get_provider_facts(provider)
+        key_list.append({
+            "api_key_id": key_obj.id,
+            "alias": key_obj.alias,
+            "provider": key_obj.provider,
+            "is_deleted": key_obj.deleted_at is not None,
+        })
 
         # 1. 查詢該 Key 最近一次使用的模型
         stmt_recent = select(UsageLog.model).where(
@@ -52,39 +94,50 @@ async def get_dashboard_limits(
         recent_res = await db.execute(stmt_recent)
         last_used_model = recent_res.scalar_one_or_none()
 
-        # 2. 決定展示的模型清單
-        if provider == "gemini":
-            chosen_active = (
-                active_model
-                if (active_model and "gemini" in active_model.lower())
-                else (last_used_model or "gemini-2.5-flash")
-            )
-            # 查詢自訂 profiles
-            stmt_profs = select(RateLimitProfile.model).where(
-                RateLimitProfile.api_key_id == key_obj.id
-            )
-            prof_res = await db.execute(stmt_profs)
-            prof_models = list(prof_res.scalars().all())
+        # 2. D-075：這把金鑰實際用過的所有模型（依最近使用排序）。
+        #    原本只列「目前模型＋最近一次模型」，同一把金鑰用過的其他模型看不到，用量像是都記在同一筆。
+        stmt_used = (
+            select(UsageLog.model, func.max(UsageLog.created_at).label("last_at"))
+            .where(UsageLog.api_key_id == key_obj.id)
+            .group_by(UsageLog.model)
+            .order_by(func.max(UsageLog.created_at).desc())
+            .limit(MAX_USED_MODELS_PER_KEY)
+        )
+        used_res = await db.execute(stmt_used)
+        used_models: List[str] = []
+        try:
+            for row in used_res.all():
+                name = row[0]
+                if isinstance(name, str) and name and name not in used_models:
+                    used_models.append(name)
+        except TypeError:
+            used_models = []
 
-            model_candidates = [chosen_active]
-            if last_used_model and last_used_model not in model_candidates:
-                model_candidates.append(last_used_model)
-            for pm in prof_models:
-                if pm not in model_candidates:
-                    model_candidates.append(pm)
-            for default_m in ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]:
-                if default_m not in model_candidates:
-                    model_candidates.append(default_m)
-            supported_models = model_candidates
-        else:
-            chosen_active = (
-                active_model
-                if (active_model and "claude" in active_model.lower())
-                else (last_used_model or "claude-sonnet-5-5")
-            )
-            supported_models = [chosen_active]
-            if last_used_model and last_used_model not in supported_models:
-                supported_models.append(last_used_model)
+        # 使用者自訂限額的模型
+        stmt_profs = select(RateLimitProfile.model).where(
+            RateLimitProfile.api_key_id == key_obj.id
+        )
+        prof_res = await db.execute(stmt_profs)
+        prof_models = [m for m in prof_res.scalars().all() if isinstance(m, str) and m]
+
+        # 3. D-075：「目前對話模型」只標在對的金鑰上。
+        #    有傳 active_key_id：只標在那把金鑰（且模型要符合金鑰供應商）；
+        #    沒傳（舊版前端）：雲端金鑰依模型供應商判斷，自架金鑰不標。
+        #    原本 Gemini 以外的金鑰一律當成 Claude，OpenAI／自架金鑰也會顯示 claude-sonnet-5-5。
+        chosen_active: Optional[str] = None
+        if active_model:
+            if active_key_id is not None:
+                if key_obj.id == active_key_id and model_fits_key(active_model, provider):
+                    chosen_active = active_model
+            elif provider in CLOUD_PROVIDERS and model_fits_key(active_model, provider):
+                chosen_active = active_model
+
+        supported_models: List[str] = []
+        for m in ([chosen_active] if chosen_active else []) + ([last_used_model] if last_used_model else []) + used_models + prof_models:
+            if m and m not in supported_models:
+                supported_models.append(m)
+        if not supported_models and provider in PROVIDER_DEFAULT_MODEL:
+            supported_models.append(PROVIDER_DEFAULT_MODEL[provider])
 
         for model in supported_models:
             # 取得 RateLimitProfile (若有) 以確認 tier
@@ -145,9 +198,13 @@ async def get_dashboard_limits(
                 stmt_usage_sum = select(
                     func.coalesce(func.sum(UsageLog.total_tokens), 0),
                     func.sum(UsageLog.estimated_cost),
-                    func.count(UsageLog.id).filter(
-                        UsageLog.estimated_cost.is_(None),
-                        UsageLog.total_tokens > 0,
+                    # D-075：原本用 count(...) FILTER (WHERE ...)，MySQL 不支援（SQL 語法錯誤 1064），
+                    # 有付費金鑰時整個 /limits 回 500、儀表板顯示「尚未配置任何可用 API Key」；改用 SUM(CASE ...)
+                    func.sum(
+                        case(
+                            (and_(UsageLog.estimated_cost.is_(None), UsageLog.total_tokens > 0), 1),
+                            else_=0,
+                        )
                     ),
                 ).where(
                     UsageLog.api_key_id == key_obj.id,
@@ -204,8 +261,10 @@ async def get_dashboard_limits(
                 "tier": current_tier,
                 "tier_mismatch_warning": tier_mismatch_warning,
                 "is_deleted": key_obj.deleted_at is not None,
-                "is_current_active": (model == chosen_active),
+                "is_current_active": (chosen_active is not None and model == chosen_active),
                 "is_recent_used": (model == last_used_model),
+                # D-075：模型不屬於這把金鑰的供應商（舊版前端會用錯金鑰送出，紀錄照實顯示並提醒）
+                "model_provider_mismatch": not model_fits_key(model, provider),
                 "doc_url": p_facts.get("doc_url"),
                 "view_limits_url": p_facts.get("view_limits_url"),
                 "windows": windows,
@@ -218,6 +277,8 @@ async def get_dashboard_limits(
         "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "is_local_estimate": True,
         "reference_meta": ref_meta,
+        # D-075：金鑰清單另外回傳，沒有任何卡片的金鑰（例如還沒用過的自架金鑰）也能在選單看到
+        "keys": key_list,
         "cards": cards
     }
 
