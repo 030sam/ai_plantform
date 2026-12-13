@@ -31,7 +31,7 @@
   5. `setup_tasks.py`（選單 5）建立並授權三個資料庫（`ai_platform`、`ai_platform_test`、`ai_platform_demo`），`.env` 多寫一行 `DEMO_DATABASE_URL`；登入檢查（選單 5、C）也包含示範資料庫，所以舊電腦執行選單 5 時會發現缺示範資料庫、改用 root 補建，原本的 `ai_platform` 密碼保留不變。
 - 影響：模擬模式一開始是空的（沒有對話、沒有金鑰）；要在模擬模式聊天，先在「金鑰管理」新增一把假金鑰（模擬模式不會真的呼叫）。瀏覽器 localStorage 的介面設定（側欄收合、新手導覽是否看過等）兩種模式共用。正式資料的備份、匯出、匯入只處理 `ai_platform`，示範資料庫不用搬。
 - 測試：`backend/tests/test_demo_db_d074.py`（T-74-01 ~ 07，只測純函式與原始碼順序，不連 MySQL）。
-- PO 狀態：PO 2026-12-12 要求修正；寫入完成，待 PO 測試（需要先執行 setup.bat 選 5 建立示範資料庫）。
+- PO 狀態：PO 2026-12-12 要求修正；**PO 測試通過（2026-12-12：`test_demo_db_d074.py`＋`test_install_fixes_d071.py` 25 passed；實機執行 setup.bat 選 5 建立 `ai_platform_demo` 後，`start.bat` 遷移示範資料庫並正常啟動）**；已提交並推送（2026-12-13）。
 
 ### D-073　缺少外部相依時事先檢查並說明怎麼修（Embedding 模型、MySQL、自架模型、Tesseract）
 - 日期：2026-12-12
@@ -55,7 +55,7 @@
   8. **Tesseract 提示**：後端狀態提示、`check_tesseract.py`、前端 `OCR_ENGINE_NOT_READY` 說明都加上「setup.bat 選 11」，原本的 `ocr-setup-windows.md` 指引保留。
 - 沒有做、留作建議：自架 LLM 與 sd-server 的「測試連線」按鈕（目前送出後才知道連不到，但說明已清楚）；`check_db.py` 只檢查 3306 有沒有開、不檢查帳密（帳密錯誤現在會由介面頂端提示列說明）；Tavily 金鑰有效性檢查（無效時送出會回 AUTH_FAILED）。
 - 測試：`backend/tests/test_dependency_checks_d073.py`（T-73-01 ~ 12，Embedding 全用假模型資料夾與假載入、MySQL 用假 session，不連正式資料庫、不下載、不載入 PyTorch）；`frontend/src/components/__tests__/DependencyNoticesD073.spec.ts`（T-73-F01 ~ F07）。
-- PO 狀態：PO 2026-12-12 要求修正；寫入完成，待 PO 測試。
+- PO 狀態：PO 2026-12-12 要求修正；寫入完成，已隨 2026-12-13 的提交推送；**自動化測試待 PO 執行**（`test_dependency_checks_d073.py`、`DependencyNoticesD073.spec.ts` 等）。
 
 ### D-072　思考開關修正：「關」要真的關、模型清單標示能不能思考、設定頁強制使用思考模式、自架模型一次性提示
 - 日期：2026-12-12
