@@ -18,6 +18,30 @@
 
 ## 紀錄
 
+### D-073　缺少外部相依時事先檢查並說明怎麼修（Embedding 模型、MySQL、自架模型、Tesseract）
+- 日期：2026-12-12
+- 角色：【BE 小核】、【FE 小介】、【QA 小測】
+- 關聯：D-041（長文件問答本機 Embedding）、D-042（Tesseract OCR）、D-058（setup.bat 選單）、D-068（跨站讀取防護）、D-071
+- 問題（PO 2026-12-12）：「長文件問答會用本機的 Embedding 模型，但我們好像沒有確認過使用者的電腦上是否有 Embedding」，要求確認、沒有就修，並想想還有哪些「沒問使用者卻會讓功能壞掉」的地方。
+- 查證（AI 2026-12-12，讀程式，不跑測試）：
+  1. **Embedding 有檢查，但太晚、提示過時**：後端 `embedding_status()` 會看套件與 `config.json`，沒有時回 422 `EMBEDDING_NOT_READY`，不會當掉；啟動器步驟 3.1 也會印 [WARN]。但介面要等使用者上傳長 PDF、選問答、打完問題按「計算預估」才第一次說；提示叫人「執行 start.bat --download-embedding-model」（一般使用者不會開命令列），沒提 setup.bat 選 12。另外三個沒檢查到的情況：只檢查 sentence-transformers、沒檢查 PyTorch；資料夾只有 `config.json`、沒有權重檔（複製或下載中斷）會被當成就緒，下載腳本也會說「已存在，略過」永遠修不好；PyTorch 因為缺 VC++ 載不起來時，訊息卻叫人「重新下載模型」。
+  2. **MySQL 沒準備好時畫面無聲失敗（影響最大）**：啟動器步驟 3 的檢查結果 `ret_db` 算了沒用，照常啟動；之後每個 API 都回看不懂的 500，前端只寫進主控台，畫面看起來像「對話清單是空的」，送出也失敗，使用者不知道是 MySQL 沒開、密碼不對還是資料表沒建。
+  3. **自架模型（LM Studio）沒開**：錯誤分類正確（NETWORK_ERROR），但訊息是「無法連線至模型供應商」，看不出要去開 LM Studio。生圖（sd-server）已有專用說明，不用改。
+  4. **Tesseract**：OCR 面板會事先檢查並顯示原因（做得好），只是提示沒提 setup.bat 選 11。
+  5. **其他沒問題的**：Tavily 金鑰（搜尋面板送出前就檢查有沒有金鑰）、雲端金鑰與網路（錯誤分類有中文說明）、Python／Node／前後端套件與連接埠（setup.bat 與啟動器會檢查、D-071 已補強）、LiteLLM 價格資料（內建離線）。
+- 決定：
+  1. **Embedding 檢查補齊**（`services/embedding.py`）：同時檢查 sentence-transformers 與 PyTorch（`package_missing`）；有 `config.json` 但模型資料夾或第一層子資料夾沒有 `*.safetensors`／`pytorch_model.bin` → `model_incomplete`；載入失敗時分辨 PyTorch DLL 錯誤（WinError 126／1114、DLL load failed → 提示 setup.bat 選 4 裝 VC++、選 7 重裝後端）與模型檔損毀（提示刪除模型資料夾、選 12 重新下載），並記住失敗（`load_failed`），同一份模型檔不重複嘗試，重新下載（`config.json` 時間改變）後自動再試。所有提示改成先講 setup.bat 選單，命令列方式放後面；提示只寫模型資料夾名稱，不回傳本機絕對路徑。
+  2. **介面事先提示**：`GET /api/pdf-actions` 的問答功能多回傳 `retrieval_status`（ready／reason／hint，只檢查檔案、不載入模型）。文件超過問答直接處理上限（8,000 Token）且模型沒準備好時，問答卡片在輸入問題前就顯示黃色提示與修法，取代原本的段落檢索說明；不停用問答（裝好後直接再試，後端仍會再檢查）。短文件問答不需要模型，不顯示。
+  3. **下載腳本與檢查腳本**：`download_embedding_model.py` 遇到不完整的資料夾先刪掉再下載（刪不掉時說明原因）；PyTorch DLL 錯誤改提示 VC++。`check_embedding.py` 同時檢查 PyTorch 與權重檔，提示改為 setup.bat 選 12（就緒時仍印「模型已就緒」，setup 檢查依此判斷）。
+  4. **MySQL**：新增 `services/system_status.py` 辨識「資料庫沒準備好」的錯誤碼（2003／2002 沒啟動、2013／2006 連線中斷、1045 帳密錯、1049 沒有資料庫、1146／1054 資料表沒建或沒升級，以及 ConnectionRefusedError），`main.py` 對 SQLAlchemy `DBAPIError` 加例外處理：這幾種回 503 `DATABASE_UNAVAILABLE`＋原因與修法（不含原始錯誤字串），其他資料庫錯誤（例如死結 1213）照原本方式拋出。
+  5. **新端點 `GET /api/system/status`**：回傳 database（`SELECT 1`，最多等 5 秒）、embedding、tesseract 的 ready／reason／hint；只讀，跨站請求照 D-068 擋下。前端新增 `SystemStatusBanner.vue` 放在 `App.vue` 頂端：資料庫連不上或後端沒回應時顯示紅色提示列與修法，每 15 秒自動重新檢查，修好後自己消失，也可按「重新檢查」；舊版後端沒有這個端點（404）時不顯示也不重試。
+  6. **啟動器**：`ret_db` 不是 0 時印出醒目警告（介面能開但對話、金鑰無法使用；setup.bat 選 C 檢查、選 5 修 MySQL、services.msc 啟動服務；修好後按介面的「重新檢查」即可）。仍繼續啟動，MySQL 之後才開也能用。
+  7. **自架模型連不到**：`classify_chat_error` 有自架網址時，NETWORK_ERROR 說明改成「連不到設定的 API 位置（自架模型伺服器）：請確認伺服器已經啟動（LM Studio 要載入模型並在 Developer 分頁按 Start Server），網址與埠號也正確」；沒有自架網址時維持原訊息。分類碼不變。
+  8. **Tesseract 提示**：後端狀態提示、`check_tesseract.py`、前端 `OCR_ENGINE_NOT_READY` 說明都加上「setup.bat 選 11」，原本的 `ocr-setup-windows.md` 指引保留。
+- 沒有做、留作建議：自架 LLM 與 sd-server 的「測試連線」按鈕（目前送出後才知道連不到，但說明已清楚）；`check_db.py` 只檢查 3306 有沒有開、不檢查帳密（帳密錯誤現在會由介面頂端提示列說明）；Tavily 金鑰有效性檢查（無效時送出會回 AUTH_FAILED）。
+- 測試：`backend/tests/test_dependency_checks_d073.py`（T-73-01 ~ 12，Embedding 全用假模型資料夾與假載入、MySQL 用假 session，不連正式資料庫、不下載、不載入 PyTorch）；`frontend/src/components/__tests__/DependencyNoticesD073.spec.ts`（T-73-F01 ~ F07）。
+- PO 狀態：PO 2026-12-12 要求修正；寫入完成，待 PO 測試。
+
 ### D-072　思考開關修正：「關」要真的關、模型清單標示能不能思考、設定頁強制使用思考模式、自架模型一次性提示
 - 日期：2026-12-12
 - 角色：【BE 小核】、【FE 小介】、【QA 小測】

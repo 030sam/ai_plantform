@@ -54,7 +54,7 @@ def main() -> int:
     cmd = resolve_cmd()
     if not cmd:
         print("   [WARN] 找不到 Tesseract OCR，掃描檔 OCR 只能改用視覺模型（其他功能不受影響）。")
-        print(f"          安裝方式：{GUIDE}")
+        print(f"          安裝方式：setup.bat 選 11（自動安裝，含繁中語言檔），或依 {GUIDE} 手動安裝")
         return 0
     print(f"   Tesseract 路徑：{cmd}")
     try:
@@ -63,12 +63,12 @@ def main() -> int:
         langs = [ln.strip() for ln in run(cmd, ["--list-langs"]).splitlines()
                  if ln.strip() and not ln.lower().startswith("list of")]
     except Exception as exc:
-        print(f"   [WARN] 找到 Tesseract，但無法執行（{type(exc).__name__}）；請依 {GUIDE} 重新安裝。")
+        print(f"   [WARN] 找到 Tesseract，但無法執行（{type(exc).__name__}）；請用 setup.bat 選 11 重新安裝（或依 {GUIDE}）。")
         return 0
     missing = [lang for lang in langs_required if lang not in langs]
     print(f"   需要的語言檔：{'+'.join(langs_required)}")
     if missing:
-        print(f"   [WARN] 缺少語言檔：{', '.join(missing)}；請依 {GUIDE} 補裝。")
+        print(f"   [WARN] 缺少語言檔：{', '.join(missing)}；請用 setup.bat 選 11 補裝（或依 {GUIDE}）。")
     else:
         print("   [OK] Tesseract OCR 已就緒")
     return 0

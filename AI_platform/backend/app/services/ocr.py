@@ -179,13 +179,16 @@ def tesseract_status(refresh: bool = False) -> Dict[str, Any]:
     if not cmd:
         base.update(
             reason="not_installed",
-            hint=f"尚未安裝 Tesseract OCR。請依 {SETUP_GUIDE} 安裝（含繁體中文語言檔 chi_tra），或在 .env 設定 TESSERACT_CMD",
+            hint=(
+                "尚未安裝 Tesseract OCR：請執行 setup.bat 選 11 自動安裝（含繁體中文語言檔 chi_tra），"
+                f"或依 {SETUP_GUIDE} 手動安裝、在 .env 設定 TESSERACT_CMD"
+            ),
         )
     else:
         probe = _probe_tesseract(cmd)
         base["path"] = cmd
         if not probe["ok"]:
-            base.update(reason="not_runnable", hint=f"找到 {cmd}，但無法執行；請重新安裝 Tesseract（{SETUP_GUIDE}）")
+            base.update(reason="not_runnable", hint=f"找到 {cmd}，但無法執行；請執行 setup.bat 選 11 重新安裝 Tesseract（或依 {SETUP_GUIDE}）")
         else:
             base["version"] = probe["version"]
             base["langs"] = probe["langs"]
@@ -194,7 +197,7 @@ def tesseract_status(refresh: bool = False) -> Dict[str, Any]:
             if missing:
                 base.update(
                     reason="lang_missing",
-                    hint=f"Tesseract 缺少語言檔：{', '.join(missing)}。請依 {SETUP_GUIDE} 補裝語言檔",
+                    hint=f"Tesseract 缺少語言檔：{', '.join(missing)}。請執行 setup.bat 選 11 補裝，或依 {SETUP_GUIDE} 補裝語言檔",
                 )
             else:
                 base.update(ready=True)

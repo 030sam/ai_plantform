@@ -197,7 +197,14 @@ def classify_chat_error(
     elif code == "TIMEOUT":
         user_message = "呼叫模型逾時，請稍後重試"
     elif code == "NETWORK_ERROR":
-        user_message = "網路連線異常，無法連線至模型供應商"
+        if base_url and base_url.strip():
+            # D-073：自架模型（LM Studio、Ollama…）沒開時最常見，直接說要檢查哪裡
+            user_message = (
+                "連不到設定的 API 位置（自架模型伺服器）：請確認伺服器已經啟動"
+                "（LM Studio 要載入模型並在 Developer 分頁按 Start Server），網址與埠號也正確"
+            )
+        else:
+            user_message = "網路連線異常，無法連線至模型供應商"
     elif code == "SERVER_ERROR":
         user_message = "模型供應商或伺服器發生內部錯誤"
     elif code == "INVALID_REQUEST":

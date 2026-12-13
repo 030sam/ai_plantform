@@ -7,6 +7,7 @@ import KeysView from './views/KeysView.vue';
 import ModesView from './views/ModesView.vue';
 import GalleryView from './views/GalleryView.vue';
 import GuidedTour from './components/tour/GuidedTour.vue';
+import SystemStatusBanner from './components/SystemStatusBanner.vue';
 import { TOUR_STORAGE_KEY, TOUR_VERSION } from './components/tour/tourSteps';
 import { useTheme } from './composables/useTheme';
 import { RESTORE_TAB_KEY, restoredValue, writeRestoreValue } from './utils/pageRestore';
@@ -119,6 +120,9 @@ onMounted(() => {
         </button>
       </div>
     </header>
+
+    <!-- D-073：資料庫連不上或後端沒回應時，在頂端說明原因與修法（沒問題時不顯示） -->
+    <SystemStatusBanner />
 
     <!-- 主頁面視圖 -->
     <main class="main-body">

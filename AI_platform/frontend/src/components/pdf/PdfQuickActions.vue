@@ -164,6 +164,16 @@ function isQaRetrievalMode(action: PdfActionItem): boolean {
   return Boolean(action.retrieval_fallback) && isQaLongDoc(action);
 }
 
+/** D-073：長文件問答需要本機 Embedding 模型，但這台電腦還沒準備好（後端沒回狀態時當作就緒，維持原本行為） */
+function isRetrievalNotReady(action: PdfActionItem): boolean {
+  return isQaRetrievalMode(action) && action.retrieval_status?.ready === false;
+}
+
+function retrievalNotReadyText(action: PdfActionItem): string {
+  const hint = action.retrieval_status?.hint || '請執行 setup.bat，選 12「下載 Embedding 模型」。';
+  return `這份文件較長，問答要先用本機的 Embedding 模型找出相關段落，但這台電腦還沒準備好。${hint}`;
+}
+
 function isQaLongDocDisabled(action: PdfActionItem): boolean {
   if (action.id !== 'qa') return false;
   if (props.estimatesByAction?.qa?.disabledReason) return true;
@@ -377,9 +387,20 @@ defineExpose({
           {{ getActionDisabledReason(action) }}
         </div>
 
+        <!-- D-073：長文件問答需要的本機 Embedding 模型還沒準備好 → 輸入問題前就說明怎麼安裝 -->
+        <div
+          v-if="isRetrievalNotReady(action) && !isActionDisabled(action)"
+          class="retrieval-warning"
+          role="alert"
+          :data-testid="`action-retrieval-not-ready-${action.id}`"
+        >
+          <AlertTriangle :size="13" class="retrieval-warning-icon" />
+          <span>{{ retrievalNotReadyText(action) }}</span>
+        </div>
+
         <!-- P3-02：長文件問答只送出相關段落 -->
         <div
-          v-if="isQaRetrievalMode(action) && !isActionDisabled(action)"
+          v-else-if="isQaRetrievalMode(action) && !isActionDisabled(action)"
           class="retrieval-note"
           :data-testid="`action-retrieval-note-${action.id}`"
         >
@@ -662,6 +683,25 @@ defineExpose({
   font-size: 0.75rem;
   line-height: 1.5;
   color: var(--t-text-muted);
+}
+
+.retrieval-warning {
+  margin-top: 6px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--t-warn-bg);
+  color: var(--t-warn-fg);
+  border: 1px solid var(--t-warn-border);
+}
+
+.retrieval-warning-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
 .disabled-badge {

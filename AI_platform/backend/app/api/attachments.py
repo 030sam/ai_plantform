@@ -43,7 +43,7 @@ from app.services.pdf_actions import (
     ActionParamInvalidError,
     list_public_actions,
 )
-from app.services.embedding import EmbeddingUnavailableError
+from app.services.embedding import EmbeddingUnavailableError, embedding_status
 from app.services.pdf_chunker import (
     ActionDocTooLongError,
     build_pdf_estimate,
@@ -594,4 +594,16 @@ async def estimate_attachment(
 @router.get("/pdf-actions")
 async def get_pdf_actions():
     """回傳第一版 PDF 快速功能註冊表的公開欄位（不含提示詞範本）。"""
-    return {"actions": list_public_actions()}
+    actions = list_public_actions()
+    # D-073：長文件問答要用本機 Embedding 模型；先把「這台電腦有沒有準備好」一起回傳，
+    # 前端在使用者輸入問題之前就能提示怎麼安裝，而不是按下預估才報錯（只檢查檔案，不載入模型）
+    emb = embedding_status()
+    for action in actions:
+        if action.get("retrieval_fallback"):
+            action["retrieval_status"] = {
+                "ready": bool(emb.get("ready")),
+                "reason": emb.get("reason"),
+                "hint": emb.get("hint"),
+                "model": emb.get("model"),
+            }
+    return {"actions": actions}

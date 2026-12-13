@@ -296,6 +296,15 @@ def main():
     # 步驟 3: 資料庫連線檢查
     print("\n[步驟 3] 資料庫連線檢查")
     ret_db = subprocess.call([sys.executable, "scripts\\check_db.py"])
+    if ret_db != 0:
+        # D-073：原本這個結果沒有被使用，資料庫沒準備好也照常啟動，介面打開後對話清單是空的、送出也失敗，
+        # 使用者看不出原因。仍然繼續啟動（MySQL 之後才開也能用），但把原因與修法說清楚；介面頂端也會顯示提示列。
+        print("\n" + "!" * 62)
+        print("  [WARN] 資料庫還沒準備好：介面可以打開，但對話、金鑰等功能都無法使用。")
+        print("         修正方式：執行 setup.bat 選 C 檢查；MySQL 沒裝或壞了選 5；")
+        print("         MySQL 已安裝但沒啟動：按 Win+R 輸入 services.msc，啟動 MySQL 開頭的服務。")
+        print("         修好後在介面頂端的提示列按「重新檢查」即可，不用重新啟動。")
+        print("!" * 62)
 
     # 步驟 3.1：本地 Embedding 模型檢查（D-041，未就緒只提示，不中止啟動）
     print("\n[步驟 3.1] 本地 Embedding 模型檢查 (scripts\\check_embedding.py)")

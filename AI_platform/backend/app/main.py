@@ -1,11 +1,13 @@
 import asyncio
 from contextlib import asynccontextmanager
 import logging
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy import update
+from sqlalchemy.exc import DBAPIError
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.security import (
@@ -30,9 +32,11 @@ from app.api.quick_replies import router as quick_replies_router
 from app.api.message_actions import router as message_actions_router
 from app.api.image_generation import router as image_generation_router
 from app.api.web_search import router as web_search_router
+from app.api.system_status import router as system_status_router
 from app.services.llm import litellm_offline_status
 from app.services.embedding import embedding_status
 from app.services.stream_finalizer import wait_running_finalizers
+from app.services.system_status import describe_db_error
 
 logger = logging.getLogger("app.main")
 
@@ -107,6 +111,32 @@ app.add_middleware(
 # D-067：422 驗證錯誤不回傳使用者送來的原始值（避免明文金鑰出現在錯誤回應，#6）
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 
+
+async def database_unavailable_handler(request: Request, exc: DBAPIError):
+    """
+    D-073：MySQL 沒啟動、密碼不對、資料庫或資料表沒建立時，回 503 DATABASE_UNAVAILABLE 與修正方式，
+    而不是看不懂的 500（前端會顯示在頂端提示列）。其他資料庫錯誤照原本方式處理。
+    """
+    info = describe_db_error(exc)
+    if info is None:
+        raise exc
+    logger.warning("資料庫無法使用（%s）：%s %s", info["reason"], request.method, request.url.path)
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": {
+                "error": {
+                    "code": "DATABASE_UNAVAILABLE",
+                    "message": f"{info['message']}。{info['hint']}",
+                    "details": {"reason": info["reason"], "hint": info["hint"]},
+                }
+            }
+        },
+    )
+
+
+app.add_exception_handler(DBAPIError, database_unavailable_handler)
+
 # 註冊路由
 app.include_router(keys_router)
 app.include_router(convs_router)
@@ -124,6 +154,7 @@ app.include_router(quick_replies_router)
 app.include_router(message_actions_router)
 app.include_router(image_generation_router)
 app.include_router(web_search_router)
+app.include_router(system_status_router)
 
 
 @app.get("/api/health", tags=["Health"])

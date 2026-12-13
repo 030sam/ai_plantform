@@ -81,9 +81,19 @@ export interface PdfActionItem {
   doc_token_limit?: number | null;
   /** P3-02：超過 doc_token_limit 時改用本機檢索相關段落（目前只有 qa） */
   retrieval_fallback?: boolean;
+  /** D-073：長文件問答要用的本機 Embedding 模型是否已就緒（只在 retrieval_fallback 的功能上出現） */
+  retrieval_status?: RetrievalStatus;
   chunk_overlap_tokens?: number;
   params: PdfActionParamDef[];
   cost_note?: string;
+}
+
+/** D-073：本機 Embedding（長文件問答）就緒狀態；hint 是給使用者看的修正方式 */
+export interface RetrievalStatus {
+  ready: boolean;
+  reason: 'package_missing' | 'model_missing' | 'model_incomplete' | 'load_failed' | null;
+  hint: string | null;
+  model?: string | null;
 }
 
 export interface PdfActionsResponse {
@@ -210,7 +220,7 @@ export const ERROR_CODE_MESSAGES: Record<string, string> = {
   PDF_UNREADABLE: '此 PDF 檔案已損毀或無法解析，請確認檔案是否完整。',
   PDF_TOO_MANY_PAGES: '此 PDF 頁數超過系統上限，請拆分頁數後再處理。',
   PDF_SCANNED_SUSPECTED: '偵測為疑似掃描型 PDF（可抽取文字過少），請先在 PDF 工作區執行 OCR 文字辨識後再分析。',
-  OCR_ENGINE_NOT_READY: '本機 Tesseract OCR 尚未就緒（未安裝或缺少繁體中文語言檔），請依 docs/guides/ocr-setup-windows.md 安裝，或改用視覺模型 OCR。',
+  OCR_ENGINE_NOT_READY: '本機 Tesseract OCR 尚未就緒（未安裝或缺少繁體中文語言檔），請執行 setup.bat 選 11 安裝（或依 docs/guides/ocr-setup-windows.md），或改用視覺模型 OCR。',
   OCR_NOT_NEEDED: '這份文件沒有需要 OCR 的頁面（文字頁已可直接處理，或已完成 OCR）。',
   OCR_TOO_MANY_PAGES: '需要 OCR 的頁數超過上限，請拆分 PDF 或在 .env 調高 MAX_OCR_PAGES。',
   OCR_MODEL_NO_VISION: '所選模型無法看圖，不能做視覺模型 OCR，請改選可看圖的模型。',

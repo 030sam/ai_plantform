@@ -33,18 +33,35 @@ def resolve_model_path() -> tuple:
     return model, root / model_folder_name(model)
 
 
+WEIGHT_PATTERNS = ("*.safetensors", "pytorch_model.bin")
+
+
+def model_weights_present(path: Path) -> bool:
+    """D-073：模型資料夾（或第一層子資料夾）裡有沒有權重檔；只有 config.json 代表下載／複製不完整。"""
+    if not path.is_dir():
+        return False
+    try:
+        folders = [path] + [p for p in path.iterdir() if p.is_dir()]
+        return any(any(folder.glob(pattern)) for folder in folders for pattern in WEIGHT_PATTERNS)
+    except OSError:
+        return False
+
+
 def main() -> int:
     model, path = resolve_model_path()
-    pkg = BASE_DIR / ".venv" / "Lib" / "site-packages" / "sentence_transformers"
+    site = BASE_DIR / ".venv" / "Lib" / "site-packages"
     print(f"   Embedding 模型：{model}")
     print(f"   模型路徑：{path}")
-    if not pkg.exists():
-        print("   [WARN] 尚未安裝 sentence-transformers（下次執行 start.bat 會依 requirements.txt 安裝）")
-    if (path / "config.json").exists():
+    if not (site / "sentence_transformers").exists() or not (site / "torch").exists():
+        print("   [WARN] 後端套件 sentence-transformers／PyTorch 還沒裝好（setup.bat 選 7，或重新執行 start.bat）")
+    if (path / "config.json").exists() and model_weights_present(path):
         print("   [OK] Embedding 模型已就緒（離線載入）")
+    elif (path / "config.json").exists():
+        print("   [WARN] Embedding 模型檔不完整（只有設定檔、沒有權重檔），長文件問答暫時無法使用。")
+        print("          修正方式：setup.bat 選 12 重新下載（會先刪掉不完整的資料夾）")
     else:
-        print("   [WARN] 尚未下載 Embedding 模型，長文件問答暫時無法使用。")
-        print("          下載方式：start.bat --download-embedding-model")
+        print("   [WARN] 尚未下載 Embedding 模型，長文件問答（超過約 8,000 Token 的 PDF 問答）暫時無法使用。")
+        print("          下載方式：setup.bat 選 12（約 470MB，只需一次），或 start.bat --download-embedding-model")
     return 0
 
 
