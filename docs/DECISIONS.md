@@ -79,7 +79,7 @@
   - 補記（PO 2026-12-12 第一次執行：後端 2 failed／324 passed、前端 37 檔 204 passed）：(1) T-72-06 測試本身漏了替換資料庫（`/check` 會用 `get_db`），被測試保護擋下，改用暫存 SQLite，程式不變；(2) `test_generation_timing.py` TT-01（D-051 舊測試，與本次無關）在 Windows 量到 114 ms < 115 ms，原因是 Windows 計時器精度約 15.6 ms、`asyncio.sleep` 可能提早醒來，容許誤差由 5 ms 放寬為 20 ms（TT-01、TT-02 共用）。PO 重跑這 3 個測試：3 passed。
 - 風險：Gemini「關」從「模型預設思考量」改成「最低思考量」，回答可能比較快但較淺（想要深入回答時開啟即可）；Claude Opus 5 關閉思考時官方提醒偶爾會把工具呼叫或內部標籤寫進回答（本平台聊天不帶工具）。
 - 替代方案：Gemini 維持不送（「關」其實照預設思考，和開關名稱不符，不採用）；強制設定只存在瀏覽器（換瀏覽器就沒了，而且後端判斷不到，不採用）。
-- PO 狀態：PO 提出（2026-12-12）；**PO 測試通過（2026-12-12）**，待提交
+- PO 狀態：PO 提出（2026-12-12）；**PO 測試通過（2026-12-12）**；已提交 `50edff1` 並推送（2026-12-13）
 
 ### D-071　新電腦安裝流程的風險修正：Python 套件鎖版本、安裝前先關舊前後端、Office 暫存檔不進版控
 - 日期：2026-12-12
@@ -98,7 +98,7 @@
 - 測試：後端新增 `tests/test_install_fixes_d071.py`（T-71-01 ~ T-71-11）。
 - 風險：constraints.txt 鎖死版本後，`requirements.txt` 改範圍時要同步改鎖定版本（T-71-02 會擋）；之後若出現只支援更新版 Python 的情況（例如 Python 3.14），要重新產生 constraints.txt。
 - 替代方案：`pip freeze` 直接當 requirements（看不出哪些是直接相依、不採用）；改用 uv／poetry 鎖定檔（要多裝工具、改動大，不採用）。
-- PO 狀態：PO 同意（2026-12-12「好」）；寫入，待 PO 測試
+- PO 狀態：PO 同意（2026-12-12「好」）；`test_install_fixes_d071.py` 與 D-074 一起測試通過（2026-12-12，兩檔共 25 passed）；已提交 `8e84a68` 並推送（2026-12-13）
 
 ### D-070　第四次安全檢查：.env 副本不進版控、API 說明頁預設關閉、Vite 開發伺服器擋跨站請求
 - 日期：2026-12-12
@@ -120,7 +120,7 @@
 - 測試：後端新增 `tests/test_api_security_d070.py`（T-70-01、T-70-01b、T-70-02、T-70-02a）；前端新增 `src/utils/__tests__/devServerGuard.spec.ts`；`tests/test_api_security_d068.py` T-68-02 原本用 `/docs` 確認非 `/api/` 路徑不受影響，改用不存在的路徑（回 404 而不是 403）。
 - 風險：要看 API 說明頁時在 `.env` 設 `API_DOCS_ENABLED=true` 並重啟後端。很舊、不送 `Sec-Fetch-Site` 的瀏覽器擋不到第 3 點。
 - 替代方案：第 2 點改成自己放 Swagger 檔案（要多帶一包前端檔案，不採用）；第 3 點用 Vite 設定關掉開啟編輯器（6.4.6 沒有這個選項，不採用）。
-- PO 狀態：PO 提出；2026-12-12 寫入，待 PO 測試
+- PO 狀態：PO 提出；2026-12-12 寫入；PO 測試後補上 `/openapi.json` 修正（見上方補記），與 D-069 一起提交 `7f36e2f` 並推送（2026-12-12）
 
 ### D-069　本機其他網頁程式不能操作或讀取這個平台（Origin 只認前端與後端自己的埠、Vite 關閉 CORS）
 - 日期：2026-12-12
@@ -140,7 +140,7 @@
 - 測試：後端新增 `tests/test_api_security_d069.py`（T-69-01 ~ T-69-03）；`tests/test_api_security_d067.py` T-67-01a 原本斷言 `localhost:3000` 可以通過，依本決定改為不通過，並加上後端自己的埠可以通過。
 - 風險：若改用其他網址或埠開前端，要把該來源加進 `.env` 的 `CORS_ORIGINS`；後端改埠時 `.env` 的 `PORT` 要一起改（`/docs` 才會被當成本機介面）。
 - 替代方案：只關 Vite CORS（後端仍接受本機任何埠的寫入，不採用）；加登入或 CSRF token（單人本機，改動大，不採用）。
-- PO 狀態：PO 提出；2026-12-12 寫入，待 PO 測試
+- PO 狀態：PO 提出；2026-12-12 寫入；PO 測試後與 D-070 一起提交 `7f36e2f` 並推送（2026-12-12）
 
 ### D-068　第三次安全檢查：擋其他網站觸發的讀取、相依套件安全下限、啟動器改用 npm ci
 - 日期：2026-12-12
@@ -163,7 +163,7 @@
 - 測試：後端新增 `tests/test_api_security_d068.py`（T-68-01 ~ T-68-04）。
 - 風險：用其他網址開前端（不是 127.0.0.1／localhost）時，讀取也會被擋，需把該來源加進 `.env` 的 `CORS_ORIGINS`（與 D-067 相同）。很舊、不送 `Sec-Fetch-Site` 也不送 `Origin` 的瀏覽器擋不到 `<img>` 這類觸發。
 - 替代方案：只在 `/api/thinking-models/check` 拒絕請求帶的網址（其他 GET 仍可被觸發讀取，不採用）；改成 POST（前端與測試要一起改，效果相同，不採用）。
-- PO 狀態：PO 提出；2026-12-12 PO 測試通過（`test_api_security_d068.py`、`test_api_security_d067.py`、`test_thinking_support.py` 共 35 passed），全量測試待跑、待提交
+- PO 狀態：PO 提出；2026-12-12 PO 測試通過（`test_api_security_d068.py`、`test_api_security_d067.py`、`test_thinking_support.py` 共 35 passed）；已提交 `5f79142` 並推送（2026-12-12）；D-068 之後的後端全量測試尚未重跑
 
 ### D-067　API 回應安全檢查：擋跨站請求、422 不回傳金鑰、安全標頭、CSV 與欄位長度
 - 日期：2026-12-12
@@ -182,7 +182,7 @@
 - 附帶修正（PO 2026-12-12 全量測試 1 failed／356 passed）：D-065 的空白訊息檢查排在搜尋檢查前面，開搜尋又只送空白時回 `EMPTY_MESSAGE`，`test_web_search.py` T-F-05 預期 `WEB_SEARCH_EMPTY_QUERY`。改為開了搜尋時交給搜尋檢查（同樣不建訊息、不呼叫模型）。
 - 風險：如果改用其他網址開前端（不是 127.0.0.1／localhost），寫入請求會被擋，需把該來源加進 `.env` 的 `CORS_ORIGINS`。
 - 替代方案：CSRF token（單人本機、沒有登入，Origin 檢查已足夠，不採用）；Content-Security-Policy（會影響 `/docs` 的 Swagger 頁面，API 回應是 JSON 效益低，不採用）。
-- PO 狀態：PO 提出；2026-12-12 PO 測試通過（後端全量 356 passed＋附帶修正後 `test_web_search.py`、`test_scan_fixes_d065.py` 28 passed），待提交
+- PO 狀態：PO 提出；2026-12-12 PO 測試通過（後端全量 356 passed＋附帶修正後 `test_web_search.py`、`test_scan_fixes_d065.py` 28 passed）；已提交 `5f72254`（2026-12-12）
 
 ### D-066　新增 pack.bat：只打包程式碼（不含金鑰與任何資料）
 - 日期：2026-12-12
@@ -198,7 +198,7 @@
 - 測試：`tests/test_pack_code.py`（T66-01 ~ T66-05：敏感路徑擋下、一般路徑與 `.env.example`／`app/models` 保留、只寫入指定檔案與 .git、輸出資料夾在專案內時拒絕）。
 - 風險：未提交的新檔案（含 pack.bat 本身，直到提交前）不會進 zip；畫面會列出提醒。
 - 替代方案：打包所有未被 `.gitignore` 忽略的檔案再加排除清單（需要把個人資料夾名稱寫死，或另加設定檔，較易漏），不採用。
-- PO 確認：PO 提出（2026-12-12）；`test_pack_code.py` 通過；PO 同意後提交（2026-12-12）。
+- PO 確認：PO 提出（2026-12-12）；`test_pack_code.py` 通過；PO 同意後提交 `4213099`（2026-12-12）。
 
 ### D-065　第二次全系統檢查：金鑰外洩、Markdown 圖片外洩、附圖誤刪、對話排序與輸入檢查
 - 日期：2026-12-10
@@ -215,7 +215,7 @@
 - 測試：後端新增 `tests/test_scan_fixes_d065.py`（T-65-01 ~ T-65-08）；前端新增 `src/utils/__tests__/markdown.spec.ts`、`src/composables/__tests__/useImageAttachments.spec.ts`。
 - 檢查過但這次不改：刪除對話時若同一對話正在搜尋／整理關鍵字，之後寫入訊息會因對話已不存在而失敗（只記 log，畫面已切走，不影響資料）；金鑰 PATCH 無法把上限清成空白（目前畫面沒有編輯上限的功能）。
 - 理由：1、2 是金鑰與資料外洩風險；3 會遺失使用者資料；4 ~ 6 是畫面行為不一致或 500 錯誤。
-- PO 狀態：PO 提出；2026-12-12 PO 同意提交。提交前執行本次新增的測試：後端 `test_scan_fixes_d065.py` 通過；前端 `markdown.spec.ts`、`useImageAttachments.spec.ts` 通過、`vue-tsc` 通過。其中「javascript: 連結」一項原本斷言過嚴（markdown-it 已拒絕該網址、整段保留為純文字），改為檢查不得出現 `<a` 與 `href="javascript:`。全套測試未執行。
+- PO 狀態：PO 提出；2026-12-12 PO 同意提交。提交前執行本次新增的測試：後端 `test_scan_fixes_d065.py` 通過；前端 `markdown.spec.ts`、`useImageAttachments.spec.ts` 通過、`vue-tsc` 通過。其中「javascript: 連結」一項原本斷言過嚴（markdown-it 已拒絕該網址、整段保留為純文字），改為檢查不得出現 `<a` 與 `href="javascript:`。已提交 `26253df`（2026-12-12）；之後 D-067 的後端全量 356 passed 已包含這些測試。
 
 ### D-064　Fable 5.2／Mythos 5.2 單價內建（模型註冊表可寫官方單價）
 - 日期：2026-12-10
