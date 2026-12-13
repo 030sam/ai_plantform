@@ -55,7 +55,7 @@
   8. **Tesseract 提示**：後端狀態提示、`check_tesseract.py`、前端 `OCR_ENGINE_NOT_READY` 說明都加上「setup.bat 選 11」，原本的 `ocr-setup-windows.md` 指引保留。
 - 沒有做、留作建議：自架 LLM 與 sd-server 的「測試連線」按鈕（目前送出後才知道連不到，但說明已清楚）；`check_db.py` 只檢查 3306 有沒有開、不檢查帳密（帳密錯誤現在會由介面頂端提示列說明）；Tavily 金鑰有效性檢查（無效時送出會回 AUTH_FAILED）。
 - 測試：`backend/tests/test_dependency_checks_d073.py`（T-73-01 ~ 12，Embedding 全用假模型資料夾與假載入、MySQL 用假 session，不連正式資料庫、不下載、不載入 PyTorch）；`frontend/src/components/__tests__/DependencyNoticesD073.spec.ts`（T-73-F01 ~ F07）。
-- PO 狀態：PO 2026-12-12 要求修正；寫入完成，已隨 2026-12-13 的提交推送；**自動化測試待 PO 執行**（`test_dependency_checks_d073.py`、`DependencyNoticesD073.spec.ts` 等）。
+- PO 狀態：PO 2026-12-12 要求修正；寫入完成，已隨 2026-12-13 的提交推送；**PO 測試通過（2026-12-13：後端 `test_dependency_checks_d073.py` 等 7 檔 47 passed；前端 `DependencyNoticesD073.spec.ts` 等 4 檔 32 passed）**。
 
 ### D-072　思考開關修正：「關」要真的關、模型清單標示能不能思考、設定頁強制使用思考模式、自架模型一次性提示
 - 日期：2026-12-12
