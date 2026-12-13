@@ -52,6 +52,8 @@ AI_platform/models/
 # OS / Editor specific
 .DS_Store
 Thumbs.db
+# D-071：Word／Excel／PowerPoint 開檔時產生的暫存檔（~$報告.docx 等），不是內容
+~$*
 .vscode/
 .idea/
 *.swp

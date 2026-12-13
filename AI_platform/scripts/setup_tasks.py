@@ -55,6 +55,7 @@ VENV_DIR = BASE_DIR / ".venv"
 VENV_PY = VENV_DIR / "Scripts" / "python.exe"
 DEPS_HASH_FILE = VENV_DIR / ".deps.hash"  # 與 launcher.py 相同
 REQ_FILE = BASE_DIR / "backend" / "requirements.txt"
+CONSTRAINTS_FILE = BASE_DIR / "backend" / "constraints.txt"  # D-071：版本鎖定檔（與 launcher.py 相同）
 FRONTEND_DIR = BASE_DIR / "frontend"
 PKG_FILE = FRONTEND_DIR / "package.json"
 LOCK_FILE = FRONTEND_DIR / "package-lock.json"
@@ -218,6 +219,34 @@ def file_hash(path: Path) -> str:
     if not path.exists():
         return ""
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def deps_hash(req_file: Path = REQ_FILE, constraints_file: Path = CONSTRAINTS_FILE) -> str:
+    """D-071：requirements.txt＋constraints.txt 的雜湊，與 launcher.py 的 deps_hash() 算法相同（共用 .deps.hash）。"""
+    req = file_hash(req_file)
+    if not constraints_file.exists():
+        return req
+    return hashlib.sha256(f"{req}:{file_hash(constraints_file)}".encode("ascii")).hexdigest()
+
+
+def installed_deps_hash() -> str:
+    return DEPS_HASH_FILE.read_text().strip() if DEPS_HASH_FILE.exists() else ""
+
+
+def system_busy_ports() -> list:
+    """D-071：本專案的後端 8000／前端 5173 有沒有在跑（在跑時 .venv、node_modules 的檔案會被佔用）。"""
+    return [port for port in (8000, 5173) if port_open(port)]
+
+
+def install_running_check(what: str) -> bool:
+    """D-071：安裝或刪除套件前，系統還開著就先提醒（Windows 上檔案被佔用會 EPERM／WinError 32）。回傳 True = 可以繼續。"""
+    busy = system_busy_ports()
+    if not busy:
+        return True
+    ports = "、".join(str(p) for p in busy)
+    warn(f"系統好像還開著（127.0.0.1:{ports} 有回應）。{what}時，執行中的程式會佔住檔案，安裝可能失敗或只裝一半。")
+    info("請先關閉 start.bat 的視窗（或在那個視窗按 Ctrl+C），再繼續。")
+    return ask_yes_no("已經關閉了，要繼續嗎？", False)
 
 
 def is_admin() -> bool:
@@ -662,14 +691,14 @@ def cmd_need(what: str) -> int:
         good = longpaths_enabled()
         msg = "Windows 長路徑支援已開啟" if good else "Windows 長路徑支援未開啟"
     elif what == "backend":
-        current = file_hash(REQ_FILE)
-        old = DEPS_HASH_FILE.read_text().strip() if DEPS_HASH_FILE.exists() else ""
+        current = deps_hash()
+        old = installed_deps_hash()
         if not VENV_DIR.exists():
             good, msg = False, "還沒有安裝後端套件（AI_platform\\.venv 不存在）"
         elif not venv_python_ok():
             good, msg = False, "AI_platform\\.venv 已損壞，需要重新安裝後端套件"
         elif current != old:
-            good, msg = False, "requirements.txt 有變更，後端套件需要重新安裝"
+            good, msg = False, "requirements.txt 或 constraints.txt 有變更，後端套件需要重新安裝"
         else:
             good, msg = True, "後端套件已安裝"
     elif what == "database":
@@ -818,13 +847,18 @@ def cmd_backend(force: bool = False) -> int:
     else:
         ok(".venv 已存在")
 
-    current = file_hash(REQ_FILE)
-    old = DEPS_HASH_FILE.read_text().strip() if DEPS_HASH_FILE.exists() else ""
+    current = deps_hash()
+    old = installed_deps_hash()
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PIP_DISABLE_PIP_VERSION_CHECK="1")
     if force or current != old:
+        if not install_running_check("安裝後端套件"):
+            return 1
         run_live([VENV_PY, "-m", "pip", "install", "--upgrade", "pip"], cwd=BASE_DIR, env=env)
         info("安裝後端套件（torch 約 200MB，第一次可能要 5 ~ 15 分鐘）...")
         base = [VENV_PY, "-m", "pip", "install", "--prefer-binary", "-r", REQ_FILE]
+        if CONSTRAINTS_FILE.exists():
+            # D-071：照 constraints.txt 鎖定的版本安裝（與開發電腦測試通過的版本相同）
+            base += ["-c", CONSTRAINTS_FILE]
         rc = run_live(base, cwd=BASE_DIR, env=env)
         if rc != 0:
             warn("第一次安裝失敗，清除快取後再試一次")
@@ -835,11 +869,12 @@ def cmd_backend(force: bool = False) -> int:
             info("- 路徑太長：執行選單 13（開啟長路徑支援）後重開機")
             info("- 檔案被佔用：關閉 start.bat 視窗與編輯器，或執行選單 R 修復")
             info("- Python 版本：需要 3.10 ~ 3.13（64 位元）")
+            info("- 找不到符合的版本（No matching distribution）：constraints.txt 鎖定的版本可能不支援這版 Python，改用 Python 3.12（選單 2）")
             return rc
         DEPS_HASH_FILE.write_text(current)
         ok("後端套件安裝完成")
     else:
-        ok("後端套件與 requirements.txt 一致，略過安裝（要強制重裝請用選單 R）")
+        ok("後端套件與 requirements.txt、constraints.txt 一致，略過安裝（要強制重裝請用選單 R）")
 
     rc, out = run_capture([VENV_PY, "-m", "pip", "check"], cwd=BASE_DIR, timeout=300)
     if rc != 0:
@@ -872,6 +907,9 @@ def cmd_frontend(force: bool = False) -> int:
     if not force and current == old and (FRONTEND_DIR / "node_modules").is_dir():
         ok("前端套件與 package.json 一致，略過安裝（要強制重裝請用選單 R）")
         return 0
+    # D-071：npm ci 會先刪掉整個 node_modules，前端還開著時 esbuild.exe 等檔案被佔用會 EPERM
+    if not install_running_check("安裝前端套件"):
+        return 1
     rc = 1
     if LOCK_FILE.exists():
         rc = run_live([npm, "ci", "--no-audit", "--no-fund"], cwd=FRONTEND_DIR)
@@ -1141,6 +1179,8 @@ def cmd_tesseract() -> int:
 
 
 def cmd_repair() -> int:
+    if not install_running_check("刪除 .venv 與 node_modules"):
+        return 1
     ok_all = remove_tree(VENV_DIR)
     ok_all = remove_tree(FRONTEND_DIR / "node_modules") and ok_all
     for f in (FE_HASH_FILE,):
@@ -1291,10 +1331,10 @@ def cmd_check() -> int:
         bad("backend", ".venv 已損壞或 Python 版本不符")
     else:
         ok(".venv 可以正常執行")
-        if file_hash(REQ_FILE) != (DEPS_HASH_FILE.read_text().strip() if DEPS_HASH_FILE.exists() else ""):
-            bad("backend", "requirements.txt 有變更，後端套件需要重新安裝")
+        if deps_hash() != installed_deps_hash():
+            bad("backend", "requirements.txt 或 constraints.txt 有變更，後端套件需要重新安裝")
         else:
-            ok("後端套件與 requirements.txt 一致")
+            ok("後端套件與 requirements.txt、constraints.txt 一致")
 
     print("\n[8] 前端套件")
     if not (FRONTEND_DIR / "node_modules").is_dir():

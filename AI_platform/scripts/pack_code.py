@@ -6,6 +6,7 @@ r"""
   - .env、*.cnf 等金鑰與密碼檔（.env.example 範本除外）
   - 資料庫備份（*.sql 等）、上傳檔（storage）、模型（models）、logs
   - .venv、node_modules（新電腦由 setup.bat 重新安裝）
+  - Office 開檔時的暫存檔（~$ 開頭，D-071）
   - 沒進版控的檔案（例如自己放的截圖、報告），只列出來給你看
 
 zip 放在專案資料夾的上一層（避免被版控），檔名含日期時間，不會覆蓋舊檔。
@@ -42,6 +43,8 @@ SENSITIVE_DIRS_ANYWHERE = {"node_modules", ".venv", "venv", "__pycache__"}
 # 只擋專案根目錄或 AI_platform 底下這一層（backend/app/models 是程式碼，不能擋）
 DATA_DIRS = {"storage", "logs", "models"}
 APP_DIR = "ai_platform"
+# D-071：Office 開檔時產生的暫存檔（例如 ~$報告.docx）。不是內容，Word 開著時還可能讀不到而讓打包失敗
+OFFICE_TEMP_PREFIX = "~$"
 
 
 def is_sensitive(rel_path: str) -> bool:
@@ -51,6 +54,8 @@ def is_sensitive(rel_path: str) -> bool:
     if name in ALLOWED_ENV_TEMPLATES:
         return False
     if name in SENSITIVE_NAMES or name.startswith(".env."):
+        return True
+    if name.startswith(OFFICE_TEMP_PREFIX):
         return True
     if p.suffix.lower() in SENSITIVE_SUFFIXES:
         return True
@@ -113,6 +118,16 @@ def build_zip(root: Path, files: List[str], out: Path) -> int:
     return count
 
 
+def remove_partial_zip(out: Path) -> None:
+    """刪掉沒完成或檢查沒通過的 zip（D-071）。"""
+    try:
+        if out.exists():
+            out.unlink()
+            print(f"       已刪除不完整的壓縮檔：{out}")
+    except OSError as exc:
+        print(f"       [注意] 無法刪除不完整的壓縮檔 {out}（{exc}），請手動刪除，不要拿來用。")
+
+
 def human_size(n: int) -> str:
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
@@ -134,7 +149,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     git = find_git()
     if git is None:
-        print("[失敗] 找不到 Git。請先安裝 Git for Windows（setup.bat 或 https://git-scm.com/），再執行一次。")
+        # D-071：setup.bat 沒有安裝 Git 的選項，改成直接給安裝方式
+        print("[失敗] 找不到 Git。請先安裝 Git for Windows，再執行一次：")
+        print("       winget install --id Git.Git -e --source winget")
+        print("       或到 https://git-scm.com/download/win 下載安裝（裝完要關掉這個視窗重開）。")
         return 1
     if not (ROOT / ".git").is_dir():
         print(f"[失敗] {ROOT} 不是 Git 專案資料夾（找不到 .git）。")
@@ -157,7 +175,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     files, blocked = split_files(tracked)
     print(f"[資訊] 版控內檔案 {len(tracked)} 個，會打包 {len(files)} 個，另加 .git 版本紀錄")
     if blocked:
-        print(f"[注意] 以下 {len(blocked)} 個檔案在版控裡，但看起來是金鑰、資料或備份，已排除：")
+        print(f"[注意] 以下 {len(blocked)} 個檔案在版控裡，但看起來是金鑰、資料、備份或暫存檔，已排除：")
         for f in blocked:
             print(f"         {f}")
     if untracked:
@@ -185,14 +203,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                       if not n.startswith(f"{ROOT.name}/.git/")
                       and is_sensitive(n.split("/", 1)[1] if "/" in n else n)]
     except OSError as exc:
-        print(f"[失敗] 寫出 zip 失敗（磁碟空間不足或沒有權限？）：{exc}")
+        print(f"[失敗] 寫出 zip 失敗（磁碟空間不足、沒有權限，或檔案正被其他程式開著？）：{exc}")
+        # D-071：不留下寫到一半的 zip，免得之後誤拿去用
+        remove_partial_zip(out)
         return 1
     if bad is not None or leaked:
         print(f"[失敗] zip 檢查沒通過（損壞：{bad}；不該出現的檔案：{leaked[:5]}），已刪除。")
-        try:
-            out.unlink()
-        except OSError:
-            pass
+        remove_partial_zip(out)
         return 1
 
     print()

@@ -43,6 +43,32 @@ def get_file_hash(path: Path) -> str:
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
 
+
+REQ_FILE = BASE_DIR / "backend" / "requirements.txt"
+# D-071：版本鎖定檔，與 requirements.txt 一起使用（pip install -r requirements.txt -c constraints.txt）
+CONSTRAINTS_FILE = BASE_DIR / "backend" / "constraints.txt"
+
+
+def deps_hash(req_file: Path = REQ_FILE, constraints_file: Path = CONSTRAINTS_FILE) -> str:
+    """
+    後端套件的雜湊（D-071）：requirements.txt 加上 constraints.txt，任一個改了都會重新安裝。
+    沒有 constraints.txt 時只算 requirements.txt（與 D-071 之前相同）。
+    setup_tasks.py 用同一個算法、同一個雜湊檔（.venv\\.deps.hash）。
+    """
+    req = get_file_hash(req_file)
+    if not constraints_file.exists():
+        return req
+    return hashlib.sha256(f"{req}:{get_file_hash(constraints_file)}".encode("ascii")).hexdigest()
+
+
+def pip_install_cmd(pip: str, req_file: Path = REQ_FILE, constraints_file: Path = CONSTRAINTS_FILE) -> list:
+    """D-071：有 constraints.txt 就加 -c，照鎖定的版本安裝（不會抓範圍內更新、還沒測過的版本）。"""
+    cmd = [pip, "install", "-r", str(req_file)]
+    if constraints_file.exists():
+        cmd += ["-c", str(constraints_file)]
+    return cmd
+
+
 class Logger:
     def __init__(self, log_file: Path):
         self.terminal = sys.stdout
@@ -242,10 +268,10 @@ def main():
     print("  [2] 設定檔初始化 (scripts\\init_env.py)")
     print("  [3] 資料庫連線檢查 (scripts\\check_db.py)")
     if not args.check:
-        print("  [4] Python 虛擬環境檢查 (.venv)")
-        print("  [5] 後端依賴安裝與檢查 (pip install & pip check)")
+        print("  [4] Python 虛擬環境檢查 (.venv)，並關閉本專案殘留的前後端（釋放 8000／5173）")
+        print("  [5] 後端依賴安裝 (pip install -r requirements.txt -c constraints.txt)")
         print("  [6] 資料庫結構遷移 (alembic upgrade head)")
-        print("  [7] 前端依賴安裝 (npm.cmd install)")
+        print("  [7] 前端依賴安裝 (npm.cmd ci)")
         print("  [8] 啟動後端 API (http://127.0.0.1:8000)")
         print("  [9] 啟動前端介面 (http://127.0.0.1:5173)")
     print("-" * 62)
@@ -299,17 +325,35 @@ def main():
     else:
         print("   [OK] .venv 已存在。")
 
+    # D-071：安裝套件前先釋放通訊埠（原本在安裝之後才做）。
+    # 本專案殘留的後端／前端還開著時，會佔住 .venv 與 node_modules 裡的檔案，npm ci 刪 node_modules 會 EPERM 失敗。
+    # 其他程式佔用時停止啟動（P-19）
+    print("\n[步驟 4.1] 檢查通訊埠 8000／5173（關閉本專案殘留的前後端，避免安裝時檔案被佔用）")
+    ports_ok = release_port(8000)
+    ports_ok = release_port(5173) and ports_ok
+    if not ports_ok:
+        print("\n>> 啟動中止：通訊埠 8000 / 5173 被其他程式佔用，請處理後再重新執行 start.bat。")
+        return 1
+    print("   [OK] 通訊埠 8000／5173 可以使用。")
+
     # 步驟 5: 後端依賴
     print("\n[步驟 5] 檢查後端依賴")
-    req_file = BASE_DIR / "backend" / "requirements.txt"
-    current_req_hash = get_file_hash(req_file)
+    current_req_hash = deps_hash()
     old_req_hash = DEPS_HASH_FILE.read_text().strip() if DEPS_HASH_FILE.exists() else ""
 
-    if (args.reset_deps or current_req_hash != old_req_hash) and VENV_PIP.exists():
-        print(">> 指令：.venv\\Scripts\\pip install -r backend\\requirements.txt")
-        ret = subprocess.call([str(VENV_PIP), "install", "-r", str(req_file)])
+    if not VENV_PIP.exists():
+        # D-071：沒有 .venv 時不能顯示 [OK]（原本會說「無變更，跳過安裝」，之後在遷移步驟才因缺套件失敗）
+        print("   [WARN] 找不到 .venv\\Scripts\\pip.exe，無法安裝後端套件。")
+        print("          請執行根目錄 setup.bat 選單 7（安裝後端套件），完成後再啟動。")
+    elif args.reset_deps or current_req_hash != old_req_hash:
+        cmd = pip_install_cmd(str(VENV_PIP))
+        print(">> 指令：.venv\\Scripts\\pip install -r backend\\requirements.txt"
+              + (" -c backend\\constraints.txt" if CONSTRAINTS_FILE.exists() else ""))
+        ret = subprocess.call(cmd)
         if ret != 0:
             print("[FAIL] 後端依賴安裝失敗。")
+            print("   若訊息有 Permission denied／WinError 32（檔案被佔用）：關閉 PyCharm／VS Code 等編輯器後再試，")
+            print("   或執行 setup.bat 選單 R（修復）。")
             return ret
         DEPS_HASH_FILE.write_text(current_req_hash)
         print("   [OK] 後端依賴安裝完成。")
@@ -343,6 +387,8 @@ def main():
             ret = subprocess.call(["npm.cmd", "install"], cwd=str(BASE_DIR / "frontend"))
         if ret != 0:
             print("[FAIL] 前端依賴安裝失敗。")
+            print("   若訊息有 EPERM／EBUSY（檔案被佔用）：關閉 VS Code／PyCharm、其他開著的 start.bat 視窗，")
+            print("   或暫停防毒即時掃描後再試；仍失敗請執行 setup.bat 選單 R（修復）。")
             return ret
         FE_LOCK_HASH_FILE.write_text(current_pkg_hash)
         print("   [OK] 前端依賴安裝完成。")
@@ -355,7 +401,7 @@ def main():
     print(f"  日誌檔案: {log_file}")
     print("=" * 62)
 
-    # 檢查並釋放被本專案殘留程序佔用的通訊埠；其他程式佔用時停止啟動（P-19）
+    # 通訊埠已在步驟 4.1 釋放（D-071）；安裝期間若又被其他程式佔用，再檢查一次
     ports_ok = release_port(8000)
     ports_ok = release_port(5173) and ports_ok
     if not ports_ok:

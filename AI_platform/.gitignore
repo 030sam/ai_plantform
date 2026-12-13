@@ -40,3 +40,6 @@ logs/
 *.sql
 *.sqlite3
 *.db
+
+# D-071: Office lock files (~$report.docx etc.)
+~$*

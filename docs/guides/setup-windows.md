@@ -17,7 +17,7 @@
 | 4 | 安裝 Visual C++ 2015-2022 x64 執行階段 | Python | 是 |
 | 5 | 安裝 MySQL：沒裝就用 winget 安裝 `Oracle.MySQL`、初始化並註冊 Windows 服務（只聽 127.0.0.1:3306）、設定 root 密碼、建立 `ai_platform`／`ai_platform_test` 資料庫與 `ai_platform` 帳號、寫入 `.env`、資料庫遷移 | Python、Visual C++、後端套件 | 是 |
 | 6 | 建立 `.env` 與 Fernet Master Key（沿用 `scripts\init_env.py`），第一次產生金鑰時會停下來請你備份 | Python | 否 |
-| 7 | 安裝後端套件：建立 `AI_platform\.venv`、安裝 `requirements.txt`、`pip check`、試載入主要套件 | Python、Visual C++（長路徑建議開啟） | 否 |
+| 7 | 安裝後端套件：建立 `AI_platform\.venv`、照 `constraints.txt` 鎖定的版本安裝 `requirements.txt`（D-071）、`pip check`、試載入主要套件 | Python、Visual C++（長路徑建議開啟） | 否 |
 | 8 | 安裝前端套件：`npm.cmd ci`（失敗改 `npm.cmd install`） | Python、Node.js | 否 |
 | 9 | 資料庫遷移（`scripts\migrate_db.py`） | 後端套件、MySQL 與資料庫 | 否 |
 
@@ -188,6 +188,8 @@
 | 「pip check 回報套件相依不一致」 | 手動裝過別的套件，或電腦全域 Python 有衝突的套件（`.venv` 會看到全域套件） | 通常不影響；啟動失敗再執行選項 R |
 | `No space left on device`、`[Errno 28]` | 磁碟滿了 | 清出 6 GB 以上空間，執行 `AI_platform\.venv\Scripts\python.exe -m pip cache purge` 後重試 |
 | 卡在 `Downloading torch-...whl` 很久 | torch 約 200MB | 等待；網路慢時可能要 15 分鐘以上 |
+| 「系統好像還開著（127.0.0.1:8000 有回應）」 | start.bat 還在執行，會佔住 `.venv` 的檔案（D-071） | 關掉 start.bat 視窗（或在那個視窗按 Ctrl+C）後按 Y 繼續；直接按 Enter 會停下來 |
+| `No matching distribution found for ...==版本` | `backend\constraints.txt` 鎖定的版本沒有這版 Python 可用的安裝檔（D-071 已確認 3.10 ~ 3.13 都有） | 改用 Python 3.12 64 位元（選項 2）後執行選項 R |
 
 ### 選單 8：前端套件（npm）
 
@@ -196,6 +198,7 @@
 | `npm ERR! code ECONNRESET`、`ETIMEDOUT`、`EAI_AGAIN` | 網路或 Proxy | 執行 `npm config set proxy http://代理位址:埠` 與 `npm config set https-proxy http://代理位址:埠` 後重試；不用 Proxy 時 `npm config delete proxy`、`npm config delete https-proxy` |
 | `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`、`SELF_SIGNED_CERT_IN_CHAIN` | 公司 SSL 檢查 | 向 IT 取得公司根憑證，執行 `npm config set cafile 憑證檔路徑` |
 | `npm ERR! code EPERM`、`EBUSY`、`operation not permitted, rename` | 檔案被佔用（start.bat、編輯器、防毒、OneDrive） | 關掉相關程式後執行選項 R |
+| 「系統好像還開著（127.0.0.1:5173 有回應）」 | 前端還在執行；`npm ci` 會先刪整個 `node_modules`，檔案被佔用會失敗（D-071） | 關掉 start.bat 視窗後按 Y 繼續；5173 若是別的程式（例如另一個 Vite 專案）在用，先關掉它 |
 | `npm ci can only install packages when your package.json and package-lock.json are in sync` | 兩個檔案版本不一致 | setup 會自動改用 `npm install`，不用處理 |
 | 啟動時 `Cannot find module @rollup/rollup-win32-x64-msvc` 或 esbuild 說平台不支援 | `node_modules` 從別台電腦複製過來，或 npm 的已知問題 | 執行選項 R（刪掉 `node_modules` 重裝） |
 | `npm ERR! code ENOENT` | 路徑有特殊字元或在 OneDrive | 把專案搬到純英文本機路徑後執行選項 R |

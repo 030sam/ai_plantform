@@ -18,6 +18,25 @@
 
 ## 紀錄
 
+### D-071　新電腦安裝流程的風險修正：Python 套件鎖版本、安裝前先關舊前後端、Office 暫存檔不進版控
+- 日期：2026-12-12
+- 角色：【DevOps 小維】、【BE 小核】、【QA 小測】
+- 關聯：D-058（setup.bat）、D-066（pack.bat）、D-068（requirements 安全下限、啟動器 npm ci）；CLAUDE.md #11、#20
+- 問題（PO 2026-12-12）：「你可以幫我再次確認，安裝過程中會不會出現甚麼問題的嗎?」唯讀檢查後列出 2 個中風險、5 個低風險，PO 回「好」同意修正。
+- 檢查結果（沒有會讓安裝直接失敗的高風險）：requirements.txt 在 Windows 的 Python 3.10／3.12／3.13 都解得出不衝突的版本；`package-lock.json` 與 `package.json` 一致、有 Windows 的 esbuild／rollup；後端 64 個、前端 93 個程式檔都在版控；`.env` 的 `CORS_ORIGINS` 有 127.0.0.1:5173 與 localhost:5173，D-069 不會擋介面；`/api/health` 不受 D-070 影響。
+- 決定（AI 未執行測試，待 PO 執行）：
+  1. **【中】Python 套件沒鎖版本**：開發電腦（Python 3.10）裝的是 torch 2.14.1、openai 3.57.0、numpy 2.2.6；新電腦用 setup.bat（Python 3.12）會抓範圍內最新版（當時解出 torch 2.15.0、openai 3.68.0、numpy 2.5.5、scikit-learn 1.10），這組沒測過。新增 `backend/constraints.txt`：照開發電腦 `.venv` 的實際版本鎖定全部 105 個套件（含間接相依），`launcher.py` 與 `setup_tasks.py` 安裝時加 `-c constraints.txt`。已用 `uv pip compile --only-binary :all: --python-platform x86_64-pc-windows-msvc` 確認 Python 3.10、3.11、3.12、3.13 都只用現成 wheel 就裝得起來。套件雜湊改成 requirements.txt＋constraints.txt 一起算（兩邊同算法、共用 `.venv\.deps.hash`），任一個改了下次啟動會重跑 pip；這台電腦已裝的版本與鎖定版本相同，pip 不會換版本。
+  2. **【中】`npm ci` 會先刪整個 `node_modules`**：本專案殘留的前端（Vite）還開著時 esbuild.exe 被佔用 → EPERM，可能裝到一半。啟動器原本「先裝套件、後釋放 8000／5173」，改成在步驟 4.1 先釋放（只關本專案殘留程序，其他程式佔用照舊中止），啟動前再檢查一次；pip／npm 失敗時印出檔案被佔用的處理方式。`setup_tasks.py` 安裝後端（需要重裝時）、安裝前端、選單 R 刪除前，8000 或 5173 有回應就先提醒關掉 start.bat，使用者確認後才繼續（直接按 Enter＝不繼續）。
+  3. **【低】Word 暫存檔進了版控**：`期末報告/~$報告_本機多模型AI對話平台.docx` 是 Word 開檔時的鎖定檔，被加進 git，也會被打包；Word 開著時可能讀不到而讓 pack.bat 失敗。兩個 `.gitignore` 加 `~$*`；`pack_code.py` 一律不打包 `~$` 開頭的檔案。已追蹤的那一個要 PO 執行 `git rm --cached` 移出版控（檔案本身不刪）。
+  4. **【低】打包失敗留下壞掉的 zip**：`pack_code.py` 寫 zip 發生 OSError 時原本直接結束，留下寫到一半的檔案；改成刪除並說明。找不到 Git 的訊息原本說「setup.bat 或 git-scm.com」，但 setup.bat 沒有安裝 Git 的選項，改成 `winget install --id Git.Git -e --source winget` 或官網下載。
+  5. **【低】後端設定會讀上一層資料夾的 `.env`**：`config.py` 原本 `env_file=(".env", "../.env", "../../.env")` 且後面的優先；從 `AI_platform` 執行遷移時，專案上一層資料夾若剛好有別的 `.env`（例如放在同一層的其他專案）會蓋掉資料庫連線與 Master Key。改成只讀 `AI_platform/.env`（絕對路徑）。後端（工作目錄 backend）與測試原本就讀這一份，行為不變。
+  6. **【低】沒有 `.venv` 時啟動器顯示 `[OK] 後端依賴無變更`**：改成 `[WARN]` 並提示執行 setup.bat 選單 7。
+- 檢查過、這次不改：winget 的 `Python.Python.3.12` 會裝到 3.12.10（官方之後的 3.12 修補版不再提供 Windows 安裝檔），可以正常使用；3.12 的安全更新只到原始碼，之後可考慮改裝 3.13。開發電腦是 Python 3.10（2026-10 已停止安全更新），建議之後換成 3.12 並重建 `.venv`。
+- 測試：後端新增 `tests/test_install_fixes_d071.py`（T-71-01 ~ T-71-11）。
+- 風險：constraints.txt 鎖死版本後，`requirements.txt` 改範圍時要同步改鎖定版本（T-71-02 會擋）；之後若出現只支援更新版 Python 的情況（例如 Python 3.14），要重新產生 constraints.txt。
+- 替代方案：`pip freeze` 直接當 requirements（看不出哪些是直接相依、不採用）；改用 uv／poetry 鎖定檔（要多裝工具、改動大，不採用）。
+- PO 狀態：PO 同意（2026-12-12「好」）；寫入，待 PO 測試
+
 ### D-070　第四次安全檢查：.env 副本不進版控、API 說明頁預設關閉、Vite 開發伺服器擋跨站請求
 - 日期：2026-12-12
 - 角色：【BE 小核】、【FE 小前】、【DevOps 小維】、【QA 小測】

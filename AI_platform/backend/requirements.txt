@@ -1,6 +1,8 @@
 # ==============================================================
 # Backend dependencies (pinned compatible ranges, Python 3.10+)
 # NOTE: keep this file ASCII-only so pip works under Windows cp950 locale.
+# D-071: exact versions are locked in constraints.txt (pip install -r requirements.txt -c constraints.txt).
+#        If you change a range here, update the pin in constraints.txt as well.
 # ==============================================================
 
 # Web framework and server

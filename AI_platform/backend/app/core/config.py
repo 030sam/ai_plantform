@@ -5,6 +5,9 @@ from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_STORAGE_DIR = Path(__file__).resolve().parents[3] / "storage"
+# D-071：只讀 AI_platform/.env（絕對路徑）。原本依目前資料夾找 .env、../.env、../../.env，
+# 而且後面的檔案優先：從 AI_platform 執行遷移時，專案上一層資料夾若剛好有別的 .env，會蓋掉資料庫連線與 Master Key。
+APP_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
 # D-041：本地 Embedding 模型存放位置（AI_platform/models/embedding，不進版控，#11、#26）
 DEFAULT_EMBEDDING_DIR = Path(__file__).resolve().parents[3] / "models" / "embedding"
 
@@ -170,7 +173,7 @@ class Settings(BaseSettings):
         return Path(self.EMBEDDING_DIR).resolve()
 
     model_config = SettingsConfigDict(
-        env_file=(".env", "../.env", "../../.env"),
+        env_file=APP_ENV_FILE,
         env_file_encoding="utf-8",
         extra="ignore"
     )
