@@ -65,3 +65,6 @@ Thumbs.db
 *.zip
 *.7z
 *.rar
+
+# 期末報告（Word 檔，含個人資料）只留在本機，不推上 GitHub
+/期末報告/
