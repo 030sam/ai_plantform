@@ -30,7 +30,7 @@
   4. 寫死色碼改成主題變數：`DashboardView.vue`（在 D-075 寫回後的版本上改）、`UsageAnalytics.vue`、`KeysView.vue`（含兩處行內提示色）、`ModesView.vue`、`GalleryView.vue`、`ThinkingSettingsPanel.vue`、`GuidedTour.vue`（變暗遮罩與框線顏色淺色時較淡），以及對話室裡少數漏網的（失敗訊息框線、情境標籤、可思考標示、看圖警告、附圖錯誤框）。用量趨勢圖（Chart.js）座標軸文字與格線讀 `--t-chart-*`，切換主題時重畫。
   5. 刻意保留的固定色：使用者訊息泡泡（主色底）上的白字、程式碼區塊深色底、危險按鈕紅底白字、儀表板進度條的綠／黃／紅漸層，兩種主題都清楚，不改。
 - 測試：`frontend/src/__tests__/ThemeAllPagesD076.spec.ts`（T-76-F01 淺色時每個分頁都是淺色；T-76-F02 導覽列切換鈕在任何分頁都能用、`<html>` 與 localStorage 同步）。顏色本身沒有自動測試，請 PO 實機兩種主題各點一次每個分頁。
-- PO 狀態：PO 2026-12-13 要求；寫入完成，**待 PO 測試**。
+- PO 狀態：PO 2026-12-13 要求；與 D-075 一起提交推送 `b590e30`；**PO 實機畫面驗收通過（2026-12-13 15:54：「畫面設計完成」）**。`ThemeAllPagesD076.spec.ts` 的執行結果未另外回報，下次全量測試會一起跑到。D-076 完成。
 
 ### D-075　用量監控儀表板：金鑰與模型對不上、用量像是都記在同一筆
 - 日期：2026-12-13
@@ -51,7 +51,7 @@
   5. **付費統計改用 MySQL 支援的語法**：`count(...) FILTER (WHERE ...)` 改成 `SUM(CASE WHEN ... THEN 1 ELSE 0 END)`，結果相同。
 - 影響：已經記錯金鑰的舊紀錄不會改寫（避免竄改用量），會在卡片上標示；mock 模式要試 Claude 模型時，示範資料庫要另外新增一把 Anthropic 假金鑰。
 - 測試：`backend/tests/test_dashboard_d075.py`（T-75-01 ~ 08，SQLite 記憶體資料庫，直接呼叫端點函式；T-75-08 把付費金鑰的每個查詢用 MySQL 語法編譯，確認沒有 FILTER）；`frontend/src/views/__tests__/ChatKeyModelMatchD075.spec.ts`（T-75-F，4 個）；`DashboardView.spec.ts` 加 1 個；`ChatThinkingD072.spec.ts` 的金鑰清單補一把 Anthropic 金鑰（原本用 Gemini 金鑰送 Claude 模型，D-075 後會被擋）。
-- PO 狀態：PO 2026-12-13 要求修正；D-075 與 D-076 一起提交推送 `b590e30`，MySQL 語法修正推送 `f9365da`；**PO 測試後端通過（2026-12-13 15:41：`test_dashboard_d075.py`＋`test_dashboard_limits.py` 12 passed）**，實機 `/api/dashboard/limits` 回 200、各金鑰模型正確；前端 3 個測試檔待 PO 執行。
+- PO 狀態：PO 2026-12-13 要求修正；D-075 與 D-076 一起提交推送 `b590e30`，MySQL 語法修正推送 `f9365da`；**PO 測試後端通過（2026-12-13 15:41：`test_dashboard_d075.py`＋`test_dashboard_limits.py` 12 passed）**，實機 `/api/dashboard/limits` 回 200、各金鑰模型正確；**前端通過（2026-12-13 15:50：`DashboardView.spec.ts`、`ChatKeyModelMatchD075.spec.ts`、`ChatThinkingD072.spec.ts` 3 檔 14 passed）**；文件狀態推送 `9fe7432`。D-075 完成。
 
 ### D-074　模擬模式（start.bat）改用示範資料庫，不讀寫正式資料
 - 日期：2026-12-12
