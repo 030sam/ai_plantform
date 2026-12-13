@@ -79,7 +79,11 @@ describe('ChatView.vue 思考開關（D-072）', () => {
       }
       if (url === '/api/conversations/1/messages') return json([]);
       if (url === '/api/keys') {
-        return json([{ id: 7, alias: 'Key', provider: 'gemini', billing_mode: 'free' }]);
+        // D-075：送 Claude 模型要有 Anthropic 金鑰（送出前會自動換到同供應商的金鑰）
+        return json([
+          { id: 7, alias: 'Key', provider: 'gemini', billing_mode: 'free' },
+          { id: 8, alias: 'Claude Key', provider: 'anthropic', billing_mode: 'free' },
+        ]);
       }
       if (url === '/api/conversations/1/chat' && method === 'POST') {
         chatBodies.push(JSON.parse(String(init?.body)));

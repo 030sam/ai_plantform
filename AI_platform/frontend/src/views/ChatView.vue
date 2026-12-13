@@ -11,8 +11,6 @@ import {
   Languages,
   FileText,
   Lightbulb,
-  Sun,
-  Moon,
   Paperclip,
   ChevronUp,
   Upload,
@@ -50,6 +48,7 @@ import { useChatModes } from '../composables/useChatModes';
 import { usePdfFlow } from '../composables/usePdfFlow';
 import { useAnswerActions } from '../composables/useAnswerActions';
 import { useTierConfirm } from '../composables/useTierConfirm';
+import { cloudProviderOf } from '../utils/runTarget';
 import { STREAM_INTERRUPTED_MESSAGE } from '../utils/streamInterrupted';
 import { isWebSearchErrorCode } from '../api/webSearch';
 import type { QuickReplyItem } from '../api/quickReplies';
@@ -375,7 +374,7 @@ watch(customBaseUrl, (newUrl) => {
 });
 
 // ---- 介面狀態 (雙主題 + 新版首頁互動) ----
-const { theme, setTheme } = useTheme();
+const { theme } = useTheme();
 // 左側對話紀錄是否收合（狀態由 ConversationSidebar 記在 localStorage，載入時回報）
 const sidebarCollapsed = ref(false);
 const textareaEl = ref<HTMLTextAreaElement | null>(null);
@@ -780,6 +779,33 @@ function stopImageGeneration() {
   if (activeConvId.value !== null) cancelImageGeneration(activeConvId.value);
 }
 
+const CLOUD_KEY_PROVIDERS = ['gemini', 'anthropic'];
+const PROVIDER_LABEL: Record<string, string> = { gemini: 'Gemini', anthropic: 'Anthropic' };
+
+/**
+ * D-075：送出前確認金鑰和模型是同一家供應商。
+ * 原本選了沒有對應金鑰的模型時會沿用原本的金鑰（例如用 Gemini 金鑰送 Claude 模型）：
+ * live 模式上游回 401 並把失敗記在錯的金鑰上；mock 模式則把用量全記在那把金鑰底下，儀表板金鑰和模型對不上。
+ * 有同供應商的金鑰就自動換過去；沒有就回傳錯誤訊息（不送出）。自架端點、自架金鑰、綁了網址的金鑰不檢查。
+ */
+function ensureKeyMatchesModel(): string | null {
+  if (customBaseUrl.value.trim()) return null;
+  const keyObj = selectedKeyObj.value;
+  if (!keyObj) return null;
+  const keyProvider = keyObj.provider.toLowerCase();
+  if (!CLOUD_KEY_PROVIDERS.includes(keyProvider) || (keyObj.base_url || '').trim()) return null;
+  const modelProvider = cloudProviderOf(selectedModel.value);
+  if (modelProvider === keyProvider) return null;
+  const match = keys.value.find(
+    (k) => k.provider.toLowerCase() === modelProvider && !(k.base_url || '').trim()
+  );
+  if (match) {
+    selectedKeyId.value = match.id;
+    return null;
+  }
+  return `目前選的金鑰「${keyObj.alias}」是 ${PROVIDER_LABEL[keyProvider]} 的，不能用「${selectedModel.value}」。請先到「金鑰管理」新增 ${PROVIDER_LABEL[modelProvider]} 金鑰，或改選其他模型。`;
+}
+
 async function sendMessage() {
   if (imageGenMode.value) {
     await sendImageGeneration();
@@ -787,6 +813,13 @@ async function sendMessage() {
   }
   const text = inputText.value.trim();
   if (isStreaming.value || isEstimating.value) return;
+  // D-075：金鑰與模型供應商不符時先換成對的金鑰，換不了就擋下（PDF 附件流程也一樣）
+  const keyModelError = ensureKeyMatchesModel();
+  if (keyModelError) {
+    if (activeConvId.value) setConvError(activeConvId.value, keyModelError);
+    else globalErrorBanner.value = keyModelError;
+    return;
+  }
   const hasImages = readyImages.value.length > 0;
   if (composerAttachment.value) {
     if (hasImages) {
@@ -1199,28 +1232,6 @@ onMounted(() => {
               </option>
             </select>
           </label>
-
-          <!-- 淺色 / 深色切換 -->
-          <div class="theme-switch" role="group" aria-label="切換淺色或深色模式">
-            <button
-              type="button"
-              :class="['theme-btn', { active: theme === 'light' }]"
-              :aria-pressed="theme === 'light'"
-              title="淺色模式"
-              @click="setTheme('light')"
-            >
-              <Sun :size="15" />
-            </button>
-            <button
-              type="button"
-              :class="['theme-btn', { active: theme === 'dark' }]"
-              :aria-pressed="theme === 'dark'"
-              title="深色模式"
-              @click="setTheme('dark')"
-            >
-              <Moon :size="15" />
-            </button>
-          </div>
         </div>
       </header>
 

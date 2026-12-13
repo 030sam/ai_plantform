@@ -269,7 +269,7 @@ onMounted(loadModes);
   font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: -0.01em;
-  color: #f8fafc;
+  color: var(--t-text);
 }
 
 .subtitle {
@@ -285,21 +285,21 @@ onMounted(loadModes);
 }
 
 .mode-card {
-  background: #1e293b;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--t-panel);
+  border: 1px solid var(--t-border);
   border-radius: 18px;
   padding: 22px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--t-shadow-card);
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .mode-card:hover {
-  border-color: rgba(59, 130, 246, 0.4);
+  border-color: var(--t-border-accent);
   transform: translateY(-2px);
-  box-shadow: 0 14px 30px -5px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--t-shadow-card-hover);
 }
 
 .card-head {
@@ -312,23 +312,23 @@ onMounted(loadModes);
 .mode-title {
   font-weight: 700;
   font-size: 1.1rem;
-  color: #f8fafc;
+  color: var(--t-text);
 }
 
 .type-pill {
-  background: rgba(15, 23, 42, 0.7);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--t-input-bg);
+  border: 1px solid var(--t-border);
   padding: 2px 8px;
   border-radius: 6px;
   font-size: 0.72rem;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: var(--t-text-muted);
   font-weight: 600;
 }
 
 .prompt-box {
-  background: #111a2e;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--t-input-bg);
+  border: 1px solid var(--t-border);
   border-radius: 12px;
   padding: 14px;
   margin-bottom: 18px;
@@ -337,7 +337,7 @@ onMounted(loadModes);
 
 .box-label {
   font-size: 0.72rem;
-  color: #64748b;
+  color: var(--t-text-subtle);
   margin-bottom: 6px;
   font-weight: 600;
   text-transform: uppercase;
@@ -346,7 +346,7 @@ onMounted(loadModes);
 
 .prompt-content {
   font-size: 0.85rem;
-  color: #cbd5e1;
+  color: var(--t-text-soft);
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
@@ -358,12 +358,12 @@ onMounted(loadModes);
   align-items: center;
   font-size: 0.8rem;
   color: var(--color-text-muted);
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--t-border);
   padding-top: 12px;
 }
 
 .model-hint {
-  color: #38bdf8;
+  color: var(--t-code-accent);
   font-family: var(--font-mono);
   font-size: 0.76rem;
 }
@@ -371,9 +371,9 @@ onMounted(loadModes);
 .edit-btn {
   padding: 5px 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.05);
-  color: #f1f5f9;
+  border: 1px solid var(--t-border-strong);
+  background: var(--t-surface-2);
+  color: var(--t-text);
   cursor: pointer;
   font-size: 0.82rem;
   font-weight: 500;
@@ -381,14 +381,14 @@ onMounted(loadModes);
 }
 
 .edit-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.25);
+  background: var(--t-hover-fill);
+  border-color: var(--t-border-strong);
 }
 
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.65);
+  background: var(--t-overlay);
   backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
@@ -397,14 +397,14 @@ onMounted(loadModes);
 }
 
 .modal {
-  background: #0f172a;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--t-pop-bg);
+  border: 1px solid var(--t-border-strong);
   border-radius: 20px;
   padding: 28px;
   max-width: 540px;
   width: 90%;
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
-  color: #f8fafc;
+  box-shadow: var(--t-shadow-pop);
+  color: var(--t-text);
 }
 
 .modal h3 {
@@ -422,16 +422,16 @@ onMounted(loadModes);
   font-size: 0.82rem;
   margin-bottom: 6px;
   font-weight: 600;
-  color: #cbd5e1;
+  color: var(--t-text-soft);
 }
 
 .form-group input, .form-group select, .form-group textarea {
   width: 100%;
   padding: 10px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--t-border);
   border-radius: var(--radius-sm);
-  background: #131c2e;
-  color: #f8fafc;
+  background: var(--t-input-bg);
+  color: var(--t-text);
   font-family: inherit;
   font-size: 0.88rem;
   outline: none;
@@ -440,7 +440,7 @@ onMounted(loadModes);
 
 .form-group input:focus, .form-group select:focus, .form-group textarea:focus {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+  box-shadow: 0 0 0 3px var(--t-ring);
 }
 
 .form-group textarea {
@@ -466,22 +466,22 @@ onMounted(loadModes);
 }
 
 .cancel-btn {
-  background: rgba(255, 255, 255, 0.08);
-  color: #cbd5e1;
+  background: var(--t-hover-fill);
+  color: var(--t-text-soft);
 }
 
 .cancel-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--t-hover-fill);
 }
 
 .confirm-btn {
   background: var(--color-primary-gradient);
-  color: white;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+  color: var(--t-on-primary);
+  box-shadow: 0 4px 12px var(--t-primary-shadow);
 }
 
 .confirm-btn:hover {
-  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.45);
+  box-shadow: 0 6px 16px var(--t-primary-shadow);
 }
 
 .page-header {
@@ -505,24 +505,24 @@ onMounted(loadModes);
 }
 
 .delete-btn.confirming {
-  border-color: rgba(248, 113, 113, 0.6);
-  color: #fca5a5;
+  border-color: var(--t-err-border);
+  color: var(--t-err-fg);
 }
 
 .page-error {
   margin-bottom: 16px;
   padding: 10px 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(248, 113, 113, 0.4);
-  background: rgba(248, 113, 113, 0.1);
-  color: #fca5a5;
+  border: 1px solid var(--t-err-border);
+  background: var(--t-err-bg);
+  color: var(--t-err-fg);
   font-size: 0.85rem;
 }
 
 .state-msg {
   text-align: center;
   padding: 60px 20px;
-  color: #64748b;
+  color: var(--t-text-subtle);
   font-size: 0.95rem;
 }
 </style>

@@ -15,12 +15,21 @@ function readSaved(): ThemeMode {
   return 'light'; // 預設淺色
 }
 
+// D-076：把主題掛在 <html data-theme>，body 底色、捲軸與所有分頁一起切換
+function applyToDocument(mode: ThemeMode) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-theme', mode);
+  }
+}
+
 // 模組層級共用狀態：App 與首頁讀到的是同一份
 const theme = ref<ThemeMode>(readSaved());
+applyToDocument(theme.value);
 
 export function useTheme() {
   function setTheme(next: ThemeMode) {
     theme.value = next;
+    applyToDocument(next);
     try {
       localStorage.setItem(STORAGE_KEY, next);
     } catch (e) {

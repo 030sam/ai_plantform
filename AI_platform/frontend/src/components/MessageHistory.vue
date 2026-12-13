@@ -595,7 +595,7 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
 }
 
 .message-row.failed .message-bubble {
-  border-left: 4px solid #ef4444;
+  border-left: 4px solid var(--t-danger);
 }
 
 .message-header {
@@ -938,8 +938,8 @@ function formatWindows(err: Partial<StructuredErrorPayload>): string {
 }
 
 .status-tag.context {
-  color: #15803d;
-  background: rgba(34, 197, 94, 0.14);
+  color: var(--t-ok-fg);
+  background: var(--t-ok-bg);
 }
 
 /* D-050：「已搜尋網頁」只用文字，不加底色（PO 2026-12-05） */

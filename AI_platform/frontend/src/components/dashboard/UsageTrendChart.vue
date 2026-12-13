@@ -8,6 +8,7 @@
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { Chart, registerables, type ChartConfiguration } from 'chart.js';
 import type { UsageSeriesPoint } from './usageTypes';
+import { useTheme } from '../../composables/useTheme';
 
 Chart.register(...registerables);
 
@@ -29,6 +30,24 @@ const COLORS = {
   grid: 'rgba(148, 163, 184, 0.15)',
   tick: '#94a3b8',
 };
+
+// D-076：座標軸文字與格線顏色跟著淺色／深色主題（讀 theme.css 的 --t-chart-*，讀不到用預設）
+const { theme } = useTheme();
+
+function axisColors(): { tick: string; grid: string } {
+  let tick = '';
+  let grid = '';
+  try {
+    if (canvasRef.value) {
+      const css = getComputedStyle(canvasRef.value);
+      tick = css.getPropertyValue('--t-chart-tick').trim();
+      grid = css.getPropertyValue('--t-chart-grid').trim();
+    }
+  } catch {
+    // 讀不到 CSS 變數時用預設色
+  }
+  return { tick: tick || COLORS.tick, grid: grid || COLORS.grid };
+}
 
 function makeStripePattern(): CanvasPattern | string {
   // 預估值用斜線紋理（無法建立時退回淡色）
@@ -73,6 +92,7 @@ function buildConfig(): ChartConfiguration {
       { label: '中斷', data: props.series.map(p => p.aborted), backgroundColor: COLORS.aborted, stack: 'c' },
     ];
   }
+  const axis = axisColors();
   return {
     type: 'bar',
     data: { labels, datasets },
@@ -81,7 +101,7 @@ function buildConfig(): ChartConfiguration {
       maintainAspectRatio: false,
       animation: false,
       plugins: {
-        legend: { labels: { color: COLORS.tick } },
+        legend: { labels: { color: axis.tick } },
         tooltip: {
           callbacks: {
             label: (ctx: any) => {
@@ -93,8 +113,8 @@ function buildConfig(): ChartConfiguration {
         },
       },
       scales: {
-        x: { stacked, ticks: { color: COLORS.tick }, grid: { color: COLORS.grid } },
-        y: { stacked, beginAtZero: true, ticks: { color: COLORS.tick }, grid: { color: COLORS.grid } },
+        x: { stacked, ticks: { color: axis.tick }, grid: { color: axis.grid } },
+        y: { stacked, beginAtZero: true, ticks: { color: axis.tick }, grid: { color: axis.grid } },
       },
     },
   } as ChartConfiguration;
@@ -115,6 +135,8 @@ function render() {
 
 onMounted(render);
 watch(() => [props.series, props.metric], render, { deep: true });
+// D-076：切換主題後重畫，讓座標軸顏色跟著變（flush post：等畫面的 data-theme 更新後再讀顏色）
+watch(theme, render, { flush: 'post' });
 onBeforeUnmount(() => {
   if (chart) chart.destroy();
   chart = null;

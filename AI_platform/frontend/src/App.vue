@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
-import { Orbit, MessageSquare, ChartColumn, KeyRound, Settings2, Lightbulb, Images } from 'lucide-vue-next';
+import { ref, onMounted, watch } from 'vue';
+import { Orbit, MessageSquare, ChartColumn, KeyRound, Settings2, Lightbulb, Images, Sun, Moon } from 'lucide-vue-next';
 import ChatView from './views/ChatView.vue';
 import DashboardView from './views/DashboardView.vue';
 import KeysView from './views/KeysView.vue';
@@ -27,9 +27,10 @@ const showOnboarding = ref(false);
 // D-060：導覽會自動切換分頁；按「跳過」時回到開始導覽前的分頁
 const tabBeforeTour = ref<AppTab>('chat');
 
-// 目前只有首頁(對話室)支援淺色/深色；其他頁面維持原本的深色
-const { theme } = useTheme();
-const layoutTheme = computed(() => (currentTab.value === 'chat' ? theme.value : 'dark'));
+// D-076：淺色／深色套用到所有分頁（原本只有對話室，其他頁固定深色）。
+// 切換鈕從對話室標頭移到最上方導覽列，任何分頁都能切換。
+// <html data-theme> 由 useTheme 同步，body 底色與捲軸也會跟著變
+const { theme, setTheme } = useTheme();
 
 function handleNavigateTab(tab: AppTab) {
   currentTab.value = tab;
@@ -62,7 +63,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="layout" :data-theme="layoutTheme">
+  <div class="layout" :data-theme="theme">
     <!-- 頂部全域現代化導航列 -->
     <header class="header">
       <div class="header-left">
@@ -110,6 +111,30 @@ onMounted(() => {
             <Settings2 :size="16" class="btn-icon" /> 模式設定
           </button>
         </nav>
+
+        <!-- D-076：淺色 / 深色切換（所有分頁共用） -->
+        <div class="theme-switch" role="group" aria-label="切換淺色或深色模式" data-testid="theme-switch">
+          <button
+            type="button"
+            :class="['theme-btn', { active: theme === 'light' }]"
+            :aria-pressed="theme === 'light'"
+            title="淺色模式"
+            data-testid="theme-light"
+            @click="setTheme('light')"
+          >
+            <Sun :size="15" />
+          </button>
+          <button
+            type="button"
+            :class="['theme-btn', { active: theme === 'dark' }]"
+            :aria-pressed="theme === 'dark'"
+            title="深色模式"
+            data-testid="theme-dark"
+            @click="setTheme('dark')"
+          >
+            <Moon :size="15" />
+          </button>
+        </div>
 
         <button
           class="guide-btn"
@@ -178,7 +203,7 @@ onMounted(() => {
   height: 38px;
   border-radius: 12px;
   background: var(--t-primary-grad);
-  color: #ffffff;
+  color: var(--t-on-primary);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -244,6 +269,40 @@ onMounted(() => {
 .guide-btn:hover {
   box-shadow: 0 6px 16px -6px var(--t-primary-shadow);
   transform: translateY(-1px);
+}
+
+/* 淺色 / 深色 切換開關（D-076 從 ChatView.css 移過來） */
+.theme-switch {
+  display: flex;
+  padding: 3px;
+  gap: 2px;
+  height: 36px;
+  border-radius: 9999px;
+  border: 1px solid var(--t-border-strong);
+  background: var(--t-seg-bg);
+}
+
+.theme-btn {
+  width: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--t-text-subtle);
+  cursor: pointer;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.theme-btn:hover {
+  color: var(--t-text);
+}
+
+.theme-btn.active {
+  background: var(--t-surface);
+  color: var(--t-primary);
+  box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.3);
 }
 
 .nav-tabs {

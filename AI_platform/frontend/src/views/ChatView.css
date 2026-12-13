@@ -58,7 +58,7 @@
 }
 
 .composer-image-item.error {
-  border-color: #dc2626;
+  border-color: var(--t-danger);
 }
 
 .composer-image-item img {
@@ -119,7 +119,7 @@
 }
 
 .vision-warning {
-  color: #b45309;
+  color: var(--t-warn-fg);
 }
 
 /* ───────── 主對話區 ───────── */
@@ -268,39 +268,7 @@
   cursor: not-allowed;
 }
 
-/* 淺色 / 深色 切換開關 */
-.theme-switch {
-  display: flex;
-  padding: 3px;
-  gap: 2px;
-  height: 36px;
-  border-radius: 9999px;
-  border: 1px solid var(--t-border-strong);
-  background: var(--t-seg-bg);
-}
-
-.theme-btn {
-  width: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--t-text-subtle);
-  cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.theme-btn:hover {
-  color: var(--t-text);
-}
-
-.theme-btn.active {
-  background: var(--t-surface);
-  color: var(--t-primary);
-  box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.3);
-}
+/* 淺色 / 深色切換開關：D-076 移到 App.vue 最上方導覽列 */
 
 .error-banner {
   display: flex;

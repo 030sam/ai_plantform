@@ -1,6 +1,8 @@
 /* ============================================================
-   首頁雙主題 (Light 為主 / Dark)
-   只在帶有 data-theme 的容器內生效，不影響其他頁面的全域 token
+   全站雙主題 (Light 為主 / Dark)
+   D-076：data-theme 掛在 <html> 與 App 最外層，所有分頁共用。
+   新寫的樣式請一律用 var(--t-…)，不要寫死色碼；
+   舊的 --color-* token 在檔案最後對應到 --t-*，會跟著主題切換。
    ============================================================ */
 
 /* ───────── 淺色：清爽科技感 (預設) ───────── */
@@ -94,6 +96,21 @@
   --t-chip-fg: #475569;
   --t-chip-ctx: #2563eb;
   --t-chip-speed: #b45309;
+
+  /* D-076：其他分頁共用 */
+  --t-text-soft: #334155;
+  --t-panel: #ffffff;
+  --t-overlay: rgba(15, 23, 42, 0.45);
+  --t-danger: #dc2626;
+  --t-danger-hover: #b91c1c;
+  --t-on-danger: #ffffff;
+  --t-shadow-card-hover: 0 2px 4px rgba(15, 23, 42, 0.05), 0 18px 34px -14px rgba(15, 23, 42, 0.24);
+  --t-code-accent: #0369a1;
+  --t-tour-dim: rgba(15, 23, 42, 0.5);
+  --t-tour-ring: #6366f1;
+  --t-tour-ring-soft: rgba(99, 102, 241, 0.35);
+  --t-chart-grid: rgba(15, 23, 42, 0.08);
+  --t-chart-tick: #64748b;
 }
 
 /* ───────── 深色：沿用原本的科技暗色 ───────── */
@@ -186,9 +203,60 @@
   --t-chip-fg: #cbd5e1;
   --t-chip-ctx: #93c5fd;
   --t-chip-speed: #fde047;
+
+  /* D-076：其他分頁共用 */
+  --t-text-soft: #cbd5e1;
+  --t-panel: #1e293b;
+  --t-overlay: rgba(0, 0, 0, 0.65);
+  --t-danger: #ef4444;
+  --t-danger-hover: #dc2626;
+  --t-on-danger: #ffffff;
+  --t-shadow-card-hover: 0 14px 30px -6px rgba(0, 0, 0, 0.45);
+  --t-code-accent: #38bdf8;
+  --t-tour-dim: rgba(4, 7, 14, 0.66);
+  --t-tour-ring: #818cf8;
+  --t-tour-ring-soft: rgba(129, 140, 248, 0.35);
+  --t-chart-grid: rgba(255, 255, 255, 0.06);
+  --t-chart-tick: #94a3b8;
 }
 
 /* 兩種主題共用 */
+[data-theme]::-webkit-scrollbar-thumb,
 [data-theme] ::-webkit-scrollbar-thumb {
   background: var(--t-scroll);
+}
+
+/* D-076：舊的全域 token（tokens.css 原本只有深色）對應到目前主題，
+   還在用 var(--color-…) 的畫面也會跟著淺色／深色切換。
+   :root[data-theme] 的權重要高過 tokens.css 的 :root（後載入），否則 <html> 上會被蓋回深色 */
+:root[data-theme],
+[data-theme] {
+  --color-bg-base: var(--t-bg);
+  --color-bg-surface: var(--t-surface);
+  --color-bg-sidebar: var(--t-sidebar);
+  --color-bg-card: var(--t-card-bg);
+  --color-bg-card-hover: var(--t-card-hover);
+  --color-bg-input: var(--t-input-bg);
+
+  --color-text-main: var(--t-text);
+  --color-text-muted: var(--t-text-muted);
+  --color-text-subtle: var(--t-text-subtle);
+
+  --color-border: var(--t-border);
+  --color-border-hover: var(--t-border-accent);
+  --color-border-active: var(--t-primary);
+
+  --color-primary: var(--t-primary);
+  --color-primary-hover: var(--t-primary-text);
+  --color-primary-subtle: var(--t-primary-soft);
+  --color-primary-gradient: var(--t-primary-grad);
+
+  --color-success: var(--t-ok-dot);
+  --color-warning: var(--t-warn-dot);
+  --color-error: var(--t-danger);
+
+  --shadow-sm: var(--t-shadow-card);
+  --shadow-md: var(--t-shadow-card);
+  --shadow-lg: var(--t-shadow-pop);
+  --shadow-glow: 0 0 20px var(--t-ring);
 }

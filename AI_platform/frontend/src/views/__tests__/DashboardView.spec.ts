@@ -236,4 +236,56 @@ describe('DashboardView.vue (D-013 / F-12)', () => {
     );
     expect(wrapper.find('.recent-errors-section').exists()).toBe(false);
   });
+
+  it('D-075：帶目前金鑰查詢、沒卡片的金鑰也能選、金鑰與模型分兩列、供應商不符時提醒', async () => {
+    window.localStorage.setItem('ai_platform_selected_key_id', '1');
+    const mismatchCard = {
+      ...mockCards[0],
+      model: 'claude-sonnet-5-5',
+      is_current_active: false,
+      is_recent_used: false,
+      model_provider_mismatch: true,
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        keys: [
+          { api_key_id: 1, alias: 'Gemini 官方免費金鑰', provider: 'gemini', is_deleted: false },
+          { api_key_id: 3, alias: 'LM Studio', provider: 'openai', is_deleted: false },
+        ],
+        cards: [mockCards[0], mismatchCard],
+        reference_meta: { stale: false },
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const wrapper = mount(DashboardView);
+    await flushPromises();
+
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain('active_key_id=1');
+    expect(url).toContain('active_model=gemini-2.5-flash');
+
+    // 沒有卡片的自架金鑰也在選單
+    const keyOptions = wrapper.findAll('#dashboard-key-select option').map(o => o.text());
+    expect(keyOptions.some(t => t.includes('LM Studio'))).toBe(true);
+
+    // 每張卡片都有「金鑰」「模型」兩列
+    const cards = wrapper.findAll('.limit-card');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].find('.key-row').text()).toContain('Gemini 官方免費金鑰');
+    expect(cards[0].find('.model-row').text()).toContain('gemini-2.5-flash');
+    expect(cards[0].find('.provider-mismatch').exists()).toBe(false);
+    expect(cards[1].find('.model-row').text()).toContain('claude-sonnet-5-5');
+    expect(cards[1].find('.provider-mismatch').text()).toContain('不是 gemini 的模型');
+
+    // 模型下拉選單篩選
+    await wrapper.find('#dashboard-model-select').setValue('claude-sonnet-5-5');
+    expect(wrapper.findAll('.limit-card')).toHaveLength(1);
+
+    // 切到沒有紀錄的金鑰：顯示提示而不是「尚未配置任何 API Key」
+    await wrapper.find('#dashboard-key-select').setValue('key:3');
+    expect(wrapper.findAll('.limit-card')).toHaveLength(0);
+    expect(wrapper.find('[data-testid="dashboard-no-cards"]').exists()).toBe(true);
+  });
 });

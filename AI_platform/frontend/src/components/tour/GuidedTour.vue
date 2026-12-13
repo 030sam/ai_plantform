@@ -387,14 +387,14 @@ defineExpose({ index, measure, confirmingSkip });
 }
 
 .tour-blocker.dim {
-  background: rgba(4, 7, 14, 0.66);
+  background: var(--t-tour-dim);
 }
 
 .tour-spot {
   position: fixed;
   border-radius: 12px;
-  box-shadow: 0 0 0 9999px rgba(4, 7, 14, 0.66);
-  outline: 2px solid #818cf8;
+  box-shadow: 0 0 0 9999px var(--t-tour-dim);
+  outline: 2px solid var(--t-tour-ring);
   outline-offset: 0;
   pointer-events: none;
   transition: top 0.25s cubic-bezier(0.16, 1, 0.3, 1), left 0.25s cubic-bezier(0.16, 1, 0.3, 1),
@@ -405,10 +405,10 @@ defineExpose({ index, measure, confirmingSkip });
 @keyframes tour-pulse {
   0%,
   100% {
-    outline-color: rgba(129, 140, 248, 1);
+    outline-color: var(--t-tour-ring);
   }
   50% {
-    outline-color: rgba(129, 140, 248, 0.35);
+    outline-color: var(--t-tour-ring-soft);
   }
 }
 
@@ -419,10 +419,10 @@ defineExpose({ index, measure, confirmingSkip });
   overflow-y: auto;
   padding: 16px 18px 14px;
   border-radius: 16px;
-  background: #111827;
-  color: #e5e7eb;
-  border: 1px solid rgba(129, 140, 248, 0.45);
-  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.6);
+  background: var(--t-pop-bg);
+  color: var(--t-text);
+  border: 1px solid var(--t-border-accent);
+  box-shadow: var(--t-shadow-pop);
   font-size: 0.86rem;
   line-height: 1.6;
   transition: top 0.25s cubic-bezier(0.16, 1, 0.3, 1), left 0.25s cubic-bezier(0.16, 1, 0.3, 1);
@@ -445,8 +445,8 @@ defineExpose({ index, measure, confirmingSkip });
   position: absolute;
   width: 12px;
   height: 12px;
-  background: #111827;
-  border: 1px solid rgba(129, 140, 248, 0.45);
+  background: var(--t-pop-bg);
+  border: 1px solid var(--t-border-accent);
   transform: rotate(45deg);
 }
 
@@ -491,15 +491,15 @@ defineExpose({ index, measure, confirmingSkip });
 .tour-count {
   font-family: var(--font-mono, monospace);
   font-size: 0.74rem;
-  color: #a5b4fc;
+  color: var(--t-primary-text);
   font-weight: 600;
 }
 
 .tour-skip {
   margin-left: auto;
   background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #9ca3af;
+  border: 1px solid var(--t-border-strong);
+  color: var(--t-text-muted);
   border-radius: 8px;
   padding: 3px 10px;
   font-family: inherit;
@@ -508,15 +508,15 @@ defineExpose({ index, measure, confirmingSkip });
 }
 
 .tour-skip:hover {
-  color: #f3f4f6;
-  border-color: rgba(255, 255, 255, 0.3);
+  color: var(--t-text);
+  border-color: var(--t-border-strong);
 }
 
 .tour-progress {
   margin: 10px 0 12px;
   height: 3px;
   border-radius: 3px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--t-hover-fill);
   overflow: hidden;
 }
 
@@ -531,23 +531,23 @@ defineExpose({ index, measure, confirmingSkip });
   margin: 0 0 6px;
   font-size: 1.02rem;
   font-weight: 700;
-  color: #f9fafb;
+  color: var(--t-text);
 }
 
 .tour-body {
   margin: 0;
-  color: #d1d5db;
+  color: var(--t-text-soft);
 }
 
 .tour-loading {
   margin: 0;
-  color: #9ca3af;
+  color: var(--t-text-muted);
 }
 
 .tour-points {
   margin: 8px 0 0;
   padding-left: 1.1em;
-  color: #cbd5e1;
+  color: var(--t-text-soft);
 }
 
 .tour-points li {
@@ -558,9 +558,9 @@ defineExpose({ index, measure, confirmingSkip });
   margin: 10px 0 0;
   padding: 8px 10px;
   border-radius: 10px;
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  color: #fcd34d;
+  background: var(--t-warn-bg);
+  border: 1px solid var(--t-warn-border);
+  color: var(--t-warn-fg);
   font-size: 0.8rem;
 }
 
@@ -568,13 +568,13 @@ defineExpose({ index, measure, confirmingSkip });
   margin-top: 14px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(99, 102, 241, 0.12);
-  border: 1px solid rgba(129, 140, 248, 0.35);
+  background: var(--t-primary-soft);
+  border: 1px solid var(--t-border-accent);
 }
 
 .tour-confirm p {
   margin: 0;
-  color: #e0e7ff;
+  color: var(--t-primary-text);
 }
 
 .tour-confirm .tour-foot {
@@ -600,8 +600,8 @@ defineExpose({ index, measure, confirmingSkip });
 
 .tour-btn.ghost {
   background: transparent;
-  border-color: rgba(255, 255, 255, 0.16);
-  color: #d1d5db;
+  border-color: var(--t-border-strong);
+  color: var(--t-text-soft);
 }
 
 .tour-btn.ghost:disabled {
@@ -610,9 +610,9 @@ defineExpose({ index, measure, confirmingSkip });
 }
 
 .tour-btn.primary {
-  background: linear-gradient(135deg, #6366f1 0%, #2563eb 100%);
-  color: #ffffff;
-  box-shadow: 0 6px 14px -4px rgba(79, 70, 229, 0.5);
+  background: var(--t-primary-grad);
+  color: var(--t-on-primary);
+  box-shadow: 0 6px 14px -4px var(--t-primary-shadow);
 }
 
 .tour-btn.primary:hover {

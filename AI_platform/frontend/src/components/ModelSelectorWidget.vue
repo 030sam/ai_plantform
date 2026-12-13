@@ -1332,9 +1332,9 @@ function toggleWidget() {
 }
 
 .thinking-chip.yes {
-  background: rgba(139, 92, 246, 0.12);
-  color: #7c3aed;
-  border-color: rgba(139, 92, 246, 0.35);
+  background: var(--t-hue-violet-bg);
+  color: var(--t-hue-violet-fg);
+  border-color: var(--t-border-accent);
   font-weight: 600;
 }
 

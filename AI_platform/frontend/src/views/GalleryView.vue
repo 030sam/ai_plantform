@@ -189,7 +189,7 @@ onMounted(() => {
 .page-header h2 {
   font-size: 1.5rem;
   font-weight: 700;
-  color: #f8fafc;
+  color: var(--t-text);
 }
 
 .subtitle {
@@ -252,8 +252,8 @@ onMounted(() => {
   margin-bottom: 16px;
   padding: 10px 14px;
   border-radius: var(--radius-md);
-  background: rgba(239, 68, 68, 0.12);
-  color: #fca5a5;
+  background: var(--t-err-bg);
+  color: var(--t-err-fg);
   font-size: 0.85rem;
 }
 

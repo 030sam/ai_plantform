@@ -362,7 +362,7 @@ defineExpose({ fetchUsage });
 }
 .ua-btn:disabled { opacity: 0.6; cursor: default; }
 .ua-export { background: transparent; color: var(--t-primary-text, #60a5fa); border: 1px solid var(--t-border-accent, rgba(59, 130, 246, 0.45)); }
-.ua-error { background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.4); color: #f87171; padding: 10px 14px; border-radius: 10px; font-size: 0.85rem; }
+.ua-error { background: var(--t-err-bg); border: 1px solid var(--t-err-border); color: var(--t-err-fg); padding: 10px 14px; border-radius: 10px; font-size: 0.85rem; }
 .ua-note { font-size: 0.78rem; color: var(--t-text-subtle, #64748b); }
 .ua-empty { padding: 32px; text-align: center; color: var(--t-text-muted, #94a3b8); }
 .ua-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
@@ -384,7 +384,7 @@ defineExpose({ fetchUsage });
 .ua-table th { color: var(--t-text-muted, #94a3b8); font-weight: 600; font-size: 0.76rem; }
 .ua-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .ua-last4 { margin-left: 6px; font-family: var(--font-mono, monospace); font-size: 0.75rem; color: var(--t-text-subtle, #64748b); }
-.ua-deleted { margin-left: 6px; font-size: 0.7rem; padding: 1px 6px; border-radius: 9999px; background: rgba(239, 68, 68, 0.15); color: #f87171; }
+.ua-deleted { margin-left: 6px; font-size: 0.7rem; padding: 1px 6px; border-radius: 9999px; background: var(--t-err-bg); color: var(--t-err-fg); }
 .ua-est { color: var(--t-text-subtle, #64748b); font-size: 0.76rem; }
-.ua-warn { color: #f59e0b; font-size: 0.76rem; }
+.ua-warn { color: var(--t-warn-fg); font-size: 0.76rem; }
 </style>

@@ -44,6 +44,8 @@ interface DashboardCard {
   is_deleted: boolean;
   is_current_active?: boolean;
   is_recent_used?: boolean;
+  // D-075：模型不屬於這把金鑰的供應商（舊紀錄用錯金鑰送出）
+  model_provider_mismatch?: boolean;
   doc_url?: string | null;
   view_limits_url?: string | null;
   windows: {
@@ -89,7 +91,16 @@ function getInitialActiveKeyId(): number | null {
   return null;
 }
 
+interface DashboardKey {
+  api_key_id: number;
+  alias: string;
+  provider: string;
+  is_deleted: boolean;
+}
+
 const cards = ref<DashboardCard[]>([]);
+// D-075：後端另外回傳的金鑰清單（沒有卡片的金鑰也能選）
+const apiKeys = ref<DashboardKey[] | null>(null);
 const referenceMeta = ref<ReferenceMeta | null>(null);
 const loading = ref(true);
 const activeModel = ref(getInitialActiveModel());
@@ -104,9 +115,14 @@ const activeTab = ref<'limits' | 'usage'>('limits');
 async function fetchDashboard() {
   try {
     activeKeyId.value = getInitialActiveKeyId();
+    activeModel.value = getInitialActiveModel();
     const query = new URLSearchParams({
       active_model: activeModel.value,
     });
+    // D-075：告訴後端目前選的是哪把金鑰，「目前對話模型」只標在那把金鑰的卡片上
+    if (activeKeyId.value !== null) {
+      query.set('active_key_id', String(activeKeyId.value));
+    }
     if (includeDeletedKeys.value) {
       query.set('include_deleted', 'true');
     }
@@ -114,6 +130,7 @@ async function fetchDashboard() {
     if (res.ok) {
       const data = await res.json();
       cards.value = data.cards || [];
+      apiKeys.value = Array.isArray(data.keys) ? data.keys : null;
       referenceMeta.value = data.reference_meta || null;
     }
   } catch (err) {
@@ -125,7 +142,10 @@ async function fetchDashboard() {
 
 // 供畫面切換檢視的 API Key 清單
 const availableKeys = computed(() => {
-  const map = new Map<number, { api_key_id: number; alias: string; provider: string; is_deleted: boolean }>();
+  const map = new Map<number, DashboardKey>();
+  for (const k of apiKeys.value ?? []) {
+    map.set(k.api_key_id, { ...k });
+  }
   for (const c of cards.value) {
     if (!map.has(c.api_key_id)) {
       map.set(c.api_key_id, {
@@ -182,7 +202,8 @@ const availableModels = computed(() => {
 
 // 根據模型過濾器篩選展示卡片
 const filteredCards = computed(() => {
-  if (selectedFilterModel.value === 'all') {
+  // 輪詢後選的模型已不在清單（例如換了金鑰）就回到全部
+  if (selectedFilterModel.value === 'all' || !availableModels.value.includes(selectedFilterModel.value)) {
     return keyFilteredCards.value;
   }
   return keyFilteredCards.value.filter(c => c.model === selectedFilterModel.value);
@@ -292,78 +313,75 @@ function getSourceLabel(w: LimitWindow): string {
     </div>
 
     <header class="dash-header">
-      <div>
-        <div class="title-row">
-          <h2>限流與用量監控儀表板</h2>
-          <span class="estimate-pill">📌 本機估算 · 5秒輪詢</span>
-        </div>
-        <p class="subtitle">
-          追蹤 RPM、TPM、RPD 額度狀態與付費使用量。數字優先依序取自使用者設定與官方已查證參考檔。
-        </p>
+      <div class="title-row">
+        <h2>限流與用量監控儀表板</h2>
+        <span class="estimate-pill">📌 本機估算 · 5秒輪詢</span>
       </div>
-
-      <!-- 右側畫面選項：API Key 與模型篩選 -->
-      <div class="dash-controls">
-        <div v-if="availableKeys.length > 0" class="key-filter-box">
-          <label for="dashboard-key-select" class="key-filter-label">顯示 API Key：</label>
-          <select
-            id="dashboard-key-select"
-            v-model="selectedKeyFilter"
-            class="key-filter-select"
-            aria-label="選擇顯示的 API Key"
-          >
-            <option value="current">
-              ⭐ 目前 API Key{{ currentActiveKeyAlias ? ` (${currentActiveKeyAlias})` : '' }}
-            </option>
-            <option
-              v-for="k in availableKeys"
-              :key="k.api_key_id"
-              :value="`key:${k.api_key_id}`"
-            >
-              🔑 {{ k.alias }} ({{ k.provider }}){{ k.is_deleted ? ' [已刪除]' : '' }}
-            </option>
-            <option value="all">
-              📋 顯示全部可用金鑰 ({{ availableKeys.length }})
-            </option>
-          </select>
-
-          <label class="deleted-toggle-label" title="是否於選項中載入已刪除的歷史金鑰">
-            <input
-              v-model="includeDeletedKeys"
-              type="checkbox"
-              @change="fetchDashboard"
-            />
-            <span>顯示已刪除</span>
-          </label>
-        </div>
-
-        <!-- 模型快速篩選切換標籤 -->
-        <div v-if="availableModels.length > 1" class="model-filter-tabs">
-          <button
-            :class="['filter-btn', { active: selectedFilterModel === 'all' }]"
-            @click="selectedFilterModel = 'all'"
-          >
-            全部模型 ({{ keyFilteredCards.length }})
-          </button>
-          <button
-            v-for="m in availableModels"
-            :key="m"
-            :class="['filter-btn', { active: selectedFilterModel === m }]"
-            @click="selectedFilterModel = m"
-          >
-            <span v-if="m === activeModel" class="filter-star">⭐</span>
-            {{ m }}
-          </button>
-        </div>
-      </div>
+      <p class="subtitle">
+        追蹤 RPM、TPM、RPD 額度狀態與付費使用量。數字優先依序取自使用者設定與官方已查證參考檔。
+      </p>
     </header>
+
+    <!-- D-075：篩選列獨立一列，「API Key」「模型」各有標籤、左右並排（原本擠在標題右側，換行後兩者錯開） -->
+    <div v-if="availableKeys.length > 0" class="dash-toolbar">
+      <div class="toolbar-field">
+        <label for="dashboard-key-select" class="toolbar-label">API Key</label>
+        <select
+          id="dashboard-key-select"
+          v-model="selectedKeyFilter"
+          class="toolbar-select"
+          aria-label="選擇顯示的 API Key"
+        >
+          <option value="current">
+            ⭐ 目前 API Key{{ currentActiveKeyAlias ? ` (${currentActiveKeyAlias})` : '' }}
+          </option>
+          <option
+            v-for="k in availableKeys"
+            :key="k.api_key_id"
+            :value="`key:${k.api_key_id}`"
+          >
+            🔑 {{ k.alias }} ({{ k.provider }}){{ k.is_deleted ? ' [已刪除]' : '' }}
+          </option>
+          <option value="all">
+            📋 顯示全部可用金鑰 ({{ availableKeys.length }})
+          </option>
+        </select>
+        <label class="deleted-toggle-label" title="是否於選項中載入已刪除的歷史金鑰">
+          <input
+            v-model="includeDeletedKeys"
+            type="checkbox"
+            @change="fetchDashboard"
+          />
+          <span>顯示已刪除</span>
+        </label>
+      </div>
+
+      <div v-if="availableModels.length > 0" class="toolbar-field">
+        <label for="dashboard-model-select" class="toolbar-label">模型</label>
+        <select
+          id="dashboard-model-select"
+          v-model="selectedFilterModel"
+          class="toolbar-select"
+          aria-label="選擇顯示的模型"
+        >
+          <option value="all">全部模型 ({{ keyFilteredCards.length }})</option>
+          <option v-for="m in availableModels" :key="m" :value="m">
+            {{ m === activeModel ? '⭐ ' : '' }}{{ m }}
+          </option>
+        </select>
+      </div>
+    </div>
 
     <div v-if="loading && cards.length === 0" class="loading-state">
       正在載入額度監控數據...
     </div>
 
-    <div v-else-if="cards.length === 0" class="empty-state">
+    <div v-else-if="cards.length === 0 && availableKeys.length === 0" class="empty-state">
       尚未配置任何可用 API Key，請先至金鑰管理頁新增。
+    </div>
+
+    <div v-else-if="filteredCards.length === 0" class="empty-state" data-testid="dashboard-no-cards">
+      這把金鑰還沒有任何用量紀錄。
     </div>
 
     <div v-else class="cards-grid">
@@ -372,14 +390,20 @@ function getSourceLabel(w: LimitWindow): string {
         :key="`${card.api_key_id}-${card.model}`"
         :class="['limit-card', { 'active-model-card': card.is_current_active }]"
       >
-        <!-- 卡片頂部資訊 -->
+        <!-- 卡片頂部資訊（D-075：金鑰一列、模型一列，各有標籤，不再左右擠在一起換行錯位） -->
         <div class="card-top">
-          <div class="key-info">
+          <div class="card-row key-row">
+            <span class="row-label">金鑰</span>
             <span class="key-alias">{{ card.alias }}</span>
             <span class="provider-tag">{{ card.provider }}</span>
             <span v-if="card.mode === 'free'" class="tier-tag free">免費模式 (Free Tier)</span>
             <span v-else class="tier-tag paid">付費模式 ({{ card.tier.toUpperCase() }})</span>
+            <span v-if="card.is_deleted" class="deleted-tag">已刪除</span>
+          </div>
 
+          <div class="card-row model-row">
+            <span class="row-label">模型</span>
+            <span class="model-badge">{{ card.model }}</span>
             <!-- 當前選擇 / 最近使用模型標記 -->
             <span v-if="card.is_current_active" class="active-badge" title="此為您目前在對話室選擇的模型">
               ⭐ 目前對話模型
@@ -388,10 +412,11 @@ function getSourceLabel(w: LimitWindow): string {
               🕒 最近使用模型
             </span>
           </div>
+        </div>
 
-          <div class="model-badge">
-            {{ card.model }}
-          </div>
+        <!-- D-075：模型與金鑰供應商不符（舊版用錯金鑰送出的紀錄） -->
+        <div v-if="card.model_provider_mismatch" class="alert-box mismatch provider-mismatch">
+          ⚠️ 「{{ card.model }}」不是 {{ card.provider }} 的模型：這些是之前用錯金鑰送出的紀錄。現在送出時會自動改用同供應商的金鑰，沒有就會擋下並提示。
         </div>
 
         <!-- 模式不一致警告 (D-013, T-20) -->
@@ -478,7 +503,7 @@ function getSourceLabel(w: LimitWindow): string {
 
           <!-- 底部資訊與官方查證連結 -->
           <div class="card-footer-info">
-            <div class="google-free-disclaimer">
+            <div v-if="(card.provider || '').toLowerCase() === 'gemini'" class="google-free-disclaimer">
               💡 免費層提示：內容依 Google 條款可能被用於改進服務。
             </div>
             <div class="official-links">
@@ -656,9 +681,9 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .stale-banner {
-  background: rgba(245, 158, 11, 0.15);
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  color: #fbbf24;
+  background: var(--t-warn-bg);
+  border: 1px solid var(--t-warn-border);
+  color: var(--t-warn-fg);
   padding: 12px 20px;
   border-radius: 12px;
   margin-bottom: 24px;
@@ -678,19 +703,14 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .stale-link {
-  color: #f59e0b;
+  color: var(--t-warn-fg);
   text-decoration: underline;
   font-weight: 600;
   font-size: 0.82rem;
 }
 
 .dash-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 28px;
-  flex-wrap: wrap;
-  gap: 16px;
+  margin-bottom: 18px;
 }
 
 .title-row {
@@ -703,64 +723,24 @@ function getSourceLabel(w: LimitWindow): string {
   font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: -0.01em;
-  color: var(--color-text-main, #f8fafc);
+  color: var(--t-text);
   margin: 0;
 }
 
 .subtitle {
-  color: var(--color-text-muted, #94a3b8);
+  color: var(--t-text-muted);
   font-size: 0.88rem;
   margin-top: 6px;
 }
 
 .estimate-pill {
-  background: rgba(59, 130, 246, 0.12);
-  color: #60a5fa;
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: var(--t-primary-soft);
+  color: var(--t-primary-text);
+  border: 1px solid var(--t-border-accent);
   font-size: 0.78rem;
   padding: 3px 10px;
   border-radius: 9999px;
   font-weight: 600;
-}
-
-.dash-controls {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
-}
-
-.key-filter-box {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  background: rgba(15, 23, 42, 0.72);
-  padding: 6px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.key-filter-label {
-  font-size: 0.78rem;
-  color: #94a3b8;
-  font-weight: 600;
-}
-
-.key-filter-select {
-  background: rgba(30, 41, 59, 0.9);
-  border: 1px solid rgba(59, 130, 246, 0.35);
-  border-radius: 7px;
-  color: #f8fafc;
-  padding: 4px 10px;
-  font-size: 0.8rem;
-  font-family: inherit;
-  cursor: pointer;
-  outline: none;
-}
-
-.key-filter-select:focus {
-  border-color: #60a5fa;
 }
 
 .deleted-toggle-label {
@@ -768,50 +748,53 @@ function getSourceLabel(w: LimitWindow): string {
   align-items: center;
   gap: 5px;
   font-size: 0.76rem;
-  color: #94a3b8;
+  color: var(--t-text-muted);
   cursor: pointer;
   user-select: none;
 }
 
-.model-filter-tabs {
+/* D-075：篩選列（API Key／模型並排，各有標籤） */
+.dash-toolbar {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  background: rgba(15, 23, 42, 0.7);
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  align-items: center;
+  gap: 12px 24px;
+  margin-bottom: 24px;
+  background: var(--t-input-bg);
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--t-border);
 }
 
-.filter-btn {
-  background: transparent;
-  border: none;
-  color: #94a3b8;
-  padding: 5px 12px;
-  border-radius: 6px;
-  font-size: 0.8rem;
-  cursor: pointer;
-  transition: all 0.2s;
+.toolbar-field {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 10px;
+  min-width: 0;
 }
 
-.filter-btn:hover {
-  color: #f8fafc;
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.filter-btn.active {
-  background: #2563eb;
-  color: #ffffff;
+.toolbar-label {
+  font-size: 0.8rem;
+  color: var(--t-text-muted);
   font-weight: 600;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
+  white-space: nowrap;
 }
 
-.filter-star {
-  font-size: 0.75rem;
+.toolbar-select {
+  background: var(--t-input-bg);
+  border: 1px solid var(--t-border-accent);
+  border-radius: 7px;
+  color: var(--t-text);
+  padding: 5px 10px;
+  font-size: 0.82rem;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+  max-width: 340px;
+}
+
+.toolbar-select:focus {
+  border-color: var(--t-primary);
 }
 
 .cards-grid {
@@ -821,19 +804,19 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .limit-card {
-  background: linear-gradient(145deg, rgba(30, 41, 59, 0.8), rgba(15, 23, 42, 0.9));
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: var(--t-panel);
+  border: 1px solid var(--t-border);
   border-radius: 18px;
   padding: 24px;
   min-width: 0;
   overflow: hidden;
-  box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--t-shadow-card);
   transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .limit-card.active-model-card {
-  border-color: rgba(56, 189, 248, 0.5);
-  box-shadow: 0 0 25px rgba(56, 189, 248, 0.15), 0 10px 30px rgba(0, 0, 0, 0.4);
+  border-color: var(--t-stream);
+  box-shadow: 0 0 0 1px var(--t-stream-bg), var(--t-shadow-card-hover);
 }
 
 .limit-card:hover {
@@ -842,41 +825,60 @@ function getSourceLabel(w: LimitWindow): string {
 
 .card-top {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 10px;
+  margin-bottom: 20px;
 }
 
-.key-info {
+/* D-075：金鑰列與模型列，左側固定寬度標籤讓兩列對齊 */
+.card-row {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.row-label {
+  flex: 0 0 auto;
+  min-width: 2.6em;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--t-text-muted);
+}
+
+.deleted-tag {
+  background: var(--t-err-bg);
+  color: var(--t-err-fg);
+  border: 1px solid var(--t-err-border);
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-weight: 600;
 }
 
 .key-alias {
   font-weight: 700;
   font-size: 1.1rem;
-  color: #f8fafc;
+  color: var(--t-text);
 }
 
 .provider-tag {
-  background: rgba(15, 23, 42, 0.7);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--t-input-bg);
+  border: 1px solid var(--t-border);
   padding: 2px 8px;
   border-radius: 6px;
   font-size: 0.72rem;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: var(--t-text-muted);
   font-weight: 600;
 }
 
 .tier-tag.free {
-  background: rgba(16, 185, 129, 0.15);
-  color: #34d399;
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: var(--t-ok-bg);
+  color: var(--t-ok-fg);
+  border: 1px solid var(--t-ok-border);
   font-size: 0.72rem;
   padding: 2px 8px;
   border-radius: 6px;
@@ -884,9 +886,9 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .tier-tag.paid {
-  background: rgba(59, 130, 246, 0.15);
-  color: #60a5fa;
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: var(--t-primary-soft);
+  color: var(--t-primary-text);
+  border: 1px solid var(--t-border-accent);
   font-size: 0.72rem;
   padding: 2px 8px;
   border-radius: 6px;
@@ -894,21 +896,21 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .active-badge {
-  background: rgba(56, 189, 248, 0.18);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: var(--t-stream-bg);
+  color: var(--t-code-accent);
+  border: 1px solid var(--t-stream);
   font-size: 0.74rem;
   padding: 2px 10px;
   border-radius: 9999px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
+  box-shadow: 0 0 10px var(--t-stream-bg);
 }
 
 .recent-badge {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: var(--t-warn-bg);
+  color: var(--t-warn-fg);
+  border: 1px solid var(--t-warn-border);
   font-size: 0.72rem;
   padding: 2px 8px;
   border-radius: 9999px;
@@ -916,14 +918,16 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .model-badge {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-size: 0.85rem;
   font-weight: 600;
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.12);
+  color: var(--t-code-accent);
+  background: var(--t-stream-bg);
   padding: 4px 12px;
   border-radius: 8px;
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  border: 1px solid var(--t-border-accent);
 }
 
 .alert-box {
@@ -934,15 +938,15 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .alert-box.exhausted {
-  background: rgba(239, 68, 68, 0.15);
-  color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: var(--t-err-bg);
+  color: var(--t-err-fg);
+  border: 1px solid var(--t-err-border);
 }
 
 .alert-box.mismatch {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: var(--t-warn-bg);
+  color: var(--t-warn-fg);
+  border: 1px solid var(--t-warn-border);
 }
 
 /* 來源標籤樣式 (D-013, F-12) */
@@ -955,27 +959,27 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .source-tag.user {
-  background: rgba(59, 130, 246, 0.18);
-  color: #60a5fa;
-  border: 1px solid rgba(59, 130, 246, 0.35);
+  background: var(--t-primary-soft);
+  color: var(--t-primary-text);
+  border: 1px solid var(--t-border-accent);
 }
 
 .source-tag.reference_verified {
-  background: rgba(16, 185, 129, 0.15);
-  color: #34d399;
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: var(--t-ok-bg);
+  color: var(--t-ok-fg);
+  border: 1px solid var(--t-ok-border);
 }
 
 .source-tag.reference_unverified {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: var(--t-warn-bg);
+  color: var(--t-warn-fg);
+  border: 1px solid var(--t-warn-border);
 }
 
 .source-tag.none {
-  background: rgba(100, 116, 139, 0.15);
-  color: #94a3b8;
-  border: 1px solid rgba(100, 116, 139, 0.25);
+  background: var(--t-surface-2);
+  color: var(--t-text-muted);
+  border: 1px solid var(--t-border-strong);
 }
 
 /* 指標與進度條 */
@@ -988,7 +992,7 @@ function getSourceLabel(w: LimitWindow): string {
   justify-content: space-between;
   align-items: center;
   font-size: 0.84rem;
-  color: #94a3b8;
+  color: var(--t-text-muted);
   margin-bottom: 6px;
 }
 
@@ -1000,16 +1004,16 @@ function getSourceLabel(w: LimitWindow): string {
 .metric-val {
   font-family: var(--font-mono);
   font-size: 0.84rem;
-  color: #f1f5f9;
+  color: var(--t-text);
   font-weight: 500;
 }
 
 .progress-bar {
   height: 8px;
-  background: #0f172a;
+  background: var(--t-seg-bg);
   border-radius: 9999px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--t-border);
 }
 
 .bar-fill {
@@ -1039,12 +1043,12 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .bar-fill.unconfigured {
-  background: #334155;
+  background: var(--t-border-strong);
 }
 
 .reset-time {
   font-size: 0.72rem;
-  color: #64748b;
+  color: var(--t-text-subtle);
   margin-top: 5px;
 }
 
@@ -1054,16 +1058,16 @@ function getSourceLabel(w: LimitWindow): string {
   align-items: center;
   margin-top: 18px;
   padding-top: 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--t-border);
   flex-wrap: wrap;
   gap: 12px;
 }
 
 .google-free-disclaimer {
   font-size: 0.75rem;
-  color: #fbbf24;
-  background: rgba(245, 158, 11, 0.08);
-  border: 1px solid rgba(245, 158, 11, 0.2);
+  color: var(--t-warn-fg);
+  background: var(--t-warn-bg);
+  border: 1px solid var(--t-warn-border);
   padding: 5px 10px;
   border-radius: 6px;
 }
@@ -1074,9 +1078,9 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .official-btn {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #94a3b8;
+  background: var(--t-surface-2);
+  border: 1px solid var(--t-border-strong);
+  color: var(--t-text-muted);
   font-size: 0.74rem;
   padding: 4px 10px;
   border-radius: 6px;
@@ -1085,8 +1089,8 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .official-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #f8fafc;
+  background: var(--t-hover-fill);
+  color: var(--t-text);
 }
 
 /* 付費模式網格視圖 */
@@ -1098,8 +1102,8 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .usage-metric-card {
-  background: rgba(15, 23, 42, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--t-input-bg);
+  border: 1px solid var(--t-border);
   border-radius: 12px;
   padding: 14px 16px;
   display: flex;
@@ -1108,39 +1112,39 @@ function getSourceLabel(w: LimitWindow): string {
 
 .um-label {
   font-size: 0.78rem;
-  color: #94a3b8;
+  color: var(--t-text-muted);
   margin-bottom: 4px;
 }
 
 .um-value {
   font-size: 1.3rem;
   font-weight: 700;
-  color: #f8fafc;
+  color: var(--t-text);
   font-family: var(--font-mono);
 }
 
 .um-value.cost {
-  color: #34d399;
+  color: var(--t-ok-fg);
 }
 
 .um-sub {
   font-size: 0.7rem;
-  color: #64748b;
+  color: var(--t-text-subtle);
   margin-top: 4px;
 }
 
 .limits-progress-box {
-  background: rgba(15, 23, 42, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--t-surface-2);
+  border: 1px solid var(--t-border);
   border-radius: 12px;
   padding: 14px 16px;
   margin-bottom: 16px;
 }
 
 .paid-privacy-banner {
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px solid rgba(59, 130, 246, 0.25);
-  color: #93c5fd;
+  background: var(--t-primary-soft);
+  border: 1px solid var(--t-border-accent);
+  color: var(--t-primary-text);
   padding: 10px 14px;
   border-radius: 8px;
   font-size: 0.8rem;
@@ -1150,7 +1154,7 @@ function getSourceLabel(w: LimitWindow): string {
 .recent-errors-section {
   margin-top: 18px;
   padding-top: 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--t-border);
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -1167,7 +1171,7 @@ function getSourceLabel(w: LimitWindow): string {
 .recent-errors-section h4 {
   font-size: 0.8rem;
   margin: 0;
-  color: #94a3b8;
+  color: var(--t-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
@@ -1175,9 +1179,9 @@ function getSourceLabel(w: LimitWindow): string {
 .clear-errors-btn {
   padding: 3px 9px;
   border-radius: 6px;
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  background: rgba(239, 68, 68, 0.12);
-  color: #fca5a5;
+  border: 1px solid var(--t-err-border);
+  background: var(--t-err-bg);
+  color: var(--t-err-fg);
   font-size: 0.72rem;
   font-weight: 600;
   font-family: inherit;
@@ -1186,8 +1190,8 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .clear-errors-btn:hover {
-  background: rgba(239, 68, 68, 0.25);
-  color: #ffffff;
+  background: var(--t-err-bg);
+  color: var(--t-err-fg);
 }
 
 .errors-scroll-box {
@@ -1201,8 +1205,8 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .error-item {
-  background: rgba(15, 23, 42, 0.55);
-  border: 1px solid rgba(239, 68, 68, 0.2);
+  background: var(--t-input-bg);
+  border: 1px solid var(--t-err-border);
   border-radius: 8px;
   padding: 7px 10px;
   margin-bottom: 6px;
@@ -1230,7 +1234,7 @@ function getSourceLabel(w: LimitWindow): string {
 
 .error-time {
   font-size: 0.7rem;
-  color: #64748b;
+  color: var(--t-text-subtle);
   font-family: var(--font-mono);
 }
 
@@ -1238,9 +1242,9 @@ function getSourceLabel(w: LimitWindow): string {
   width: 20px;
   height: 20px;
   border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.04);
-  color: #94a3b8;
+  border: 1px solid var(--t-border);
+  background: var(--t-surface-2);
+  color: var(--t-text-muted);
   font-size: 0.72rem;
   line-height: 1;
   display: flex;
@@ -1250,14 +1254,14 @@ function getSourceLabel(w: LimitWindow): string {
 }
 
 .delete-error-btn:hover {
-  background: rgba(239, 68, 68, 0.22);
-  border-color: rgba(239, 68, 68, 0.4);
-  color: #fca5a5;
+  background: var(--t-err-bg);
+  border-color: var(--t-err-border);
+  color: var(--t-err-fg);
 }
 
 .error-badge {
-  background: rgba(239, 68, 68, 0.2);
-  color: #f87171;
+  background: var(--t-err-bg);
+  color: var(--t-err-fg);
   padding: 2px 7px;
   border-radius: 4px;
   font-family: var(--font-mono);
@@ -1269,7 +1273,7 @@ function getSourceLabel(w: LimitWindow): string {
   margin-top: 5px;
   font-size: 0.76rem;
   line-height: 1.45;
-  color: #cbd5e1;
+  color: var(--t-text-soft);
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
@@ -1281,7 +1285,7 @@ function getSourceLabel(w: LimitWindow): string {
 .loading-state, .empty-state {
   text-align: center;
   padding: 60px 20px;
-  color: #64748b;
+  color: var(--t-text-subtle);
   font-size: 0.95rem;
 }
 </style>

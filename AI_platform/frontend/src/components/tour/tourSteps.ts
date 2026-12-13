@@ -95,8 +95,8 @@ export const TOUR_STEPS: TourStep[] = [
     tab: 'chat',
     targets: ['.chat-header .controls'],
     icon: '🎛️',
-    title: '模式、金鑰與主題',
-    body: '對話上方可以選這次要用的「模式」（帶入預先寫好的 System Prompt）和「金鑰」，右邊切換淺色／深色主題。',
+    title: '模式與金鑰',
+    body: '對話上方可以選這次要用的「模式」（帶入預先寫好的 System Prompt）和「金鑰」。淺色／深色主題在最上方導覽列右側（新手指引旁）切換，所有分頁一起變。',
     points: [
       '模式要先在「模式設定」分頁建立才會出現',
       '生成中不能切換金鑰與模式',
