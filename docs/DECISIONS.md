@@ -163,7 +163,7 @@
 - 測試：後端新增 `tests/test_api_security_d068.py`（T-68-01 ~ T-68-04）。
 - 風險：用其他網址開前端（不是 127.0.0.1／localhost）時，讀取也會被擋，需把該來源加進 `.env` 的 `CORS_ORIGINS`（與 D-067 相同）。很舊、不送 `Sec-Fetch-Site` 也不送 `Origin` 的瀏覽器擋不到 `<img>` 這類觸發。
 - 替代方案：只在 `/api/thinking-models/check` 拒絕請求帶的網址（其他 GET 仍可被觸發讀取，不採用）；改成 POST（前端與測試要一起改，效果相同，不採用）。
-- PO 狀態：PO 提出；2026-12-12 PO 測試通過（`test_api_security_d068.py`、`test_api_security_d067.py`、`test_thinking_support.py` 共 35 passed）；已提交 `5f79142` 並推送（2026-12-12）；D-068 之後的後端全量測試尚未重跑
+- PO 狀態：PO 提出；2026-12-12 PO 測試通過（`test_api_security_d068.py`、`test_api_security_d067.py`、`test_thinking_support.py` 共 35 passed）；已提交 `5f79142` 並推送（2026-12-12）；2026-12-13 D-065 ~ D-074 完成後 PO 執行全量：後端 414 passed、前端 38 files / 211 tests passed
 
 ### D-067　API 回應安全檢查：擋跨站請求、422 不回傳金鑰、安全標頭、CSV 與欄位長度
 - 日期：2026-12-12
