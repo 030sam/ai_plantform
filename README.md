@@ -33,15 +33,15 @@
 </table>
 
 > [!NOTE]
-> 除了「[實機畫面](#實機畫面真實模式)」一節，本頁截圖都是用模擬模式（`start.bat`，不會真的呼叫模型）加上示範資料拍的。畫面上的金鑰、對話與用量數字都是假的。
+> 除了「[實機畫面](#實機畫面真實模式)」一節，本頁截圖都是用模擬模式（`start.bat`，不會真的呼叫模型）加上示範資料拍的。模擬模式使用獨立的示範資料庫，畫面上的金鑰、對話與用量數字都是假的。
 
 ## ✨ 亮點
 
 - **一個介面用所有模型**：雲端 Gemini、Claude 和本機模型隨時切換，同一個問題還能換模型重跑、並排比較。
 - **資料留在自己電腦**：服務只綁 `127.0.0.1`，對話與檔案存在本機 MySQL 與 `storage/`，金鑰加密保存。
-- **先預估、再花錢**：長 PDF 送出前先顯示呼叫次數、Token 與費用；付費金鑰可設月上限，查不到單價的模型預設擋下。
-- **錯誤看得懂**：429 等錯誤會完整顯示狀態碼、供應商、分類與建議等待時間，不偷偷自動重試。
-- **Windows 一鍵安裝**：`setup.bat` 從零裝好 Python、Node.js、MySQL 與所有套件，`start.bat` 一個視窗啟動。
+- **先預估、再花錢**：長 PDF 送出前先顯示呼叫次數、Token 與費用；付費金鑰可設月上限，查不到單價的模型預設擋下；金鑰和模型供應商對不上時不會送出。
+- **錯誤看得懂**：429 等錯誤會完整顯示狀態碼、供應商、分類與建議等待時間，不偷偷自動重試；MySQL 沒開、Embedding 模型沒下載、LM Studio 沒啟動時，畫面會直接說要怎麼修。
+- **Windows 一鍵安裝**：`setup.bat` 從零裝好 Python、Node.js、MySQL 與所有套件（Python 套件鎖定版本，新電腦裝到的和開發電腦相同），`start.bat` 一個視窗啟動。
 
 ## 🚀 快速開始
 
@@ -49,7 +49,8 @@
 # 1. 全新電腦：雙擊 setup.bat，選 1（必要項目全部安裝）
 setup.bat
 
-# 2. 先用模擬模式看看介面（不會呼叫模型、不花額度）
+# 2. 先用模擬模式看看介面（不會呼叫模型、不花額度，資料存在獨立的示範資料庫）
+#    示範資料庫一開始是空的：先到「金鑰管理」新增一把假金鑰再聊天
 start.bat
 
 # 3. 正式使用：到「金鑰管理」新增金鑰後，改用真實模式啟動
@@ -57,6 +58,9 @@ start-live.bat
 ```
 
 啟動器會等服務就緒才打開瀏覽器：前端 <http://127.0.0.1:5173>，後端 API <http://127.0.0.1:8000>（健康檢查 `/api/health`）。第一次開啟會跳出新手導覽。
+
+> [!TIP]
+> 舊電腦更新到新版後，若 `start.bat` 停在資料庫遷移並提示示範資料庫，執行一次 `setup.bat` 選 `5`（需要 MySQL root 密碼一次）建立示範資料庫 `ai_platform_demo` 即可。也可以從 GitHub Releases 下載打包好的 zip（只含程式碼，不含 `.git` 歷史與任何資料）。
 
 ## 🧩 功能
 
@@ -66,13 +70,18 @@ start-live.bat
 - **換模型重跑**：同一個問題用不同模型重跑，結果並排顯示，可選「後續用這份」
 - 重新生成、編輯已送出的訊息（舊版本隱藏保留，不刪除）
 - **顯示思考過程**：能思考的模型可開「思考」，串流顯示，開始回答後自動收起
-- 對話模式（System Prompt）、回答下方的情境式快捷按鈕、Markdown 與程式碼高亮、淺色／深色主題
+  - 選模型時清單直接標示「可思考／固定思考／強制思考／不可思考」
+  - 「關」會真的關閉思考，或降到該模型允許的最低思考量（例如 Gemini、Claude Sonnet 5.5）；完全不能關的模型顯示「固定開」
+  - 「模式設定 → 思考模式設定」可強制特定模型使用思考；自架模型查不到思考能力時會提示一次
+- 送出前檢查金鑰與模型是否同一家供應商：有同家金鑰就自動換，沒有就擋下並提示
+- 對話模式（System Prompt）、回答下方的情境式快捷按鈕、Markdown 與程式碼高亮
+- **淺色／深色主題套用到所有分頁**，切換鈕在最上方導覽列
 
 ### 📄 PDF 與長文件
 
 - 快速功能：摘要、重點條列、待辦事項、翻譯、分類、問答、自訂指令
 - 長文件自動切塊（Map-Reduce），送出前先預估呼叫次數、Token 與費用，確認後才執行
-- **長文件問答**：本機 Embedding（multilingual-e5-small）檢索相關段落，回答下方列出**引用頁碼**
+- **長文件問答**：本機 Embedding（multilingual-e5-small）檢索相關段落，回答下方列出**引用頁碼**；模型沒下載或 PyTorch 載不起來時，輸入問題前就會提示修法
 - **掃描檔 OCR**：本機 Tesseract（預設），或視覺模型 OCR（先預估、確認後才逐頁呼叫）
 
 ### 🖼️ 圖片與搜尋
@@ -83,7 +92,7 @@ start-live.bat
 
 ### 📊 用量與限流
 
-- **限流監控**：依金鑰、模型顯示 RPM／TPM／RPD，並標示數字來源（使用者設定或已查證參考值）
+- **限流監控**：依金鑰、模型顯示 RPM／TPM／RPD，並標示數字來源（使用者設定或已查證參考值）；每把金鑰列出實際用過的所有模型，舊的「金鑰與模型供應商不符」紀錄會標黃色提醒
 - **用量分析**：依期間、金鑰、模型、狀態篩選；呼叫次數、Token、估算費用、429 次數、趨勢圖、依金鑰分帳、匯出 CSV
 - 付費金鑰可設月花費軟／硬上限
 
@@ -100,7 +109,7 @@ start-live.bat
     <td width="50%"><img src="docs/images/pdf-qa-citations.png" alt="長文件問答與引用頁碼" /></td>
   </tr>
   <tr>
-    <td align="center"><b>思考過程與模型選擇</b><br/>依供應商分頁、可只看免費模型</td>
+    <td align="center"><b>思考過程與模型選擇</b><br/>依供應商分頁、可只看免費模型、標示能否思考</td>
     <td align="center"><b>長文件問答</b><br/>只送相關段落，回答附引用頁碼</td>
   </tr>
   <tr>
@@ -109,7 +118,7 @@ start-live.bat
   </tr>
   <tr>
     <td align="center"><b>用量分析</b><br/>趨勢圖、依金鑰分帳、匯出 CSV</td>
-    <td align="center"><b>限流監控</b><br/>RPM／TPM／RPD 與數字來源</td>
+    <td align="center"><b>限流監控</b><br/>每把金鑰用過的模型、RPM／TPM／RPD 與數字來源</td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/key-management.png" alt="金鑰管理" /></td>
@@ -150,7 +159,7 @@ flowchart LR
     API --> LLM["LiteLLM<br/>統一呼叫各家模型"]
     LLM --> Cloud["雲端模型<br/>Gemini／Claude"]
     LLM --> Local["自架模型<br/>LM Studio／Ollama／llama.cpp"]
-    API --> DB[("MySQL<br/>對話、金鑰密文、用量")]
+    API --> DB[("MySQL<br/>正式庫 ai_platform<br/>模擬模式用示範庫 ai_platform_demo")]
     API --> FS[("storage/<br/>PDF 與圖片")]
     API --> EMB["本機 Embedding<br/>e5-small"]
     API --> OCR["Tesseract OCR"]
@@ -164,17 +173,19 @@ flowchart LR
 | 後端 | Python 3.12、FastAPI、Pydantic v2、LiteLLM（非同步 `acompletion`） |
 | 資料庫 | MySQL（utf8mb4）、SQLAlchemy 2 Async + aiomysql、Alembic 遷移 |
 | 文件處理 | PyMuPDF、sentence-transformers（本機 Embedding）、Tesseract |
-| 安全 | `cryptography.Fernet` 加密金鑰、主金鑰放 `.env` |
-| 測試 | Pytest（後端）、Vitest（前端），一律模擬模式並封鎖對外網路 |
+| 安全 | `cryptography.Fernet` 加密金鑰、主金鑰放 `.env`；Origin 檢查擋跨站請求、安全回應標頭 |
+| 測試 | Pytest（後端 414 個）、Vitest（前端 38 檔 211 個），一律模擬模式並封鎖對外網路 |
 
 ## 🔒 隱私與安全
 
 - **只在本機**：前後端都只綁 `127.0.0.1`，不對外開放。
-- **金鑰**：資料庫裡只有 Fernet 加密後的密文；明文不會出現在 log、錯誤訊息或前端回應，畫面只顯示末 4 碼。
+- **擋其他網頁**：瀏覽器裡其他網站（包含本機其他埠的網頁）送來的 `/api` 請求，不管讀取或寫入都以 Origin／`Sec-Fetch-Site` 檢查擋下；Vite 開發伺服器關閉 CORS 並擋跨站請求；回應加安全標頭（nosniff、禁止嵌入、no-referrer、`/api/` 不快取）。
+- **API 說明頁預設關閉**：`/docs`、`/redoc`、`/openapi.json` 會載入外部 CDN 程式，預設關閉；開發除錯時才在 `.env` 設 `API_DOCS_ENABLED=true`。
+- **金鑰**：資料庫裡只有 Fernet 加密後的密文；明文不會出現在 log、錯誤訊息（包含 422 驗證錯誤）或前端回應，畫面只顯示末 4 碼；雲端金鑰不會被送到自架網址。
 - **上傳檔案**：檢查副檔名、Content-Type、檔頭與像素上限；實檔用 uuid 命名、限制在 `storage/` 內，原始檔名只存資料庫。
-- **文件內容**：PDF 文字、檢索段落、搜尋結果都用標籤和指令隔開，降低提示詞注入的風險（只能降低，不保證防禦）；抽取全文不寫進 log。
+- **文件內容**：PDF 文字、檢索段落、搜尋結果都用標籤和指令隔開，降低提示詞注入的風險（只能降低，不保證防禦）；抽取全文不寫進 log。回答裡的 Markdown 圖片不會自動載入（避免內容被夾帶到外部網址），連結一律開新分頁。
 - **費用**：不自動重試；付費金鑰可設月上限；長文件一律先預估、確認後才呼叫。
-- **不進版控**：`.env`（主金鑰、資料庫密碼）、`storage/`、`models/`、`logs/`、資料庫備份與壓縮檔都列在 `.gitignore`。
+- **不進版控**：`.env` 與它的副本（`.env.*`，例如匯入時產生的 `.env.bak-日期`）、`storage/`、`models/`、`logs/`、資料庫備份、壓縮檔與 Office 暫存檔（`~$*`）都列在 `.gitignore`。
 
 ## 🛠️ 安裝與啟動
 
@@ -183,12 +194,15 @@ flowchart LR
 
 | 選項 | 內容 |
 |---|---|
-| `1` | 一次安裝全部必要項目：Python、Node.js、Visual C++、`.env` 與加密主金鑰、後端與前端套件、MySQL 與資料庫、資料庫遷移，最後健檢 |
-| `10` | 進階（選用）：Tesseract OCR、長文件問答用的 Embedding 模型（約 470MB）、Windows 長路徑 |
+| `1` | 一次安裝全部必要項目（`2`～`9`）：Python、Node.js、Visual C++、MySQL 與資料庫、`.env` 與加密主金鑰、後端與前端套件、資料庫遷移，最後健檢 |
+| `5` | 安裝 MySQL 並建立三個資料庫與帳號：正式 `ai_platform`、測試 `ai_platform_test`、示範 `ai_platform_demo`（舊電腦更新後補建示範資料庫也用這個） |
+| `10` | 進階（選用，`11`～`13`）：Tesseract OCR、長文件問答用的 Embedding 模型（約 470MB）、Windows 長路徑 |
 | `A` | 必要＋進階全部安裝 |
 | `C` | 只檢查環境、不安裝 |
 | `R` | 修復：刪除 `.venv` 與 `node_modules` 後重裝（資料不動） |
 | `E`／`I` | 換電腦時匯出／匯入資料 |
+| `H` | 開啟常見問題與解法 |
+| `S`／`L` | 直接啟動（模擬模式／真實模式） |
 
 需要系統管理員權限的步驟會跳出 UAC 視窗。細節見 [docs/guides/setup-windows.md](docs/guides/setup-windows.md)；想自己建 MySQL 資料庫與帳號，見 [docs/guides/mysql-setup-windows.md](docs/guides/mysql-setup-windows.md)。
 
@@ -200,18 +214,19 @@ flowchart LR
 | 腳本 | 模式 | 用途 |
 |---|---|---|
 | `start-live.bat` | 真實模式（Live） | 平常使用，會真的呼叫模型 |
-| `start.bat` | 模擬模式（Mock） | 看介面或測試，回覆是模擬的，不花額度 |
+| `start.bat` | 模擬模式（Mock） | 看介面或測試，回覆是模擬的，不花額度；資料存在示範資料庫 `ai_platform_demo` 與 `storage\demo`，和正式資料分開 |
 | `start.bat --check` | 只檢查 | 檢查環境，不啟動 |
-| `start.bat --download-embedding-model` | 下載模型 | 下載長文件問答用的 Embedding 模型 |
+| `start.bat --download-embedding-model` | 下載模型 | 下載長文件問答用的 Embedding 模型（也可用 `setup.bat` 選 `12`） |
+| `pack.bat` | 打包 | 只打包版控檔案成 zip（擋下 `.env`、資料庫、上傳檔、模型），輸出到專案上一層；zip 含 git 歷史，適合搬到自己的另一台電腦 |
 
-所有步驟（環境檢查、資料庫遷移、啟動後端與前端）都在同一個視窗依序執行，並印出呼叫的檔案與指令。本機 LM Studio 的設定見 [docs/guides/self-hosted-llm-guide.md](docs/guides/self-hosted-llm-guide.md)。
+所有步驟（環境檢查、資料庫遷移、啟動後端與前端）都在同一個視窗依序執行，並印出呼叫的檔案與指令。Python 套件依 `backend/constraints.txt` 鎖定版本安裝，前端用 `npm ci` 依 `package-lock.json` 安裝；安裝前會先關掉本專案殘留的前後端，避免檔案被佔用。本機 LM Studio 的設定見 [docs/guides/self-hosted-llm-guide.md](docs/guides/self-hosted-llm-guide.md)。
 
 </details>
 
 <details>
 <summary><b>測試</b></summary>
 
-根目錄的 `test.bat` 執行測試。自動化測試一律用模擬模式（`LLM_MODE=mock`）並封鎖對外網路，只能使用名稱以 `_test` 結尾的測試資料庫。
+根目錄的 `test.bat` 執行測試。自動化測試一律用模擬模式（`LLM_MODE=mock`）並封鎖對外網路，只能使用名稱以 `_test` 結尾的測試資料庫。最新全量結果（2026-12-13）：後端 414 passed、前端 38 個檔案 211 個測試通過。
 
 </details>
 
@@ -220,14 +235,14 @@ flowchart LR
 
 ```
 .
-├── setup.bat / start.bat / start-live.bat / test.bat   # 根目錄入口
+├── setup.bat / start.bat / start-live.bat / test.bat / pack.bat   # 根目錄入口
 ├── AI_platform/
-│   ├── backend/        # FastAPI：api、core、models、schemas、services、migrations、tests
+│   ├── backend/        # FastAPI：api、core、models、schemas、services、migrations、tests；constraints.txt 鎖套件版本
 │   ├── frontend/       # Vue 3 + Vite
 │   ├── config/         # 模型註冊表、限流參考值（provider_limits.reference.json）
-│   ├── scripts/        # 啟動器 launcher.py、安裝、遷移、備份
+│   ├── scripts/        # 啟動器 launcher.py、安裝 setup_tasks.py、遷移、備份、打包 pack_code.py
 │   ├── models/         # 本機 Embedding 模型（不進版控）
-│   └── storage/        # 上傳檔與圖片（不進版控）
+│   └── storage/        # 上傳檔與圖片；模擬模式用 storage/demo（不進版控）
 └── docs/               # 規劃書、任務、API 契約、決策紀錄、使用指南
 ```
 
@@ -269,16 +284,37 @@ Gemini 免費額度用完（每分鐘或每日）。到「限流監控」看是�
 </details>
 
 <details>
-<summary>找不到 LM Studio 的模型？</summary>
+<summary>找不到 LM Studio 的模型，或回覆說連不到自架模型伺服器？</summary>
 
-確認 LM Studio 的本機伺服器有開、埠號正確並已載入模型，網址記得加 `/v1`。
+確認 LM Studio 已載入模型，並在 Developer 分頁按 Start Server；埠號要正確，網址記得加 `/v1`。
 
 </details>
 
 <details>
 <summary>長文件問答顯示 <code>EMBEDDING_NOT_READY</code>？</summary>
 
-Embedding 模型還沒下載。執行一次 `start.bat --download-embedding-model`。
+Embedding 模型還沒下載或下載不完整：執行 `setup.bat` 選 `12`（或 `start.bat --download-embedding-model`）。如果提示 PyTorch 載入失敗，先選 `4` 安裝 Visual C++，再選 `7` 重裝後端套件。
+
+</details>
+
+<details>
+<summary>畫面頂端出現紅色「資料庫無法連線」提示列（<code>DATABASE_UNAVAILABLE</code>）？</summary>
+
+MySQL 沒啟動、密碼不對或資料表還沒建。依提示列的說明處理：`setup.bat` 選 `C` 檢查、選 `5` 修復 MySQL，或到 `services.msc` 啟動 MySQL 服務。修好後按提示列的「重新檢查」，不用重開。
+
+</details>
+
+<details>
+<summary>模擬模式（<code>start.bat</code>）看不到我的對話和金鑰？</summary>
+
+這是刻意的：模擬模式使用獨立的示範資料庫，不會讀寫正式資料。要看真實資料請用 `start-live.bat`；要在模擬模式聊天，先在「金鑰管理」新增一把假金鑰（試 Claude 模型時要另外加一把 Anthropic 假金鑰）。
+
+</details>
+
+<details>
+<summary>送出時提示「請先到金鑰管理新增 ○○ 金鑰」？</summary>
+
+目前選的模型和金鑰不是同一家供應商，而且沒有同家的金鑰可以自動換。到「金鑰管理」新增那一家的金鑰，或改選其他模型。
 
 </details>
 
@@ -293,7 +329,7 @@ Embedding 模型還沒下載。執行一次 `start.bat --download-embedding-mode
 
 ## 🗺️ 尚未規劃的項目
 
-目前刻意不做、要做之前會先另外決定：雲端 Embedding、Map-Reduce 中斷續傳、分支對話、對話自動摘要壓縮、PDF 以外的文件格式。
+目前刻意不做、要做之前會先另外決定：雲端 Embedding、Map-Reduce 中斷續傳、分支對話、對話自動摘要壓縮、PDF 以外的文件格式、OpenAI 模型的思考摘要（要改走 Responses API）。
 
 ---
 
