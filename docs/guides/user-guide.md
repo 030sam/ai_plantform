@@ -34,12 +34,12 @@
 
 ### 平常啟動
 
-平常使用請雙擊專案根目錄的 `start-live.bat`，它會用真實模式（Live）啟動並呼叫真正的模型。`start.bat` 不帶參數時固定用模擬模式（mock，不會真的呼叫模型，回覆是假的）。
+平常使用請雙擊專案根目錄的 `start-live.bat`，它會用真實模式（Live）啟動並呼叫真正的模型。`start.bat` 不帶參數時固定用模擬模式（mock，不會真的呼叫模型，回覆是假的）。模擬模式使用另一個示範資料庫（`ai_platform_demo`），看不到也不會改到真實的對話與金鑰；第一次用之前要先執行 `setup.bat` 選 5 建立示範資料庫，要在模擬模式聊天請先在「金鑰管理」新增一把假金鑰。
 
 | 檔案 | 模式 | 用途 |
 | --- | --- | --- |
 | `start-live.bat` | 真實模式（Live） | 日常使用，會呼叫 Gemini、Claude、LM Studio |
-| `start.bat` | 模擬模式（mock） | 測試或看介面，回覆是模擬的 |
+| `start.bat` | 模擬模式（mock） | 測試或看介面，回覆是模擬的；資料存在示範資料庫，和正式資料分開 |
 | `start.bat --check` | 只檢查 | 檢查環境、設定與資料庫，不安裝也不啟動 |
 | `start.bat --no-browser` | 同上 | 啟動後不自動開瀏覽器 |
 | `start.bat --download-embedding-model` | 下載 | 下載長文件問答用的本地模型（只需一次） |

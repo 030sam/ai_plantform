@@ -70,6 +70,10 @@ MIN_FREE_GB = 6
 
 DB_NAME = "ai_platform"
 TEST_DB_NAME = "ai_platform_test"
+# D-074：模擬模式（start.bat）專用的示範資料庫，和正式庫分開，模擬的假回覆與用量不會寫進正式庫
+DEMO_DB_NAME = "ai_platform_demo"
+ALL_DB_NAMES = (DB_NAME, TEST_DB_NAME, DEMO_DB_NAME)
+ALL_DB_LABEL = f"{DB_NAME}、{TEST_DB_NAME}、{DEMO_DB_NAME}"
 DB_USER = "ai_platform"
 DB_HOST = "127.0.0.1"
 DB_PORT = 3306
@@ -737,7 +741,7 @@ def database_ready() -> tuple:
     except ImportError:
         return True, "MySQL 已執行、.env 已設定（未安裝後端套件，略過登入測試）"
     if app_user_works(pymysql, pw):
-        return True, f"帳號 {DB_USER} 可以登入 {DB_NAME} 與 {TEST_DB_NAME}"
+        return True, f"帳號 {DB_USER} 可以登入 {ALL_DB_LABEL}"
     return False, f"帳號 {DB_USER} 無法用 .env 的密碼登入（密碼不符或資料庫不存在）"
 
 
@@ -937,7 +941,7 @@ def _connect(pymysql, user: str, password: str, database: Optional[str] = None):
 
 def app_user_works(pymysql, password: str) -> bool:
     try:
-        for db in (DB_NAME, TEST_DB_NAME):
+        for db in ALL_DB_NAMES:
             conn = _connect(pymysql, DB_USER, password, db)
             conn.close()
         return True
@@ -995,7 +999,7 @@ def root_connection(pymysql, fresh: bool):
 
 def setup_database(pymysql, conn, app_password: str) -> bool:
     cur = conn.cursor()
-    for db in (DB_NAME, TEST_DB_NAME):
+    for db in ALL_DB_NAMES:
         print(f">> 執行 SQL：CREATE DATABASE IF NOT EXISTS {db} CHARACTER SET utf8mb4 ...")
         try:
             cur.execute(f"CREATE DATABASE IF NOT EXISTS `{db}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci")
@@ -1009,10 +1013,10 @@ def setup_database(pymysql, conn, app_password: str) -> bool:
         print(f">> 執行 SQL：CREATE USER IF NOT EXISTS '{DB_USER}'@'{host}' / ALTER USER ... IDENTIFIED BY '****'")
         cur.execute(f"CREATE USER IF NOT EXISTS '{DB_USER}'@'{host}' IDENTIFIED BY %s", (app_password,))
         cur.execute(f"ALTER USER '{DB_USER}'@'{host}' IDENTIFIED BY %s", (app_password,))
-        for db in (DB_NAME, TEST_DB_NAME):
+        for db in ALL_DB_NAMES:
             cur.execute(f"GRANT ALL PRIVILEGES ON `{db}`.* TO '{DB_USER}'@'{host}'")
     cur.execute("FLUSH PRIVILEGES")
-    ok(f"資料庫 {DB_NAME}、{TEST_DB_NAME} 與帳號 {DB_USER} 已就緒")
+    ok(f"資料庫 {ALL_DB_LABEL} 與帳號 {DB_USER} 已就緒")
     return True
 
 
@@ -1079,7 +1083,7 @@ def cmd_mysql() -> int:
     current = parse_db_url(read_env_value("DATABASE_URL"))
     env_pw = current.get("password", "")
     if not fresh and is_safe_password(env_pw) and app_user_works(pymysql, env_pw):
-        ok(f".env 的帳號 {DB_USER} 已能登入 {DB_NAME} 與 {TEST_DB_NAME}，不需要變更")
+        ok(f".env 的帳號 {DB_USER} 已能登入 {ALL_DB_LABEL}，不需要變更")
         write_backup_cnf(env_pw)
         return 0
 
@@ -1101,13 +1105,14 @@ def cmd_mysql() -> int:
     set_env_values({
         "DATABASE_URL": build_db_url(DB_USER, app_pw, DB_NAME),
         "TEST_DATABASE_URL": build_db_url(DB_USER, app_pw, TEST_DB_NAME),
+        "DEMO_DATABASE_URL": build_db_url(DB_USER, app_pw, DEMO_DB_NAME),
     })
     ok(f".env 已寫入 DATABASE_URL：{mask_url(build_db_url(DB_USER, app_pw, DB_NAME))}")
     info("（ai_platform 帳號密碼由系統自動產生，只存在 AI_platform\\.env，不進版控）")
     if not app_user_works(pymysql, app_pw):
         fail(f"用 {DB_USER} 帳號登入失敗，請把上方訊息回報")
         return 1
-    ok(f"已確認 {DB_USER} 可以登入兩個資料庫")
+    ok(f"已確認 {DB_USER} 可以登入三個資料庫")
     write_backup_cnf(app_pw)
     return 0
 
@@ -1318,7 +1323,7 @@ def cmd_check() -> int:
     elif VENV_PY.exists() and ENV_PATH.exists():
         rc, _ = run_capture([VENV_PY, Path(__file__), "db-login"], cwd=BASE_DIR, quiet=True, timeout=60)
         if rc == 0:
-            ok(f"帳號 {DB_USER} 可以登入 {DB_NAME} 與 {TEST_DB_NAME}")
+            ok(f"帳號 {DB_USER} 可以登入 {ALL_DB_LABEL}")
         elif rc == 22:
             bad("mysql", f"帳號 {DB_USER} 無法用 .env 的密碼登入（密碼不符或資料庫不存在）")
         elif rc == 20:

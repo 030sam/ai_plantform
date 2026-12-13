@@ -18,6 +18,21 @@
 
 ## 紀錄
 
+### D-074　模擬模式（start.bat）改用示範資料庫，不讀寫正式資料
+- 日期：2026-12-12
+- 角色：【BE 小料】、【QA 小測】
+- 關聯：D-004（start.bat 入口）、D-005（雙資料庫）、D-015（start-live.bat）、D-058（setup.bat 選單 5）、D-073
+- 問題（PO 2026-12-12）：「start.bat 啟動的是 start-live 的資料」。查證（AI，讀程式）：`start.bat` 不帶參數確實以 `--mock` 啟動，但 `LLM_MODE` 只決定 AI 回覆來源（FakeProvider、不連外）；後端兩種模式都連 `.env` 的 `DATABASE_URL`（正式庫 `ai_platform`），`ai_platform_test` 只給 pytest 用。所以模擬模式看得到真實對話、金鑰別名與設定，在模擬模式聊天時，假的回覆與用量紀錄也會寫進正式庫。PO 要求修正。
+- 決定：
+  1. 新增示範資料庫 `ai_platform_demo`。啟動器判斷本次模式（`--live`／`--mock` 優先，否則看 `LLM_MODE`，預設 mock）；模擬模式在步驟 2.1（資料庫檢查、遷移、啟動後端之前）把環境變數 `DATABASE_URL` 換成示範資料庫、`STORAGE_DIR` 換成附件資料夾底下的 `demo`（預設 `AI_platform\storage\demo`）。pydantic 設定的環境變數優先於 `.env`，所以遷移（alembic）與後端都會用示範資料庫；`.env` 本身不修改。真實模式不變。
+  2. 示範資料庫連線字串：`.env` 有 `DEMO_DATABASE_URL` 就用它，否則用 `DATABASE_URL` 的帳號密碼、只把資料庫名稱換成 `ai_platform_demo`。示範資料庫名稱是空的或和正式庫相同時，啟動直接停止（不退回正式庫）。
+  3. 附件也分開：附件路徑依對話編號分資料夾（`uploads/<對話編號>/`），兩個資料庫的編號會重複，放在同一個資料夾可能互相覆蓋或刪除，所以示範附件放 `storage\demo`。
+  4. 示範資料庫第一次用會由啟動器的遷移步驟自動建立資料表；資料庫不存在或沒有權限時遷移失敗，啟動器提示「執行 setup.bat 選 5（需要 MySQL root 密碼一次）」。
+  5. `setup_tasks.py`（選單 5）建立並授權三個資料庫（`ai_platform`、`ai_platform_test`、`ai_platform_demo`），`.env` 多寫一行 `DEMO_DATABASE_URL`；登入檢查（選單 5、C）也包含示範資料庫，所以舊電腦執行選單 5 時會發現缺示範資料庫、改用 root 補建，原本的 `ai_platform` 密碼保留不變。
+- 影響：模擬模式一開始是空的（沒有對話、沒有金鑰）；要在模擬模式聊天，先在「金鑰管理」新增一把假金鑰（模擬模式不會真的呼叫）。瀏覽器 localStorage 的介面設定（側欄收合、新手導覽是否看過等）兩種模式共用。正式資料的備份、匯出、匯入只處理 `ai_platform`，示範資料庫不用搬。
+- 測試：`backend/tests/test_demo_db_d074.py`（T-74-01 ~ 07，只測純函式與原始碼順序，不連 MySQL）。
+- PO 狀態：PO 2026-12-12 要求修正；寫入完成，待 PO 測試（需要先執行 setup.bat 選 5 建立示範資料庫）。
+
 ### D-073　缺少外部相依時事先檢查並說明怎麼修（Embedding 模型、MySQL、自架模型、Tesseract）
 - 日期：2026-12-12
 - 角色：【BE 小核】、【FE 小介】、【QA 小測】

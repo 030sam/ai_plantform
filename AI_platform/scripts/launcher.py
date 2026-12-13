@@ -4,7 +4,8 @@ Windows Launcher 主控流程 (scripts/launcher.py)
 - 單一視窗彙整所有輸出，標記 [BE] 與 [FE]
 - 同步輸出至 logs/start-YYYYMMDD-HHMMSS.log
 - 乾淨的程序樹終止，失敗不閃退
-- 支援參數：--mock, --check, --no-browser, --reset-deps, --download-embedding-model
+- 支援參數：--mock, --live, --check, --no-browser, --reset-deps, --download-embedding-model
+- D-074：模擬模式（mock）改用示範資料庫 ai_platform_demo 與 storage\\demo，不碰正式資料
 """
 import sys
 import os
@@ -13,6 +14,7 @@ import time
 import argparse
 import datetime
 import hashlib
+import urllib.parse
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -226,6 +228,86 @@ def read_env_llm_mode() -> str:
     return "mock"
 
 
+def read_env_value(name: str) -> str:
+    """讀取 AI_platform/.env 中指定的一個值（不輸出內容）；沒有就回傳空字串"""
+    env_file = BASE_DIR / ".env"
+    try:
+        for raw in env_file.read_text(encoding="utf-8-sig").splitlines():
+            line = raw.strip()
+            if line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            if key.strip() == name:
+                return val.strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return ""
+
+
+def resolve_mode(args) -> str:
+    """本次啟動的模式：--live / --mock 優先，否則看環境變數或 .env 的 LLM_MODE（預設 mock）"""
+    if args.live:
+        return "live"
+    if args.mock:
+        return "mock"
+    return (os.environ.get("LLM_MODE") or read_env_llm_mode() or "mock").strip().lower()
+
+
+# D-074：模擬模式專用的示範資料庫與附件資料夾。
+# 原本 mock 只換掉 AI 回覆來源，資料庫仍是正式庫 ai_platform：介面看得到真實對話與金鑰名稱，
+# 在模擬模式聊天時，假的回覆與用量紀錄也會寫進正式庫。改成 mock 一律連 ai_platform_demo，
+# 附件放 storage\demo（附件路徑依對話編號分資料夾，兩個資料庫的編號會重複，必須分開放）。
+DEMO_DB_NAME = "ai_platform_demo"
+
+
+def db_name_of(url: str) -> str:
+    try:
+        return urllib.parse.urlsplit(url).path.lstrip("/")
+    except Exception:
+        return ""
+
+
+def demo_database_url(real_url: str, demo_url: str = "") -> str:
+    """示範資料庫連線字串：.env 有 DEMO_DATABASE_URL 就用它，否則把正式庫連線字串的資料庫名稱換成 ai_platform_demo"""
+    if demo_url:
+        return demo_url
+    if not real_url:
+        return ""
+    parts = urllib.parse.urlsplit(real_url)
+    return urllib.parse.urlunsplit(parts._replace(path="/" + DEMO_DB_NAME))
+
+
+def demo_storage_dir() -> Path:
+    """示範附件資料夾：正式附件資料夾（STORAGE_DIR，預設 AI_platform\\storage）底下的 demo"""
+    base = os.environ.get("STORAGE_DIR") or read_env_value("STORAGE_DIR")
+    base_path = Path(base) if base else BASE_DIR / "storage"
+    if not base_path.is_absolute():
+        base_path = BASE_DIR / "backend" / base_path  # 後端在 backend 資料夾執行，相對路徑以它為準
+    return (base_path / "demo").resolve()
+
+
+def use_demo_database() -> bool:
+    """
+    模擬模式：把 DATABASE_URL、STORAGE_DIR 換成示範用的（寫進環境變數，之後的遷移與後端都會沿用；
+    pydantic 設定的環境變數優先於 .env）。.env 本身不修改。
+    """
+    global STORAGE_DIR
+    real_url = os.environ.get("DATABASE_URL") or read_env_value("DATABASE_URL")
+    demo_url = demo_database_url(real_url, os.environ.get("DEMO_DATABASE_URL") or read_env_value("DEMO_DATABASE_URL"))
+    demo_db = db_name_of(demo_url)
+    if not demo_db or demo_db == db_name_of(real_url):
+        print("   [FAIL] 找不到可用的示範資料庫設定（DEMO_DATABASE_URL 不能空白，也不能和正式庫 DATABASE_URL 是同一個資料庫）。")
+        print("   -> 為了不讓模擬資料寫進正式庫，啟動已停止。請執行 setup.bat 選 5 重新設定資料庫。")
+        return False
+    os.environ["DATABASE_URL"] = demo_url
+    STORAGE_DIR = demo_storage_dir()
+    os.environ["STORAGE_DIR"] = str(STORAGE_DIR)
+    ensure_storage_dirs()
+    print(f"   [OK] 模擬模式使用示範資料庫：{demo_db}（正式庫 {db_name_of(real_url) or '?'} 不會被讀寫）")
+    print(f"   [OK] 模擬模式附件資料夾：{STORAGE_DIR}")
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description="AI 綜合平台 一鍵啟動器")
     parser.add_argument("--mock", action="store_true", help="強制以 LLM_MODE=mock 啟動 (本機模擬測試)")
@@ -292,6 +374,15 @@ def main():
     ret = subprocess.call([sys.executable, "scripts\\init_env.py"])
     if ret != 0:
         return ret
+
+    # 步驟 2.1：選擇資料庫（D-074：模擬模式用示範資料庫，真實模式用正式庫）
+    run_mode = resolve_mode(args)
+    print("\n[步驟 2.1] 選擇資料庫")
+    if run_mode == "mock":
+        if not use_demo_database():
+            return 1
+    else:
+        print("   [OK] 真實模式使用正式資料庫（.env 的 DATABASE_URL）。")
 
     # 步驟 3: 資料庫連線檢查
     print("\n[步驟 3] 資料庫連線檢查")
@@ -374,6 +465,9 @@ def main():
     ret_mig = subprocess.call([target_python, "scripts\\migrate_db.py"])
     if ret_mig != 0:
         print("[FAIL] 資料庫遷移未完成，啟動已停止。")
+        if run_mode == "mock":
+            print(f"   -> 模擬模式用的是示範資料庫 {DEMO_DB_NAME}。若上方訊息是 Unknown database（1049）或")
+            print("      Access denied（1044／1045），代表還沒建立：請執行 setup.bat 選 5（需要 MySQL root 密碼一次）。")
         return ret_mig
 
     # 步驟 7: 前端依賴
@@ -433,12 +527,7 @@ def main():
         print(">> [注意] LITELLM_OFFLINE_MODE 已被設為非 true，LiteLLM 可能連外更新價格表")
 
     # P-20：真實模式（live）不啟用 --reload，避免程式檔案變動時重啟後端、中斷進行中的串流
-    if args.live:
-        effective_mode = "live"
-    elif args.mock:
-        effective_mode = "mock"
-    else:
-        effective_mode = (env_overrides.get("LLM_MODE") or read_env_llm_mode() or "mock").lower()
+    effective_mode = run_mode
 
     be_cmd = [
         target_python, "-m", "uvicorn", "app.main:app",

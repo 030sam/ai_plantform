@@ -15,7 +15,7 @@
 | 2 | 安裝 Python 3.12（安裝給所有使用者、加入 PATH）；已有 3.10 ~ 3.13 就略過 | — | 是 |
 | 3 | 安裝 Node.js LTS；已有 v18 以上就略過 | Python | 是 |
 | 4 | 安裝 Visual C++ 2015-2022 x64 執行階段 | Python | 是 |
-| 5 | 安裝 MySQL：沒裝就用 winget 安裝 `Oracle.MySQL`、初始化並註冊 Windows 服務（只聽 127.0.0.1:3306）、設定 root 密碼、建立 `ai_platform`／`ai_platform_test` 資料庫與 `ai_platform` 帳號、寫入 `.env`、資料庫遷移 | Python、Visual C++、後端套件 | 是 |
+| 5 | 安裝 MySQL：沒裝就用 winget 安裝 `Oracle.MySQL`、初始化並註冊 Windows 服務（只聽 127.0.0.1:3306）、設定 root 密碼、建立 `ai_platform`／`ai_platform_test`／`ai_platform_demo`（模擬模式用，D-074）資料庫與 `ai_platform` 帳號、寫入 `.env`、資料庫遷移 | Python、Visual C++、後端套件 | 是 |
 | 6 | 建立 `.env` 與 Fernet Master Key（沿用 `scripts\init_env.py`），第一次產生金鑰時會停下來請你備份 | Python | 否 |
 | 7 | 安裝後端套件：建立 `AI_platform\.venv`、照 `constraints.txt` 鎖定的版本安裝 `requirements.txt`（D-071）、`pip check`、試載入主要套件 | Python、Visual C++（長路徑建議開啟） | 否 |
 | 8 | 安裝前端套件：`npm.cmd ci`（失敗改 `npm.cmd install`） | Python、Node.js | 否 |
@@ -284,6 +284,8 @@
 | 瀏覽器一直沒有打開 | 啟動器會等到前後端都就緒（最多 120 秒） | 看視窗裡 `[BE]`／`[FE]` 的錯誤；就緒後手動開 http://127.0.0.1:5173 |
 | 網頁顯示 400 `Invalid host` | 用了 `127.0.0.1`、`localhost` 以外的網址 | 改用 http://127.0.0.1:5173 |
 | 回覆內容是假的 | `start.bat` 不帶參數固定是試用模式（mock） | 正式使用請執行 `start-live.bat`（選單 L） |
+| `start.bat` 在「資料庫遷移」停止，訊息有 `ai_platform_demo`、Unknown database（1049）或 Access denied（1044／1045） | 試用模式改用示範資料庫（D-074），這台電腦還沒建立 | 執行選單 5（需要 MySQL root 密碼一次），會補建示範資料庫，原本的資料與密碼不變 |
+| 用 `start.bat` 看不到原本的對話和金鑰 | 試用模式用的是另一個示範資料庫（D-074），正式資料沒有不見 | 正式使用請執行 `start-live.bat`；試用模式要聊天先在「金鑰管理」新增一把假金鑰 |
 | LM Studio 的模型連不上 | LM Studio 沒啟動本機伺服器，或埠不是 1235 | 在 LM Studio 的 Developer 頁面載入模型並 Start Server，埠設 1235 |
 | 生圖連不上 | sd-server 沒啟動，或埠不是 7860 | 照 `docs\guides\manual-verification.md` V-E1 啟動 sd-server（`--listen-port 7860`，並用 `-m` 指定模型） |
 | Windows 防火牆跳出「允許存取」 | 程式第一次開網路埠 | 本系統只在本機使用，可以選「取消」或只允許私人網路，不影響使用 |
@@ -304,7 +306,7 @@
 
 注意事項：
 
-- 測試資料庫 `ai_platform_test` 不用搬，測試時會自動重建。
+- 測試資料庫 `ai_platform_test` 不用搬，測試時會自動重建；模擬模式用的示範資料庫 `ai_platform_demo` 也不用搬（新電腦選 5 會建立空的）。
 - 步驟 2 ~ 4 期間，舊電腦先不要繼續使用，避免兩邊資料不一致。
 - 新電腦已經先選過 `1` 也沒關係：選 I 會保留新電腦已設定好的資料庫密碼，只換掉 Master Key 等其他設定，原本的 `.env` 會備份成 `.env.bak-日期時間`。
 - 匯入會先清空新電腦 `ai_platform` 資料庫的資料表再匯入；新電腦已經有資料時會先問你。
