@@ -51,7 +51,7 @@
   5. **付費統計改用 MySQL 支援的語法**：`count(...) FILTER (WHERE ...)` 改成 `SUM(CASE WHEN ... THEN 1 ELSE 0 END)`，結果相同。
 - 影響：已經記錯金鑰的舊紀錄不會改寫（避免竄改用量），會在卡片上標示；mock 模式要試 Claude 模型時，示範資料庫要另外新增一把 Anthropic 假金鑰。
 - 測試：`backend/tests/test_dashboard_d075.py`（T-75-01 ~ 08，SQLite 記憶體資料庫，直接呼叫端點函式；T-75-08 把付費金鑰的每個查詢用 MySQL 語法編譯，確認沒有 FILTER）；`frontend/src/views/__tests__/ChatKeyModelMatchD075.spec.ts`（T-75-F，4 個）；`DashboardView.spec.ts` 加 1 個；`ChatThinkingD072.spec.ts` 的金鑰清單補一把 Anthropic 金鑰（原本用 Gemini 金鑰送 Claude 模型，D-075 後會被擋）。
-- PO 狀態：PO 2026-12-13 要求修正；寫入完成，**待 PO 測試**。
+- PO 狀態：PO 2026-12-13 要求修正；D-075 與 D-076 一起提交推送 `b590e30`，MySQL 語法修正推送 `f9365da`；**PO 測試後端通過（2026-12-13 15:41：`test_dashboard_d075.py`＋`test_dashboard_limits.py` 12 passed）**，實機 `/api/dashboard/limits` 回 200、各金鑰模型正確；前端 3 個測試檔待 PO 執行。
 
 ### D-074　模擬模式（start.bat）改用示範資料庫，不讀寫正式資料
 - 日期：2026-12-12
