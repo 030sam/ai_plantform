@@ -66,13 +66,13 @@
 
 ---
 
-## 3. 自動化驗證最新實測紀錄（2026-12-10，`LLM_MODE=mock`）
+## 3. 自動化驗證最新實測紀錄（2026-12-13，`LLM_MODE=mock`）
 
 | 檢查項目 | 執行指令 | 最新實測結果 | 備註 |
 |---|---|---|---|
-| **後端全量測試** | `..\.venv\Scripts\python.exe -m pytest --all-tests` | **294 passed in 61.72s** | 0 failed；`conftest.py` 強制封鎖外網（2026-11-28 基準為 103 passed） |
+| **後端全量測試** | `..\.venv\Scripts\python.exe -m pytest --all-tests` | **414 passed in 98.90s** | 0 failed；`conftest.py` 強制封鎖外網（2026-12-10 為 294、2026-11-28 基準為 103 passed） |
 | **前端型別檢查** | `.\node_modules\.bin\vue-tsc.cmd --noEmit` | 2026-12-07 後未另外回報 | 建議提交前一併執行 |
-| **前端全量測試** | `npm.cmd run test:all` | **30 Test Files / 177 Tests passed in 8.61s** | 2026-11-28 基準為 12 files / 57 tests |
+| **前端全量測試** | `npm.cmd run test:all` | **38 Test Files / 211 Tests passed in 15.93s** | 2026-12-10 為 30 files / 177；2026-11-28 基準為 12 files / 57 tests |
 
 ---
 

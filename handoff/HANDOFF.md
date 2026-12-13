@@ -1,5 +1,7 @@
 # HANDOFF — 專案交接文件
 
+> **✅ 2026-12-13 更新註記（D-063 ~ D-074 全部完成並推送到私有 GitHub repo）**：D-063 `52dc878`（含 `backup_db.py` 錯誤 1227 修正）；D-064 `5172347`；D-065 `26253df`；D-066 pack.bat `4213099`；D-067 `5f72254`；D-068 `5f79142`；D-069、D-070 `7f36e2f`；D-071 `8e84a68`；D-072 `50edff1`；D-073 `08065b8`；D-074 `2407993`。期末報告不進版控（`/期末報告/`）。PO 2026-12-13 全量測試：後端 414 passed、前端 38 files / 211 tests passed。程式量（版控 347 檔，其中程式 266 檔、68,508 行）。各項細節見 `docs/DECISIONS.md`。
+>
 > **✅ 2026-12-10 更新註記（D-051 ~ D-062 全部完成）**：D-051 ~ D-055 已提交 `8a5f309`；D-056 `8f21661`；D-060 `2dd72f9`；D-059 `a084724`；D-061、D-062 `ae908ae`；D-057 `54894b4`；D-058 setup.bat 一鍵安裝＋自架 LLM 指南 `1203c98`。PO 2026-12-10 提交前全量測試：後端 294 passed、前端 30 files / 177 tests passed。已知待修：`scripts/backup_db.py` 仍用 `--single-transaction`（MySQL 26.10 以 ai_platform 帳號會出現錯誤 1227）。各項細節見 `docs/DECISIONS.md`。
 >
 > **✅ 2026-12-09 更新註記（D-059，PO 測試通過，已提交 `a084724`）**：「思考：開／關」擴大到所有模型。能不能思考由 `services/thinking_support.py` 用已知能力資訊判斷（不發訊息測試）：雲端看 LiteLLM 內附資料與 `model_registry.json` 的選填 `supports_thinking`；自架讀 LM Studio `/api/v1/models`、Ollama `/api/show`、llama.cpp `/props`，查不到時 Gemma 4 名稱規則備援。新 API `GET /api/thinking-models/check`；新設定 `THINKING_REASONING_EFFORT`（預設 medium）、`THINKING_PROBE_TIMEOUT_SECONDS`、`THINKING_PROBE_CACHE_SECONDS`。細節見 `docs/DECISIONS.md` D-059。
@@ -138,6 +140,7 @@ AI_AGENT_PlANT/
 | 12/05 ~ 12/06 | D-051 ~ D-055：快捷欄、顯示思考過程、搜尋關鍵字整理、停止收尾修正、全系統掃描 12 項修正（`8a5f309`） |
 | 12/07 ~ 12/09 | D-056 啟動器等就緒才開瀏覽器（`8f21661`）；D-060 聚焦式新手導覽（`2dd72f9`）；D-059 所有模型思考（`a084724`） |
 | 12/10 | D-061 各模型功能盤點、D-062 Claude 模型更新（`ae908ae`）；D-057 新增對話延後建立（`54894b4`）；D-058 setup.bat＋自架 LLM 指南（`1203c98`）；全量後端 294、前端 177 passed |
+| 12/10 ~ 12/13 | D-063 剩餘問題修正、D-064 單價內建、D-065 ~ D-070 系統與安全檢查、D-066 pack.bat、D-071 安裝風險、D-072 思考開關、D-073 缺相依提示、D-074 模擬模式示範資料庫；設定私有 GitHub repo 並推送；全量後端 414、前端 211 passed |
 
 ### 4.1 狀態總覽
 
