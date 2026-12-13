@@ -8,6 +8,7 @@ import { checkThinkingSupport, type ThinkingSupport, type ThinkingTarget } from 
  * - 開啟時送出 thinking: true；後端會再判斷一次，依供應商送對的參數（不支援的模型忽略），
  *   所以「換模型再跑」等用別的模型的動作也直接帶使用者的偏好即可。
  * - 思考過程不論開關，只要模型有回傳就會顯示。
+ * - D-072：使用者在「模式設定 > 思考模式設定」強制開啟的模型，開關鎖定為「強制開」。
  */
 export const THINKING_STORAGE_KEY = 'ai_platform_thinking';
 
@@ -35,6 +36,8 @@ export function useThinking() {
   const thinkingSupported = computed(() => thinkingSupport.value?.supports_thinking === true);
   /** 模型固定會思考（無法關閉） */
   const thinkingLocked = computed(() => thinkingSupported.value && thinkingSupport.value?.can_disable === false);
+  /** D-072：設定頁強制開啟 */
+  const thinkingForced = computed(() => thinkingSupported.value && thinkingSupport.value?.forced === true);
 
   function toggleThinking() {
     if (thinkingLocked.value) return;
@@ -62,5 +65,13 @@ export function useThinking() {
     }
   }
 
-  return { thinkingOn, toggleThinking, thinkingSupport, thinkingSupported, thinkingLocked, refreshThinkingSupport };
+  return {
+    thinkingOn,
+    toggleThinking,
+    thinkingSupport,
+    thinkingSupported,
+    thinkingLocked,
+    thinkingForced,
+    refreshThinkingSupport,
+  };
 }

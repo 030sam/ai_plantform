@@ -128,6 +128,7 @@ def build_live_call_kwargs(
     extra_body: Optional[Dict[str, Any]] = None,
     reasoning_effort: Optional[str] = None,
     thinking_config: Optional[Dict[str, Any]] = None,
+    thinking: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     組出 Live 模式呼叫 litellm.acompletion 的參數（P-13 抽出，方便在 Mock 測試中直接驗證，不需切到 live）。
@@ -161,6 +162,9 @@ def build_live_call_kwargs(
     if thinking_config:
         # D-059：經 Gemini API 的雲端 Gemma 4 用 thinkingLevel（LiteLLM 會原樣放進 generationConfig.thinkingConfig）
         call_kwargs["thinkingConfig"] = thinking_config
+    if thinking:
+        # D-072：Claude 關閉思考（{"type": "disabled"} 或 Sonnet 5.5 的 {"type": "between_tools"}），LiteLLM 原樣送出
+        call_kwargs["thinking"] = thinking
     return call_kwargs
 
 
@@ -344,6 +348,7 @@ class LLMService:
         extra_body: Optional[Dict[str, Any]] = None,
         reasoning_effort: Optional[str] = None,
         thinking_config: Optional[Dict[str, Any]] = None,
+        thinking: Optional[Dict[str, Any]] = None,
         **kwargs
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """
@@ -391,6 +396,7 @@ class LLMService:
                 extra_body=extra_body,
                 reasoning_effort=reasoning_effort,
                 thinking_config=thinking_config,
+                thinking=thinking,
             )
 
             response = await litellm.acompletion(**call_kwargs)

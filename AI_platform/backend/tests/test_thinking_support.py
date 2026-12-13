@@ -135,9 +135,12 @@ async def test_cloud_support_from_litellm_t59_02():
     assert flash.supports_thinking and flash.can_disable and flash.source == "litellm" and flash.style == STYLE_EFFORT
     assert flash.custom_endpoint is False
 
-    # Claude Sonnet 5.5：LiteLLM 資料寫 thinking_always_on → 開關鎖定
+    # Claude Opus 5.5：LiteLLM 資料寫 thinking_always_on → 開關鎖定
+    opus55 = await resolve_thinking_support("claude-opus-5-5", None)
+    assert opus55.supports_thinking and opus55.can_disable is False
+    # D-072：Claude Sonnet 5.5 雖然 LiteLLM 寫固定思考，可用 thinking={"type": "between_tools"} 關掉（見 test_thinking_d072.py）
     sonnet = await resolve_thinking_support("claude-sonnet-5-5", None)
-    assert sonnet.supports_thinking and sonnet.can_disable is False
+    assert sonnet.supports_thinking and sonnet.can_disable is True
 
     # Gemini 2.0 Flash 不會思考
     old = await resolve_thinking_support("gemini-2.0-flash", None)
@@ -420,6 +423,9 @@ async def test_check_endpoint_t59_07(tmp_path, monkeypatch):
                 "can_disable": True,
                 "source": "litellm",
                 "custom_endpoint": False,
+                # D-072：新增欄位（Gemini 2.5 Flash「關」＝降到最低思考量）
+                "forced": False,
+                "off_effect": "minimum",
             }
 
             r = await client.get("/api/thinking-models/check", params={"model": "gemini-2.0-flash"})

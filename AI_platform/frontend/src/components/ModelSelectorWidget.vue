@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
 import { ALL_MODELS, type ModelInfo } from '../utils/modelCatalog';
+import {
+  checkThinkingSupport,
+  loadThinkingCatalogCached,
+  thinkingBadgeLabel,
+  type ThinkingCatalogItem,
+  type ThinkingSupport,
+} from '../api/thinking';
 
 
 interface DiscoveredModel {
@@ -37,6 +44,66 @@ const isDiscovering = ref(false);
 const hasDiscovered = ref(false);
 const discoverError = ref('');
 
+// D-072：清單上標示每個模型能不能思考（雲端：後端一次回傳全部；自架：搜尋到的模型逐一查伺服器的模型資訊）
+const thinkingCatalog = ref<Map<string, ThinkingCatalogItem> | null>(null);
+const discoveredThinking = ref<Record<string, ThinkingSupport | null>>({});
+const MAX_DISCOVERED_THINKING_CHECKS = 30;
+
+async function ensureThinkingCatalog() {
+  if (thinkingCatalog.value) return;
+  try {
+    thinkingCatalog.value = await loadThinkingCatalogCached();
+  } catch {
+    // 查不到就不顯示標示，不影響選模型
+  }
+}
+
+watch(isOpen, open => {
+  if (open) void ensureThinkingCatalog();
+});
+
+function cloudThinkingInfo(modelId: string): ThinkingCatalogItem | null {
+  return thinkingCatalog.value?.get(modelId) ?? null;
+}
+
+function thinkingChipClass(info: { supports_thinking: boolean } | null | undefined): string {
+  return info?.supports_thinking ? 'thinking-chip yes' : 'thinking-chip no';
+}
+
+function cloudThinkingTitle(info: ThinkingCatalogItem): string {
+  if (!info.supports_thinking) return '這個模型沒有思考模式';
+  if (info.forced) return '已在「模式設定 > 思考模式設定」強制開啟思考';
+  if (!info.can_disable) return '這個模型一定會先思考（無法關閉），思考摘要會顯示在回答上方';
+  if (info.off_effect === 'minimum') return '可以思考；「思考：關」時降到最低思考量（這個模型不能完全不思考）';
+  return '可以思考，可在輸入列用「思考：開／關」切換';
+}
+
+function discoveredThinkingLabel(id: string): string {
+  const info = discoveredThinking.value[id];
+  if (info === undefined) return '';
+  if (info === null || !info.supports_thinking) return '未偵測到思考';
+  return thinkingBadgeLabel(info);
+}
+
+async function checkDiscoveredThinking(list: DiscoveredModel[], url: string) {
+  discoveredThinking.value = {};
+  const targets = list.filter(m => m.model_type !== 'embeddings').slice(0, MAX_DISCOVERED_THINKING_CHECKS);
+  await Promise.all(
+    targets.map(async m => {
+      try {
+        const info = await checkThinkingSupport({ model: m.id, apiKeyId: props.apiKeyId ?? null, baseUrl: url });
+        if (customBaseUrlInput.value.trim() === url) {
+          discoveredThinking.value = { ...discoveredThinking.value, [m.id]: info };
+        }
+      } catch {
+        if (customBaseUrlInput.value.trim() === url) {
+          discoveredThinking.value = { ...discoveredThinking.value, [m.id]: null };
+        }
+      }
+    })
+  );
+}
+
 const isNonLocalCustomUrl = computed(() => {
   const raw = customBaseUrlInput.value.trim();
   if (!raw) return false;
@@ -70,6 +137,7 @@ watch(customBaseUrlInput, (newVal, oldVal) => {
     discoveredModels.value = [];
     hasDiscovered.value = false;
     discoverError.value = '';
+    discoveredThinking.value = {};
   }
 });
 
@@ -188,6 +256,7 @@ async function discoverCustomModels() {
     const list: DiscoveredModel[] = Array.isArray(data?.models) ? data.models : [];
     discoveredModels.value = list;
     hasDiscovered.value = true;
+    void checkDiscoveredThinking(list, url);
 
     if (list.length > 0) {
       const currentInput = customModelInput.value.trim();
@@ -387,6 +456,14 @@ function toggleWidget() {
                       Embedding
                     </span>
                     <span
+                      v-else-if="discoveredThinkingLabel(item.id)"
+                      :class="thinkingChipClass(discoveredThinking[item.id])"
+                      data-testid="discovered-thinking-chip"
+                      :title="discoveredThinking[item.id]?.supports_thinking ? '伺服器回報這個模型會思考' : '伺服器沒有回報思考能力；確定會思考的話，可到「模式設定 > 思考模式設定」強制開啟'"
+                    >
+                      🧠 {{ discoveredThinkingLabel(item.id) }}
+                    </span>
+                    <span
                       :class="[
                         'discovered-state-pill',
                         item.status === 'running' ? 'running' : 'available',
@@ -499,6 +576,14 @@ function toggleWidget() {
                   title="官方後台顯示此模型無免費配額 (0/0/0)，需使用付費 Key"
                 >
                   💳 付費限定
+                </span>
+                <span
+                  v-if="cloudThinkingInfo(model.id)"
+                  :class="['chip', thinkingChipClass(cloudThinkingInfo(model.id))]"
+                  data-testid="model-thinking-chip"
+                  :title="cloudThinkingTitle(cloudThinkingInfo(model.id)!)"
+                >
+                  🧠 {{ thinkingBadgeLabel(cloudThinkingInfo(model.id)) }}
                 </span>
               </div>
             </div>
@@ -1236,6 +1321,26 @@ function toggleWidget() {
   color: var(--t-warn-fg);
   border-color: var(--t-warn-border);
   font-weight: 500;
+}
+
+/* D-072：能不能思考的標示（可思考用紫色，跟思考過程面板同色系；不行用淡灰） */
+.thinking-chip {
+  font-size: 0.65rem;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--t-border);
+}
+
+.thinking-chip.yes {
+  background: rgba(139, 92, 246, 0.12);
+  color: #7c3aed;
+  border-color: rgba(139, 92, 246, 0.35);
+  font-weight: 600;
+}
+
+.thinking-chip.no {
+  background: var(--t-chip-bg);
+  color: var(--t-text-muted, #64748b);
 }
 
 /* 底部狀態列 */

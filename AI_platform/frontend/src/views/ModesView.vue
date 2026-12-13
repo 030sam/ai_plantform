@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
+import ThinkingSettingsPanel from '../components/ThinkingSettingsPanel.vue';
 
 interface ChatModeItem {
   /** null：新增中的模式（還沒存） */
@@ -172,6 +173,9 @@ onMounted(loadModes);
         </div>
       </div>
     </div>
+
+    <!-- D-072：思考模式設定（模型能不能思考、強制使用思考模式） -->
+    <ThinkingSettingsPanel />
 
     <!-- 編輯 Modal -->
     <div v-if="editingMode" class="modal-backdrop">

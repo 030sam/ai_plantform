@@ -25,6 +25,17 @@ D-059：所有模型的「思考」開關——先判斷模型能不能思考，
 
 「關」的意思：不另外要求思考（跟加這個功能之前一樣）；只有伺服器明確說「預設會思考、而且可以關」時，
 才主動送 enable_thinking=false。模型固定會思考（無法關閉）時一律送開啟參數，思考過程才會回傳顯示。
+
+D-072 修正「關」沒有真的關（官方文件 platform.claude.com/docs/en/build-with-claude/thinking、
+ai.google.dev/gemini-api/docs/thinking）：
+  - Claude Opus 5、Sonnet 5、Haiku 5.5 不送參數時預設會思考（只是不顯示），關閉要送 thinking={"type": "disabled"}。
+  - Claude Sonnet 5.5 不接受 disabled，最低是 thinking={"type": "between_tools"}（關掉回答前的思考）；
+    LiteLLM 資料寫它固定思考，這裡改成可以關。
+  - Gemini 2.5／3／4 除了 2.5 Flash-Lite 都預設會思考、大多不能完全關：關閉時送 reasoning_effort="none"，
+    LiteLLM 轉成最低等級（thinkingLevel minimal／low 或 thinkingBudget 0）並且不回傳思考；
+    Gemini 2.5 Pro 不能設 0，改送 thinkingBudget=128（最低值）。
+  - 使用者在設定頁勾選「強制使用思考模式」（services/thinking_prefs.py）：雲端只限本來就會思考的模型，
+    開關鎖定為開；自架模型查不到能力時也當作會思考（送 chat_template_kwargs.enable_thinking）。
 """
 
 from __future__ import annotations
@@ -34,6 +45,7 @@ import logging
 import re
 import time
 from dataclasses import asdict, dataclass
+from dataclasses import replace as dataclass_replace
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -53,6 +65,21 @@ STYLE_OLLAMA = "ollama"  # 自架 Ollama：請求本文 reasoning_effort（Ollam
 STYLE_GEMINI_LEVEL = "gemini_level"
 STYLE_NONE = "none"
 
+# D-072：「關」要送什麼
+OFF_NONE = ""  # 不送（模型預設就不思考，或伺服器沒說）
+OFF_ANTHROPIC_DISABLED = "anthropic_disabled"  # thinking={"type": "disabled"}
+OFF_ANTHROPIC_BETWEEN_TOOLS = "anthropic_between_tools"  # thinking={"type": "between_tools"}（Sonnet 5.5）
+OFF_GEMINI_NONE = "gemini_none"  # reasoning_effort="none" → 最低思考等級、不回傳思考
+OFF_GEMINI_MIN_BUDGET = "gemini_min_budget"  # Gemini 2.5 Pro：thinkingBudget=128（不能設 0）
+
+# Claude：不送 thinking 時預設就會思考、但可以關的模型（官方 thinking 文件的模型表）
+_ANTHROPIC_OFF_MODES: Dict[str, str] = {
+    "claude-opus-5": OFF_ANTHROPIC_DISABLED,
+    "claude-sonnet-5": OFF_ANTHROPIC_DISABLED,
+    "claude-haiku-5-5": OFF_ANTHROPIC_DISABLED,
+    "claude-sonnet-5-5": OFF_ANTHROPIC_BETWEEN_TOOLS,
+}
+
 _VALID_EFFORTS = ("minimal", "low", "medium", "high")
 _LMSTUDIO_EFFORTS = ("low", "medium", "high")
 
@@ -70,6 +97,31 @@ class ThinkingSupport:
     default_on: Optional[bool] = None
     # LM Studio 回報可用的強度（例如 gpt-oss 的 low／medium／high）
     effort_options: Tuple[str, ...] = ()
+    # D-072：「關」要送什麼（OFF_*）
+    off_mode: str = OFF_NONE
+    # D-072：使用者在設定頁勾選「強制使用思考模式」
+    forced: bool = False
+
+    def off_effect(self) -> str:
+        """
+        「關」實際的效果，給畫面說明用：
+        off＝真的不思考；minimum＝降到最低思考量（Gemini）；default＝不另外要求（模型照自己的預設）；locked＝不能關。
+        """
+        if not self.supports_thinking:
+            return "off"
+        if not self.can_disable:
+            return "locked"
+        if self.off_mode in (OFF_ANTHROPIC_DISABLED, OFF_ANTHROPIC_BETWEEN_TOOLS):
+            return "off"
+        if self.off_mode in (OFF_GEMINI_NONE, OFF_GEMINI_MIN_BUDGET):
+            return "minimum"
+        if self.style == STYLE_GEMINI_LEVEL:
+            return "minimum"
+        if self.style == STYLE_TEMPLATE and self.default_on:
+            return "off"
+        if self.default_on:
+            return "default"
+        return "off"
 
     def public(self) -> Dict[str, Any]:
         """給前端的欄位（不含送法細節）。"""
@@ -78,6 +130,8 @@ class ThinkingSupport:
             "can_disable": self.can_disable,
             "source": self.source,
             "custom_endpoint": self.custom_endpoint,
+            "forced": self.forced,
+            "off_effect": self.off_effect(),
         }
 
 
@@ -107,6 +161,28 @@ def _is_cloud_gemma(provider: str, litellm_model: str) -> bool:
     return provider == "gemini" and bare.lower().startswith("gemma-")
 
 
+def _gemini_off_mode(bare_model: str) -> str:
+    """
+    D-072：Gemini 關閉時要送什麼（官方 thinking 文件：2.5 Flash-Lite 預設不思考，其他預設會思考）。
+    只處理名稱明確是 gemini-2.5 以後的型號；其他（deep-research、robotics 等特殊模型）維持不送。
+    """
+    name = (bare_model or "").strip().lower()
+    m = _GEMINI_VERSION_RE.match(name)
+    if not m:
+        return OFF_NONE
+    major = int(m.group(1))
+    if major < 2:
+        return OFF_NONE
+    if major == 2:
+        if not name.startswith("gemini-2.5-"):
+            return OFF_NONE
+        if name.startswith("gemini-2.5-flash-lite"):
+            return OFF_NONE  # 預設就不思考
+        if name.startswith("gemini-2.5-pro"):
+            return OFF_GEMINI_MIN_BUDGET  # 不能設 0
+    return OFF_GEMINI_NONE
+
+
 def _cloud_support_sync(model_name: str) -> ThinkingSupport:
     result = _cloud_support_base(model_name)
     if not result.supports_thinking:
@@ -117,9 +193,24 @@ def _cloud_support_sync(model_name: str) -> ThinkingSupport:
         info = LLMService().get_model_info(model_name, base_url=None)
     except Exception:
         return result
-    if _is_cloud_gemma(str(info.get("provider") or "").lower(), str(info.get("litellm_model") or "")):
+    provider = str(info.get("provider") or "").lower()
+    litellm_model = str(info.get("litellm_model") or "")
+    bare = litellm_model.split("/", 1)[1] if "/" in litellm_model else litellm_model
+    if _is_cloud_gemma(provider, litellm_model):
         # Google「Run Gemma with the Gemini API」：thinkingLevel high 開、minimal 關；不送參數時預設會思考（開發者論壇回報）
         return ThinkingSupport(True, True, result.source, False, STYLE_GEMINI_LEVEL, default_on=True)
+    if result.style != STYLE_EFFORT:
+        return result
+    if provider == "anthropic":
+        off_mode = _ANTHROPIC_OFF_MODES.get(bare.lower(), OFF_NONE)
+        if off_mode:
+            # 這幾個模型不送參數也會思考（只是不顯示），而且可以關；Sonnet 5.5 雖然 LiteLLM 寫固定思考，也能用 between_tools 關
+            return dataclass_replace(result, can_disable=True, default_on=True, off_mode=off_mode)
+        return result
+    if provider == "gemini" and result.can_disable:
+        off_mode = _gemini_off_mode(bare)
+        if off_mode:
+            return dataclass_replace(result, default_on=True, off_mode=off_mode)
     return result
 
 
@@ -337,7 +428,45 @@ async def resolve_thinking_support(
     base_url: Optional[str] = None,
     api_key: Optional[str] = None,
 ) -> ThinkingSupport:
-    """判斷這個模型能不能思考（不發聊天訊息）。base_url 是已依金鑰規則決定好的實際網址。"""
+    """
+    判斷這個模型能不能思考（不發聊天訊息）。base_url 是已依金鑰規則決定好的實際網址。
+    D-072：再套用使用者的「強制使用思考模式」設定。
+    """
+    detected = await _detect_thinking_support(model_name, base_url, api_key)
+    model = (model_name or "").strip()
+    if not model:
+        return detected
+    try:
+        from app.services.thinking_prefs import is_thinking_forced
+
+        forced = await is_thinking_forced(model, detected.custom_endpoint)
+    except Exception as exc:  # 設定檔讀不到就當作沒勾，不影響聊天
+        logger.debug("讀取強制思考設定失敗：%s", type(exc).__name__)
+        forced = False
+    return apply_forced(detected, forced)
+
+
+def apply_forced(support: ThinkingSupport, forced: bool) -> ThinkingSupport:
+    """
+    D-072：套用「強制使用思考模式」。
+    - 本來就會思考：開關鎖定為開（每次都送開啟參數）。
+    - 自架模型查不到思考能力：當作會思考，送 chat_template_kwargs.enable_thinking=true。
+    - 雲端模型不會思考：不理會（送思考參數會直接錯誤；設定頁也不讓勾）。
+    """
+    if not forced:
+        return support
+    if support.supports_thinking:
+        return dataclass_replace(support, can_disable=False, forced=True)
+    if support.custom_endpoint:
+        return ThinkingSupport(True, False, "user", True, STYLE_TEMPLATE, forced=True)
+    return support
+
+
+async def _detect_thinking_support(
+    model_name: str,
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+) -> ThinkingSupport:
     model = (model_name or "").strip()
     if not model:
         return _unsupported("unknown", is_custom_endpoint(base_url))
@@ -368,6 +497,17 @@ def thinking_request_kwargs(support: ThinkingSupport, thinking_on: bool) -> Dict
         return {}
     want = bool(thinking_on) or not support.can_disable
     effort = configured_effort()
+
+    if not want:
+        # D-072：「關」要真的關（或降到最低）
+        if support.off_mode == OFF_ANTHROPIC_DISABLED:
+            return {"thinking": {"type": "disabled"}}
+        if support.off_mode == OFF_ANTHROPIC_BETWEEN_TOOLS:
+            return {"thinking": {"type": "between_tools"}}
+        if support.off_mode == OFF_GEMINI_NONE:
+            return {"reasoning_effort": "none"}
+        if support.off_mode == OFF_GEMINI_MIN_BUDGET:
+            return {"thinking_config": {"thinkingBudget": 128, "includeThoughts": False}}
 
     if support.style == STYLE_EFFORT:
         return {"reasoning_effort": effort} if want else {}
@@ -410,6 +550,12 @@ __all__: List[str] = [
     "STYLE_OLLAMA",
     "STYLE_GEMINI_LEVEL",
     "STYLE_NONE",
+    "OFF_NONE",
+    "OFF_ANTHROPIC_DISABLED",
+    "OFF_ANTHROPIC_BETWEEN_TOOLS",
+    "OFF_GEMINI_NONE",
+    "OFF_GEMINI_MIN_BUDGET",
+    "apply_forced",
     "clear_probe_cache",
     "configured_effort",
     "endpoint_root",

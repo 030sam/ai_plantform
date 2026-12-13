@@ -18,6 +18,30 @@
 
 ## 紀錄
 
+### D-072　思考開關修正：「關」要真的關、模型清單標示能不能思考、設定頁強制使用思考模式、自架模型一次性提示
+- 日期：2026-12-12
+- 角色：【BE 小核】、【FE 小介】、【QA 小測】
+- 關聯：D-052（Gemma 4 思考）、D-055 第 12 點、D-059（所有模型思考）、D-062 第 5 點（Fable／Mythos）、D-068（思考查詢跨站防護）
+- 問題（PO 2026-12-12）：問 OpenAI o 系列／GPT-5 不顯示思考、Fable／Mythos 開關的原因，「如果還有其他的相關問題，也請幫忙修復」；接著要求「在選擇列表中，顯示那些可以思考的哪些不行」「在系統設定欄位（非聊天室）選擇可以強制使用思考模式」「自架模型如果沒有的話，用一次性的提示，提醒使用者此模型可能沒有思考模式，可以前往設定調整」。
+- 查證（AI 2026-12-12，官方文件＋本機 LiteLLM 1.109.3 實際組請求，不連外）：
+  1. **OpenAI**：Chat Completions 不回傳思考文字，只回 `reasoning_tokens` 數量；思考摘要只有 Responses API 的 `reasoning.summary` 有。本平台的 OpenAI 官方網址會被當成自架端點（查不到能力），所以根本不會出現「思考」開關。
+  2. **Fable／Mythos 5.2（更正 D-062 第 5 點）**：LiteLLM 內附資料沒有這兩個型號，但 `supports_factory` 依型號家族判斷為 `thinking_always_on`，實際顯示「思考：固定開」；送出時 LiteLLM 轉成 `thinking: {type: adaptive, display: summarized}` 加 `output_config.effort`，會回傳思考摘要（不是原始思考）。PO 電腦上的 LiteLLM 資料檔內容與 AI 本機相同（只有換行不同）。
+  3. **Claude「關」沒有真的關**：官方 thinking 文件的模型表寫 Opus 5、Sonnet 5、Haiku 5.5、Sonnet 5.5 不送 `thinking` 也會思考（Claude 5 起預設 `display: omitted`，只是看不到），原本「關」什麼都不送，所以模型照樣思考、照樣算錢。Opus 5／Sonnet 5／Haiku 5.5 接受 `{type: disabled}`（Opus 5、Haiku 5.5 限 effort high 以下，關閉時不送 effort，用預設 high／medium）；Sonnet 5.5 拒絕 disabled，最低是 `{type: between_tools}`。Opus 5.5、Fable／Mythos 全系列不能關。Opus 4.8／4.7／4.6、Sonnet 4.6、Haiku 4.5 不送就不思考。
+  4. **Gemini「關」也沒有真的關**：Google thinking 文件的模型表寫 2.5 Flash-Lite 以外都預設會思考（Gemini 4、3.x 預設 medium／high），大多不能完全關。LiteLLM 的 `reasoning_effort="none"` 會轉成最低等級並不回傳思考（3 以後 minimal 或 low，依型號；2.5 Flash 是 thinkingBudget 0）；2.5 Pro 轉成 0 會被拒絕。
+  5. Anthropic 串流的 `thinking_delta` 經 LiteLLM 轉成 `delta.reasoning_content`（假伺服器實測），沿用 D-052 的接法。
+- 決定（AI 未執行測試，待 PO 執行）：
+  1. **「關」依模型送對的參數**（`services/thinking_support.py` 新增 `off_mode`）：Opus 5／Sonnet 5／Haiku 5.5 送 `thinking={"type": "disabled"}`；Sonnet 5.5 改成可以關，送 `{"type": "between_tools"}`；Gemini 2.5 以後送 `reasoning_effort="none"`（降到最低思考量），2.5 Pro 送 `thinkingConfig={thinkingBudget: 128, includeThoughts: false}`，2.5 Flash-Lite 不送；deep-research、robotics 等特殊模型維持不送。`llm.py` 的 `stream_chat`／`build_live_call_kwargs` 新增 `thinking` 參數，LiteLLM 原樣送出（本機實測）。
+  2. `/api/thinking-models/check` 多回 `forced` 與 `off_effect`（off 不思考／minimum 降到最低／default 模型照預設／locked 不能關），輸入列開關的說明文字依此顯示。
+  3. **模型選擇清單標示**：新增 `GET /api/thinking-models/catalog`（內建雲端模型一次判斷，只讀註冊表與 LiteLLM 資料，不連線），模型卡片加「🧠 可思考／固定思考／強制思考／不可思考」；自架「搜尋模型」後逐一查伺服器模型資訊（最多 30 個、Embedding 不查），標「可思考」或「未偵測到思考」。
+  4. **強制使用思考模式**（在「模式設定」頁下方新增「思考模式設定」，不在對話室）：設定存 `storage/settings/thinking_models.json`（不進版控，雲端／自架分開記，`services/thinking_prefs.py`）；`GET／PUT /api/thinking-models/forced`。雲端只能勾本來就會思考的模型（不會思考的回 422 `THINKING_FORCE_UNSUPPORTED`，送思考參數會直接錯誤），勾了以後對話室顯示「思考：強制開」不能關；本來就固定思考的模型不用勾。自架模型輸入名稱即可強制，後端當作會思考並送 `chat_template_kwargs.enable_thinking=true`。
+  5. **自架模型一次性提示**：對話室選到自架模型、伺服器沒回報思考能力時，上方出現一次提示「可能沒有思考模式，可以到『模式設定 > 思考模式設定』強制開啟」，附「前往設定」（切到模式設定並自動填入模型名稱）。每個模型只提示一次（記在這台瀏覽器 `ai_platform_thinking_hint_seen`）。
+  6. OpenAI 這次不改：要顯示思考摘要得改走 Responses API（LiteLLM 有 `openai/responses/` 轉接），會動到串流、用量與圖片的送法，另案處理。
+- 測試：後端新增 `tests/test_thinking_d072.py`（T-72-01 ~ T-72-07），`test_thinking_support.py` 更新 2 處（Sonnet 5.5 改可關、`/check` 多兩個欄位）；前端新增 `views/__tests__/ChatThinkingD072.spec.ts`、`components/__tests__/ThinkingSettingsD072.spec.ts`。AI 只跑了 `vue-tsc` 型別檢查（通過）。
+  - 補記（PO 2026-12-12 第一次執行：後端 2 failed／324 passed、前端 37 檔 204 passed）：(1) T-72-06 測試本身漏了替換資料庫（`/check` 會用 `get_db`），被測試保護擋下，改用暫存 SQLite，程式不變；(2) `test_generation_timing.py` TT-01（D-051 舊測試，與本次無關）在 Windows 量到 114 ms < 115 ms，原因是 Windows 計時器精度約 15.6 ms、`asyncio.sleep` 可能提早醒來，容許誤差由 5 ms 放寬為 20 ms（TT-01、TT-02 共用）。PO 重跑這 3 個測試：3 passed。
+- 風險：Gemini「關」從「模型預設思考量」改成「最低思考量」，回答可能比較快但較淺（想要深入回答時開啟即可）；Claude Opus 5 關閉思考時官方提醒偶爾會把工具呼叫或內部標籤寫進回答（本平台聊天不帶工具）。
+- 替代方案：Gemini 維持不送（「關」其實照預設思考，和開關名稱不符，不採用）；強制設定只存在瀏覽器（換瀏覽器就沒了，而且後端判斷不到，不採用）。
+- PO 狀態：PO 提出（2026-12-12）；**PO 測試通過（2026-12-12）**，待提交
+
 ### D-071　新電腦安裝流程的風險修正：Python 套件鎖版本、安裝前先關舊前後端、Office 暫存檔不進版控
 - 日期：2026-12-12
 - 角色：【DevOps 小維】、【BE 小核】、【QA 小測】

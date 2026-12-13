@@ -207,16 +207,82 @@ const {
 /** 正在搜尋的對話（已送出、還沒收到 meta） */
 // D-052 → D-059：「思考」開關（記在這台瀏覽器）。所有模型都可用：先向後端查目前模型能不能思考
 // （後端只讀 LiteLLM／註冊表／自架伺服器的模型資訊，不發訊息測試），能思考才顯示；固定會思考的模型鎖定為「固定開」。
-const { thinkingOn, toggleThinking, thinkingSupported, thinkingLocked, refreshThinkingSupport } = useThinking();
+const {
+  thinkingOn,
+  toggleThinking,
+  thinkingSupport,
+  thinkingSupported,
+  thinkingLocked,
+  thinkingForced,
+  refreshThinkingSupport,
+} = useThinking();
 const showThinkingToggle = computed(() => thinkingSupported.value && !imageGenMode.value);
 /** 按鈕顯示的狀態：固定會思考的模型一律算「開」 */
 const thinkingShownOn = computed(() => thinkingLocked.value || thinkingOn.value);
-const thinkingToggleTitle = computed(() => {
-  if (thinkingLocked.value) return '這個模型一定會先思考（無法關閉）；思考過程有回傳時會顯示，開始回答後自動收起';
-  return thinkingOn.value
-    ? '模型會先思考再回答（較慢，思考也算輸出 Token）；思考過程有回傳時會顯示，開始回答後自動收起。按一下關閉'
-    : '不另外要求模型思考（有些模型仍會在內部思考，但不一定顯示）。按一下開啟';
+const thinkingToggleLabel = computed(() => {
+  if (thinkingForced.value) return '思考：強制開';
+  if (thinkingLocked.value) return '思考：固定開';
+  return thinkingOn.value ? '思考：開' : '思考：關';
 });
+const thinkingToggleTitle = computed(() => {
+  if (thinkingForced.value) return '已在「模式設定 > 思考模式設定」強制開啟思考；要關閉請到該設定取消勾選';
+  if (thinkingLocked.value) return '這個模型一定會先思考（無法關閉）；思考過程有回傳時會顯示，開始回答後自動收起';
+  if (thinkingOn.value) {
+    return '模型會先思考再回答（較慢，思考也算輸出 Token）；思考過程有回傳時會顯示，開始回答後自動收起。按一下關閉';
+  }
+  // D-072：依模型說明「關」的實際效果
+  const effect = thinkingSupport.value?.off_effect;
+  if (effect === 'minimum') return '這個模型不能完全不思考，「關」會降到最低思考量、不顯示思考過程。按一下開啟';
+  if (effect === 'default') return '不另外要求模型思考（模型仍可能在內部思考，但不顯示）。按一下開啟';
+  return '模型不先思考，直接回答。按一下開啟';
+});
+
+// D-072：自架模型查不到思考能力時，一次性提示可以到「模式設定 > 思考模式設定」強制開啟（每個模型只提示一次）
+const THINKING_HINT_SEEN_KEY = 'ai_platform_thinking_hint_seen';
+const THINKING_SETTINGS_PREFILL_KEY = 'ai_platform_thinking_settings_prefill';
+const thinkingHintModel = ref('');
+function readThinkingHintSeen(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(THINKING_HINT_SEEN_KEY) || '[]');
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+function markThinkingHintSeen(model: string) {
+  const seen = readThinkingHintSeen().filter(m => m !== model);
+  seen.push(model);
+  try {
+    localStorage.setItem(THINKING_HINT_SEEN_KEY, JSON.stringify(seen.slice(-200)));
+  } catch {
+    // ignore
+  }
+}
+watch(thinkingSupport, info => {
+  const model = info?.model?.trim() || '';
+  if (!info || !model || model !== selectedModel.value.trim()) {
+    thinkingHintModel.value = '';
+    return;
+  }
+  if (info.custom_endpoint && !info.supports_thinking && !readThinkingHintSeen().includes(model)) {
+    thinkingHintModel.value = model;
+    markThinkingHintSeen(model); // 出現過就算提示過，不會每次換回來都再跳
+  } else if (thinkingHintModel.value !== model) {
+    thinkingHintModel.value = '';
+  }
+});
+function dismissThinkingHint() {
+  thinkingHintModel.value = '';
+}
+function openThinkingSettings() {
+  try {
+    sessionStorage.setItem(THINKING_SETTINGS_PREFILL_KEY, thinkingHintModel.value);
+  } catch {
+    // ignore
+  }
+  thinkingHintModel.value = '';
+  emit('navigate-tab', 'modes');
+}
 /**
  * 送出時帶使用者的偏好；後端會再判斷該模型能不能思考、要送什麼參數（不支援的模型忽略），
  * 所以「換模型再跑」等用別的模型的動作也不用在前端另外判斷。
@@ -1234,6 +1300,18 @@ onMounted(() => {
         </button>
       </div>
 
+      <!-- D-072：自架模型查不到思考能力的一次性提示 -->
+      <div v-if="thinkingHintModel" class="warning-banner thinking-hint-banner" role="status" data-testid="thinking-hint">
+        <CircleAlert :size="16" />
+        <span>自架模型「{{ thinkingHintModel }}」可能沒有思考模式（伺服器沒有回報）。如果確定它會思考，可以到「模式設定 &gt; 思考模式設定」強制開啟。</span>
+        <button type="button" class="banner-action-btn" data-testid="thinking-hint-goto" @click="openThinkingSettings">
+          前往設定 →
+        </button>
+        <button class="banner-close" type="button" title="知道了" @click="dismissThinkingHint">
+          <X :size="15" />
+        </button>
+      </div>
+
       <!-- 訊息列表滾動區 -->
       <div class="messages-container" ref="messagesContainer">
         <div class="thread">
@@ -1580,7 +1658,7 @@ onMounted(() => {
                 @click="toggleThinking"
               >
                 <Brain :size="15" />
-                <span>{{ thinkingLocked ? '思考：固定開' : thinkingOn ? '思考：開' : '思考：關' }}</span>
+                <span>{{ thinkingToggleLabel }}</span>
               </button>
               <span class="input-hint"><kbd>Enter</kbd> 發送　<kbd>Shift</kbd> + <kbd>Enter</kbd> 換行</span>
             </div>

@@ -27,6 +27,8 @@ from app.services.llm import LLMService
 
 MODEL = "gemini-3.5-flash-lite"
 DELAY_SECONDS = 0.12
+# Windows 計時器精度約 15.6 ms，asyncio.sleep 可能提早一點醒來，所以容許 20 ms 誤差
+TIMER_SLACK_MS = 20
 
 
 async def _setup(tmp_path: Path, monkeypatch):
@@ -96,7 +98,7 @@ async def test_completed_answer_records_duration_tt_01(tmp_path, monkeypatch):
         assert r.status_code == 200, r.text
         usage_evt = next(data for name, data in _sse_events(r.text) if name == "usage")
         assert isinstance(usage_evt["duration_ms"], int)
-        assert usage_evt["duration_ms"] >= int(DELAY_SECONDS * 1000) - 5
+        assert usage_evt["duration_ms"] >= int(DELAY_SECONDS * 1000) - TIMER_SLACK_MS
 
         status, usage = await _assistant_usage(session_maker, conv_id)
         assert status == "completed"
@@ -130,7 +132,7 @@ async def test_failed_answer_still_records_duration_tt_02(tmp_path, monkeypatch)
 
         status, usage = await _assistant_usage(session_maker, conv_id)
         assert status == "failed"
-        assert usage["duration_ms"] >= int(DELAY_SECONDS * 1000) - 5
+        assert usage["duration_ms"] >= int(DELAY_SECONDS * 1000) - TIMER_SLACK_MS
     finally:
         app.dependency_overrides.clear()
         await engine.dispose()
