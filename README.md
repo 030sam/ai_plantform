@@ -16,8 +16,9 @@
 ![MySQL](https://img.shields.io/badge/MySQL-utf8mb4-4479A1?logo=mysql&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![Local only](https://img.shields.io/badge/只綁定-127.0.0.1-2563EB)
+[![License: CC BY-NC-ND 4.0](https://img.shields.io/badge/License-CC%20BY--NC--ND%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-nd/4.0/deed.zh-hant)
 
-[功能](#-功能) · [快速開始](#-快速開始) · [截圖](#-截圖) · [系統架構](#-系統架構) · [隱私與安全](#-隱私與安全) · [文件](#-文件) · [常見問題](#-常見問題)
+[功能](#-功能) · [快速開始](#-快速開始) · [截圖](#-截圖) · [系統架構](#-系統架構) · [隱私與安全](#-隱私與安全) · [文件](#-文件) · [常見問題](#-常見問題) · [授權](#-授權)
 
 </div>
 
@@ -331,8 +332,19 @@ MySQL 沒啟動、密碼不對或資料表還沒建。依提示列的說明處�
 
 目前刻意不做、要做之前會先另外決定：雲端 Embedding、Map-Reduce 中斷續傳、分支對話、對話自動摘要壓縮、PDF 以外的文件格式、OpenAI 模型的思考摘要（要改走 Responses API）。
 
+## 📄 授權
+
+本專案以[創用 CC 姓名標示-非商業性-禁止改作 4.0 國際授權條款（CC BY-NC-ND 4.0）](https://creativecommons.org/licenses/by-nc-nd/4.0/deed.zh-hant)釋出，完整條款見 [LICENSE](LICENSE)。
+
+Copyright © 2026 030sam
+
+- ✅ **可以**：在非商業用途下，原封不動地複製、散布本專案，但要標示作者、附上授權條款連結。
+- ❌ **不可以**：用於商業目的；散布修改過的版本（改寫、翻譯、加功能後再公開發布）。
+- 第三方套件（FastAPI、LiteLLM、Vue 等）與模型檔維持各自原本的授權，不受本條款影響。
+- 如需商業使用或散布改作版本，請先聯絡作者另行授權。
+
 ---
 
 <div align="center">
-個人專案，僅供本機使用。
+個人專案，僅供本機使用。以 <a href="LICENSE">CC BY-NC-ND 4.0</a> 授權。
 </div>
